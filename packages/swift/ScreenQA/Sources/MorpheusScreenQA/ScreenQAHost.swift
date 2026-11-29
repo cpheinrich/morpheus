@@ -157,13 +157,15 @@ public struct ScreenQAConfiguration {
     public var decorateSheet: (AnyView) -> AnyView
     /// Optional action for a whole uploaded batch.
     public var handoff: ScreenQABatchHandoff?
+    /// Whether Review offers notes for a batch. Hide the field if the host does not store batch notes.
+    public var showsBatchNotes: Bool
 
     public init(
         appName: String, theme: ScreenQATheme = .standard, accountID: String?, isAvailable: Bool,
         isForeground: Bool, showsLauncher: Bool, screenName: String, accessExplanation: String,
         send: @escaping ScreenCommentSession.Sender, snapshot: ((ScreenQAPinContext) -> QASnapshot?)? = nil,
         dictation: Dictation? = nil, decorateSheet: @escaping (AnyView) -> AnyView = { $0 },
-        handoff: ScreenQABatchHandoff? = nil
+        handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true
     ) {
         self.appName = appName
         self.theme = theme
@@ -178,6 +180,7 @@ public struct ScreenQAConfiguration {
         self.dictation = dictation
         self.decorateSheet = decorateSheet
         self.handoff = handoff
+        self.showsBatchNotes = showsBatchNotes
     }
 
     /// Whether a pin can be placed right now.

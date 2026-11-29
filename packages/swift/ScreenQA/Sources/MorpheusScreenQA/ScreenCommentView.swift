@@ -610,24 +610,27 @@ struct ScreenCommentReview: View {
         }
     }
 
+    @ViewBuilder
     private var batchNotes: some View {
-        let draft = Binding(get: { session.notes }, set: session.updateNotes)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Notes").font(.headline)
-            VStack(alignment: .leading, spacing: 6) {
-                TextField("Guidance for this batch…", text: draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .focused($notesFocused)
-                    .accessibilityLabel("Notes")
-                    .accessibilityIdentifier("screenCommentBatchNotes")
-                if session.canEditNotes, let dictation = configuration.dictation {
-                    dictation(draft, $notesDictationBusy) { notesFocused = false }
+        if configuration.showsBatchNotes {
+            let draft = Binding(get: { session.notes }, set: session.updateNotes)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Notes").font(.headline)
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("Guidance for this batch…", text: draft, axis: .vertical)
+                        .lineLimit(1...5)
+                        .focused($notesFocused)
+                        .accessibilityLabel("Notes")
+                        .accessibilityIdentifier("screenCommentBatchNotes")
+                    if session.canEditNotes, let dictation = configuration.dictation {
+                        dictation(draft, $notesDictationBusy) { notesFocused = false }
+                    }
                 }
+                .padding(10)
+                .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
             }
-            .padding(10)
-            .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
+            .disabled(!session.canEditNotes)
         }
-        .disabled(!session.canEditNotes)
     }
 
     /// The host's batch handoff: a toggle, and its one option once chosen. A handoff already
