@@ -21,3 +21,6 @@ layer produced readable evidence in both states.
 
 The 11 Swift-package contract tests, typecheck, compile, project index, complexity
 and whitespace checks passed.
+
+An isolated mutation forced the Notes field on. The opt-out parameter failed its
+mounted-view assertion while the default parameter passed.
