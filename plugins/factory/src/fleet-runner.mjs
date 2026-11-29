@@ -88,14 +88,17 @@ function questionText(output) {
   return text;
 }
 
+function artifactCountExceeded(output) {
+  return output?.diagnosticCode === "executor_invocation_failed" && output.result?.summary === artifactCountFailure;
+}
+
 function resultFor(output) {
   const result = output?.result;
   if (output?.diagnosticCode === "deadline_reached")
     return { summary: "Worker reached its invocation deadline. Any returned artifacts are partial.", diagnosticCode: "deadline_reached", artifacts: result?.artifacts ?? [] };
   if (result?.outcome !== "completed") {
     const diagnosticCode = fleetDiagnostic.safeParse(output?.diagnosticCode).data;
-    const summary = diagnosticCode === "executor_invocation_failed" && result?.summary === artifactCountFailure
-      ? artifactCountFailure : "Worker did not complete the task.";
+    const summary = artifactCountExceeded(output) ? artifactCountFailure : "Worker did not complete the task.";
     return { summary, ...(diagnosticCode && { diagnosticCode }) };
   }
   const summary = typeof result.summary === "string" ? result.summary.slice(0, 8192) : "";
@@ -296,9 +299,9 @@ export function createFleetRunner({ call, execute, prepare, recover = async () =
     const recovered = await recover(record.admissionId, task, restore);
     const proven = recovered === true || recovered?.terminationVerified === true;
     const invocation = verifiedInvocation(record, recovered);
-    if (restore?.canPublish() &&
-        invocation?.launch === "session" && recovered.result?.outcome === "completed")
-      return finish(record, "TASK_STATE_COMPLETED", resultFor(recovered), true, invocation);
+    const completed = recovered?.result?.outcome === "completed";
+    if (restore?.canPublish() && invocation?.launch === "session" && (completed || artifactCountExceeded(recovered)))
+      return finish(record, completed ? "TASK_STATE_COMPLETED" : failed, resultFor(recovered), true, invocation);
     return finish(record, failed, {
       summary: proven ? "Recovered verified worker cleanup after supervision was interrupted." : "Worker termination could not be verified.",
     }, proven, invocation);

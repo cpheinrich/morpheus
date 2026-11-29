@@ -6,7 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { cleanupWorkerInputs, enrolledSandbox, fleetWorkerRoute, gatewayWorker, readWorkerConfig, reconcileWorker, recoverWorkerAdmission } from "../src/gateway-worker.mjs";
-import { artifactCountFailure, maxOutputArtifacts, readArtifactFiles, readCheckpointFiles } from "../src/fleet-artifacts.mjs";
+import { ArtifactCountLimitError, artifactCountFailure, maxOutputArtifacts, readArtifactFiles, readCheckpointFiles } from "../src/fleet-artifacts.mjs";
 import { checkoutWorkspace, checkoutSingleProjectCredentials, credentialEnrollment } from "../src/fleet-workspace-checkout.mjs";
 import { studioCheckout } from "../src/fleet-source.mjs";
 import { invocationFromWorker, notLaunched } from "../src/fleet-receipt.mjs";
@@ -51,15 +51,14 @@ async function prepare({ task, admissionId, resume, prompt, gatewayBaseUrl, chec
 
 async function emitArtifacts(outputDir, result, deadline) {
   if (controller.signal.aborted || (!deadline && result.outcome !== "completed")) return null;
-  const names = (result.evidence ?? []).filter((item) => item.startsWith("artifact:")).map((item) => item.slice(9));
-  if (names.length > maxOutputArtifacts) return artifactCountFailure;
   try {
-    const files = deadline ? readCheckpointFiles(outputDir) : readArtifactFiles(outputDir, names);
+    const files = deadline ? readCheckpointFiles(outputDir)
+      : readArtifactFiles(outputDir, result.evidence.filter((item) => item.startsWith("artifact:")).map((item) => item.slice(9)));
     for await (const file of files)
       console.log(JSON.stringify({ artifact: { ...file, bytes: file.bytes.toString("base64") } }));
     return null;
-  } catch {
-    return "Studio could not read the declared artifacts.";
+  } catch (error) {
+    return error instanceof ArtifactCountLimitError ? artifactCountFailure : "Studio could not read the declared artifacts.";
   }
 }
 
@@ -85,14 +84,17 @@ async function execute(job) {
   return publishInvocation(outputDir, outcome);
 }
 
+function artifactFailure(summary) {
+  return { diagnosticCode: "executor_invocation_failed", result: { outcome: "failed", summary } };
+}
+
 async function publishInvocation(outputDir, outcome) {
   const invocation = invocationFromWorker(outcome);
   const deadline = outcome.diagnosticCode === "deadline_reached";
   const result = deadline ? { outcome: "failed" } : outcome.result;
   const artifactError = outcome.terminationVerified ? await emitArtifacts(outputDir, result, deadline) : null;
   if (!deadline && artifactError)
-    return { terminationVerified: true, invocation, diagnosticCode: "executor_invocation_failed",
-      result: { outcome: "failed", summary: artifactError } };
+    return { terminationVerified: true, invocation, ...artifactFailure(artifactError) };
   return { terminationVerified: outcome.terminationVerified, sessionId: outcome.sessionId, invocation, result,
     ...(deadline ? { diagnosticCode: outcome.diagnosticCode } : {}) };
 }
@@ -136,6 +138,7 @@ async function recoverCompleted(job, observed, proof) {
   if (observed.binding.cwd !== cwd) return proof;
   if (config.fleetCredentials) await checkoutSingleProjectCredentials(cwd, source, config.fleetCredentials, true);
   const artifactError = await emitArtifacts(join(cwd, `.factory-artifacts-${job.admissionId}`), observed.result, false);
+  if (artifactError === artifactCountFailure) return { ...proof, ...artifactFailure(artifactError) };
   return artifactError ? proof : { ...proof, result: observed.result };
 }
 

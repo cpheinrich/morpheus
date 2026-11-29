@@ -470,6 +470,31 @@ test("late cleanup restores a completed result during the same supervised lease"
   assert.deepEqual(calls.at(-1)[1].result, { summary: "Retained handoff", artifacts: ["handoff.json"] });
 });
 
+test("late cleanup can recover the artifact count diagnosis during the same supervised lease", async (t) => {
+  const { options, task, started, calls } = await fixture(t);
+  const summary = "The worker declared more than 8 output artifacts. Return the required files and select fewer optional captures.";
+  const runner = createFleetRunner({ ...options, recover: async (id, observed, restore) => {
+    assert.equal(observed.id, taskId);
+    assert.equal(restore.canPublish(), true);
+    return {
+      terminationVerified: true,
+      invocation: { launch: "session", admissionId: id, sessionId: "01890000-0000-7000-8000-000000000005" },
+      diagnosticCode: "executor_invocation_failed",
+      result: { outcome: "failed", summary },
+    };
+  } });
+  assert.equal(await runner.tick(), "running");
+  const run = await started();
+  run.resolve({ terminationVerified: false });
+  await setImmediate();
+  assert.equal(await runner.tick(), "settled");
+  assert.equal(task.state, "TASK_STATE_FAILED");
+  assert.deepEqual(task.result, { summary, diagnosticCode: "executor_invocation_failed" });
+  assert.deepEqual(calls.at(-1)[1].invocation, {
+    launch: "session", admissionId: run.admissionId, sessionId: "01890000-0000-7000-8000-000000000005",
+  });
+});
+
 test("restart during source preparation settles as never launched", async (t) => {
   const { options, task, executions, journal, calls } = await fixture(t);
   task.source = { checkout: "git" };

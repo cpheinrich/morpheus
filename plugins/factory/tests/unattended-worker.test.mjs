@@ -800,7 +800,8 @@ for name in names:
     (output/name).write_text('blue')
 (output/'unlisted.txt').write_text('private')
 print(json.dumps({'type':'thread.started','thread_id':str(uuid.uuid4())}),flush=True)
-print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps({'outcome':'completed','summary':'done','evidence':['artifact:'+name for name in names],'question':''})}}),flush=True)
+evidence=[None] if 'malformed evidence fixture' in prompt else ['artifact:'+name for name in names]
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps({'outcome':'completed','summary':'done','evidence':evidence,'question':''})}}),flush=True)
 print(json.dumps({'type':'turn.completed'}),flush=True)
 `);
   execFileSync('git', ['-C', f.cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture', '--allow-empty']);
@@ -860,6 +861,25 @@ print(json.dumps({'type':'turn.completed'}),flush=True)
   });
   const recovered = await exchange({ op: 'recover', admissionId: good.admissionId, binding });
   assert.deepEqual(recovered.lines, [{ outcome: { terminationVerified: true, admissionId: good.admissionId, invocation } }]);
+  const cleanupOnly = await exchange({ op: 'recover', admissionId: excess.admissionId, binding });
+  const proof = { terminationVerified: true, admissionId: excess.admissionId, invocation: refused.invocation };
+  assert.deepEqual(cleanupOnly.lines, [{ outcome: proof }]);
+  const recoveredLimit = await exchange({ op: 'recover', admissionId: excess.admissionId, binding,
+    recovery: { source: { project: 'fixture', revision } } });
+  assert.deepEqual(recoveredLimit.lines, [{ outcome: {
+    ...proof, diagnosticCode: 'executor_invocation_failed', result: refused.result,
+  } }]);
+  await rm(join(f.cwd, `.factory-artifacts-${excess.admissionId}`), { recursive: true });
+  const malformed = await run(revision, "Return the malformed evidence fixture");
+  assert.deepEqual(malformed.lines.map(line => Object.keys(line)), [['outcome']]);
+  const { outcome: unreadable } = malformed.lines[0];
+  assert.equal(unreadable.terminationVerified, true);
+  const malformedEvents = await readFile(join(f.state, malformed.admissionId, 'events.jsonl'), 'utf8');
+  const malformedThread = malformedEvents.trim().split('\n').map(line => JSON.parse(line)).find(event => event.type === 'thread.started');
+  assert.equal(unreadable.invocation.launch, 'session');
+  assert.equal(unreadable.invocation.admissionId, malformed.admissionId);
+  assert.equal(unreadable.invocation.sessionId, malformedThread.thread_id);
+  assert.deepEqual(unreadable.result, { outcome: 'failed', summary: 'Studio could not read the declared artifacts.' });
   const foreign = await exchange({ op: 'recover', admissionId: good.admissionId, binding: nextBinding });
   assert.deepEqual(foreign.lines, [{ outcome: { terminationVerified: false } }]);
 });
