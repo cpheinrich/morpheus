@@ -1227,7 +1227,10 @@ required CI and protected delivery. Keep source capture, transport and delivery 
 - A long invocation can checkpoint completed files in its own artifact directory.
   Write them first, then atomically replace `checkpoint.json` with a JSON array of
   their flat filenames, for example `["validation.txt", "waveform.mp4"]`. The same
-  maximum of eight files and 8 MiB per file applies. On a guardian deadline with
+  maximum of eight files and 8 MiB per file applies. The same limits apply to
+  the final handoff. Reserve slots for required deliverables before declaring
+  optional evidence. A handoff that exceeds the file count reports the limit.
+  On a guardian deadline with
   verified cleanup, the invocation fails and eligible checkpoint files become
   available privately through the existing download operation. The manifest itself
   is not returned. Use ordinary final evidence references on successful runs.

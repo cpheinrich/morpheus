@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
+import { artifactCountFailure } from "./fleet-artifacts.mjs";
 import { pullRequestsInEvidence } from "./fleet-display.mjs";
 import { fleetDiagnostic, invocationReceipt, notLaunched } from "./fleet-receipt.mjs";
 import { leaseMs, legacyLeaseMs } from "./fleet-claims.mjs";
@@ -91,8 +92,12 @@ function resultFor(output) {
   const result = output?.result;
   if (output?.diagnosticCode === "deadline_reached")
     return { summary: "Worker reached its invocation deadline. Any returned artifacts are partial.", diagnosticCode: "deadline_reached", artifacts: result?.artifacts ?? [] };
-  if (result?.outcome !== "completed") return { summary: "Worker did not complete the task.",
-    ...(fleetDiagnostic.safeParse(output?.diagnosticCode).success ? { diagnosticCode: output.diagnosticCode } : {}) };
+  if (result?.outcome !== "completed") {
+    const diagnosticCode = fleetDiagnostic.safeParse(output?.diagnosticCode).data;
+    const summary = diagnosticCode === "executor_invocation_failed" && result?.summary === artifactCountFailure
+      ? artifactCountFailure : "Worker did not complete the task.";
+    return { summary, ...(diagnosticCode && { diagnosticCode }) };
+  }
   const summary = typeof result.summary === "string" ? result.summary.slice(0, 8192) : "";
   const pullRequests = pullRequestsInEvidence(result.evidence);
   return { summary, ...(Array.isArray(result.artifacts) && { artifacts: result.artifacts }),

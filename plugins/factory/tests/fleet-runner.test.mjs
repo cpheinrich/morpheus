@@ -157,6 +157,22 @@ test("a verified invocation deadline settles as failed with its partial artifact
   });
 });
 
+test("the artifact count diagnosis is surfaced only from a trusted executor failure", async (t) => {
+  const summary = "The worker declared more than 8 output artifacts. Return the required files and select fewer optional captures.";
+  for (const diagnosticCode of ["executor_invocation_failed", undefined]) {
+    const { runner, task, started } = await fixture(t);
+    assert.equal(await runner.tick(), "running");
+    const run = await started();
+    run.resolve({ ...output("failed", { summary }), diagnosticCode });
+    await setImmediate();
+    assert.equal(await runner.tick(), "settled");
+    assert.equal(task.state, "TASK_STATE_FAILED");
+    assert.deepEqual(task.result, diagnosticCode
+      ? { summary, diagnosticCode }
+      : { summary: "Worker did not complete the task." });
+  }
+});
+
 test("a cancellation committed during the first renewal prevents execution", async (t) => {
   const { options, task, executions } = await fixture(t);
   const call = options.call;
