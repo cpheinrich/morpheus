@@ -6,6 +6,14 @@ import UIKit
 
 @MainActor
 struct ScreenCommentReviewTests {
+    @Test func hostsSeeBatchNotesByDefault() {
+        let configuration = ScreenQAConfiguration(
+            appName: "Sample App", accountID: nil, isAvailable: false, isForeground: true,
+            showsLauncher: false, screenName: "Example", accessExplanation: "",
+            send: { _, _, _, _, _, _ in })
+        #expect(configuration.showsBatchNotes)
+    }
+
     @Test(arguments: [true, false])
     func reviewOffersBatchNotesOnlyWhenEnabled(showsBatchNotes: Bool) throws {
         let account = "screen-qa-review-\(UUID().uuidString)"
@@ -15,15 +23,15 @@ struct ScreenCommentReviewTests {
         try addComments(1, to: session)
 
         var requestedNotesAccessory = false
-        var configuration = ScreenQAConfiguration(
+        let configuration = ScreenQAConfiguration(
             appName: "Sample App", accountID: account, isAvailable: true, isForeground: true,
             showsLauncher: false, screenName: "Example", accessExplanation: "",
             send: { _, _, _, _, _, _ in },
             dictation: { _, _, _ in
                 requestedNotesAccessory = true
                 return AnyView(EmptyView())
-            })
-        if !showsBatchNotes { configuration.showsBatchNotes = false }
+            },
+            showsBatchNotes: showsBatchNotes)
 
         let controller = UIHostingController(
             rootView: ScreenCommentReview(configuration: configuration, session: session)
