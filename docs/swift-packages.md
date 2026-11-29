@@ -76,6 +76,9 @@ Apps declare `https://github.com/cpheinrich/morpheus` with a version requirement
 `Package.swift` or an Xcode package reference, and commit the resulting `Package.resolved`. Pin
 release tags only; a branch or revision pin is not supported.
 
+Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
+`ScreenQAConfiguration` when the host cannot store those notes.
+
 A behavior change that more than one app would share is made here, not in the app: claim a
 Morpheus roadmap item and open a pull request, or, without write access, file a sanitized issue and
 link it from the app's item. The app updates its pin after a tagged release contains the change.
