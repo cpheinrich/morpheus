@@ -6,7 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { cleanupWorkerInputs, enrolledSandbox, fleetWorkerRoute, gatewayWorker, readWorkerConfig, reconcileWorker, recoverWorkerAdmission } from "../src/gateway-worker.mjs";
-import { readArtifactFiles, readCheckpointFiles } from "../src/fleet-artifacts.mjs";
+import { ArtifactCountLimitError, artifactCountFailure, maxOutputArtifacts, readArtifactFiles, readCheckpointFiles } from "../src/fleet-artifacts.mjs";
 import { checkoutWorkspace, checkoutSingleProjectCredentials, credentialEnrollment } from "../src/fleet-workspace-checkout.mjs";
 import { studioCheckout } from "../src/fleet-source.mjs";
 import { invocationFromWorker, notLaunched } from "../src/fleet-receipt.mjs";
@@ -44,22 +44,21 @@ async function prepare({ task, admissionId, resume, prompt, gatewayBaseUrl, chec
     throw new Error("Studio checkout does not match this admission");
   const outputDir = join(cwd, `.factory-artifacts-${admissionId}`);
   await mkdir(outputDir, { mode: 0o700 });
-  const handoff = `${prompt}${paths ? `\n\nAuthorized workspace checkouts: ${JSON.stringify(paths)}. Comparison refs are pinned in each checkout. Use morpheus credentials run -- <trusted-command> only for declared companions; keep all repositories on their normal review, CI and release path.` : ""}\n\nFor output artifacts, write files directly in ${outputDir}. Include each file in the final evidence array as artifact:<filename>. Use flat filenames. Before a long operation, atomically write checkpoint.json there as a JSON array of completed artifact filenames to return if the invocation reaches its deadline. Each file must be at most 8 MiB.`;
+  const handoff = `${prompt}${paths ? `\n\nAuthorized workspace checkouts: ${JSON.stringify(paths)}. Comparison refs are pinned in each checkout. Use morpheus credentials run -- <trusted-command> only for declared companions; keep all repositories on their normal review, CI and release path.` : ""}\n\nFor output artifacts, write files directly in ${outputDir}. Include each file in the final evidence array as artifact:<filename>. Use flat filenames and select at most ${maxOutputArtifacts} files, including the primary deliverable and any required handoff. Use any remaining slots for optional evidence. Each file must be at most 8 MiB. Before a long operation, atomically write checkpoint.json there as a JSON array of at most ${maxOutputArtifacts} completed artifact filenames to return if the invocation reaches its deadline. The checkpoint manifest itself does not belong in that array.`;
   return { outputDir, handoff, checkout: checkout ? cwd : undefined, claudeGateway: claude ? gateway.baseUrl : undefined,
     credentialEnrollment: credentialEnrollment(config) };
 }
 
 async function emitArtifacts(outputDir, result, deadline) {
-  if (controller.signal.aborted || (!deadline && result.outcome !== "completed")) return true;
+  if (controller.signal.aborted || (!deadline && result.outcome !== "completed")) return null;
   try {
-    const files = deadline
-      ? readCheckpointFiles(outputDir)
+    const files = deadline ? readCheckpointFiles(outputDir)
       : readArtifactFiles(outputDir, result.evidence.filter((item) => item.startsWith("artifact:")).map((item) => item.slice(9)));
     for await (const file of files)
       console.log(JSON.stringify({ artifact: { ...file, bytes: file.bytes.toString("base64") } }));
-    return true;
-  } catch {
-    return deadline;
+    return null;
+  } catch (error) {
+    return error instanceof ArtifactCountLimitError ? artifactCountFailure : "Studio could not read the declared artifacts.";
   }
 }
 
@@ -85,12 +84,17 @@ async function execute(job) {
   return publishInvocation(outputDir, outcome);
 }
 
+function artifactFailure(summary) {
+  return { diagnosticCode: "executor_invocation_failed", result: { outcome: "failed", summary } };
+}
+
 async function publishInvocation(outputDir, outcome) {
   const invocation = invocationFromWorker(outcome);
   const deadline = outcome.diagnosticCode === "deadline_reached";
   const result = deadline ? { outcome: "failed" } : outcome.result;
-  if (outcome.terminationVerified && !await emitArtifacts(outputDir, result, deadline))
-    return { terminationVerified: true, invocation, result: { outcome: "failed", summary: "Studio could not read the declared artifacts." } };
+  const artifactError = outcome.terminationVerified ? await emitArtifacts(outputDir, result, deadline) : null;
+  if (!deadline && artifactError)
+    return { terminationVerified: true, invocation, ...artifactFailure(artifactError) };
   return { terminationVerified: outcome.terminationVerified, sessionId: outcome.sessionId, invocation, result,
     ...(deadline ? { diagnosticCode: outcome.diagnosticCode } : {}) };
 }
@@ -133,8 +137,9 @@ async function recoverCompleted(job, observed, proof) {
   const { cwd } = await executionCheckout(config, source, checkout);
   if (observed.binding.cwd !== cwd) return proof;
   if (config.fleetCredentials) await checkoutSingleProjectCredentials(cwd, source, config.fleetCredentials, true);
-  const emitted = await emitArtifacts(join(cwd, `.factory-artifacts-${job.admissionId}`), observed.result, false);
-  return emitted ? { ...proof, result: observed.result } : proof;
+  const artifactError = await emitArtifacts(join(cwd, `.factory-artifacts-${job.admissionId}`), observed.result, false);
+  if (artifactError === artifactCountFailure) return { ...proof, ...artifactFailure(artifactError) };
+  return artifactError ? proof : { ...proof, result: observed.result };
 }
 
 async function dispatch(value) {

@@ -157,6 +157,22 @@ test("a verified invocation deadline settles as failed with its partial artifact
   });
 });
 
+test("the artifact count diagnosis is surfaced only from a trusted executor failure", async (t) => {
+  const summary = "The worker declared more than 8 output artifacts. Return the required files and select fewer optional captures.";
+  for (const diagnosticCode of ["executor_invocation_failed", undefined]) {
+    const { runner, task, started } = await fixture(t);
+    assert.equal(await runner.tick(), "running");
+    const run = await started();
+    run.resolve({ ...output("failed", { summary }), diagnosticCode });
+    await setImmediate();
+    assert.equal(await runner.tick(), "settled");
+    assert.equal(task.state, "TASK_STATE_FAILED");
+    assert.deepEqual(task.result, diagnosticCode
+      ? { summary, diagnosticCode }
+      : { summary: "Worker did not complete the task." });
+  }
+});
+
 test("a cancellation committed during the first renewal prevents execution", async (t) => {
   const { options, task, executions } = await fixture(t);
   const call = options.call;
@@ -452,6 +468,31 @@ test("late cleanup restores a completed result during the same supervised lease"
   assert.equal(recoveredID, run.admissionId);
   assert.equal(task.state, "TASK_STATE_COMPLETED");
   assert.deepEqual(calls.at(-1)[1].result, { summary: "Retained handoff", artifacts: ["handoff.json"] });
+});
+
+test("late cleanup can recover the artifact count diagnosis during the same supervised lease", async (t) => {
+  const { options, task, started, calls } = await fixture(t);
+  const summary = "The worker declared more than 8 output artifacts. Return the required files and select fewer optional captures.";
+  const runner = createFleetRunner({ ...options, recover: async (id, observed, restore) => {
+    assert.equal(observed.id, taskId);
+    assert.equal(restore.canPublish(), true);
+    return {
+      terminationVerified: true,
+      invocation: { launch: "session", admissionId: id, sessionId: "01890000-0000-7000-8000-000000000005" },
+      diagnosticCode: "executor_invocation_failed",
+      result: { outcome: "failed", summary },
+    };
+  } });
+  assert.equal(await runner.tick(), "running");
+  const run = await started();
+  run.resolve({ terminationVerified: false });
+  await setImmediate();
+  assert.equal(await runner.tick(), "settled");
+  assert.equal(task.state, "TASK_STATE_FAILED");
+  assert.deepEqual(task.result, { summary, diagnosticCode: "executor_invocation_failed" });
+  assert.deepEqual(calls.at(-1)[1].invocation, {
+    launch: "session", admissionId: run.admissionId, sessionId: "01890000-0000-7000-8000-000000000005",
+  });
 });
 
 test("restart during source preparation settles as never launched", async (t) => {

@@ -788,12 +788,20 @@ test('--reconcile fails closed on incomplete, unproven or ambiguous evidence, an
 
 test('Studio executor attests distinct fresh sessions and only recovers the exact admission and attempt', async t => {
   const f = await setup(t, `import json,pathlib,sys,uuid
-sys.stdin.read()
+prompt=sys.stdin.read()
+assert 'select at most 8 files' in prompt
 output=next(pathlib.Path('.').glob('.factory-artifacts-*'))
-(output/'result.txt').write_text('blue')
+names=['result.txt']
+if 'count boundary fixture' in prompt:
+    names=[f'result-{i}.txt' for i in range(8)]
+if 'count overflow fixture' in prompt:
+    names=[f'result-{i}.txt' for i in range(9)]
+for name in names:
+    (output/name).write_text('blue')
 (output/'unlisted.txt').write_text('private')
 print(json.dumps({'type':'thread.started','thread_id':str(uuid.uuid4())}),flush=True)
-print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps({'outcome':'completed','summary':'done','evidence':['artifact:result.txt'],'question':''})}}),flush=True)
+evidence=[None] if 'malformed evidence fixture' in prompt else ['artifact:'+name for name in names]
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps({'outcome':'completed','summary':'done','evidence':evidence,'question':''})}}),flush=True)
 print(json.dumps({'type':'turn.completed'}),flush=True)
 `);
   execFileSync('git', ['-C', f.cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Fixture', '--allow-empty']);
@@ -833,11 +841,45 @@ print(json.dumps({'type':'turn.completed'}),flush=True)
   assert.equal(invocation.timing.endedAt, guardian.timing.endedAt);
   await rm(join(f.cwd, `.factory-artifacts-${good.admissionId}`), { recursive: true });
   const nextBinding = { taskId: randomUUID(), attemptId: randomUUID() };
-  const second = await run(revision, "Second session on the same slot", nextBinding);
-  assert.notEqual(second.lines[1].outcome.invocation.sessionId, invocation.sessionId);
-  assert.notEqual(second.lines[1].outcome.invocation.admissionId, invocation.admissionId);
+  const second = await run(revision, "Return the count boundary fixture", nextBinding);
+  const { outcome: accepted } = second.lines.at(-1);
+  assert.notEqual(accepted.invocation.sessionId, invocation.sessionId);
+  assert.notEqual(accepted.invocation.admissionId, invocation.admissionId);
+  assert.equal(accepted.result.outcome, 'completed');
+  assert.deepEqual(second.lines.slice(0, -1).map(line => line.artifact.name),
+    Array.from({ length: 8 }, (_, i) => `result-${i}.txt`));
+  await rm(join(f.cwd, `.factory-artifacts-${second.admissionId}`), { recursive: true });
+  const excess = await run(revision, "Return the count overflow fixture");
+  assert.deepEqual(excess.lines.map(line => Object.keys(line)), [['outcome']]);
+  const { outcome: refused } = excess.lines[0];
+  assert.equal(refused.terminationVerified, true);
+  assert.equal(refused.invocation.admissionId, excess.admissionId);
+  assert.equal(refused.diagnosticCode, 'executor_invocation_failed');
+  assert.deepEqual(refused.result, {
+    outcome: 'failed',
+    summary: 'The worker declared more than 8 output artifacts. Return the required files and select fewer optional captures.',
+  });
   const recovered = await exchange({ op: 'recover', admissionId: good.admissionId, binding });
   assert.deepEqual(recovered.lines, [{ outcome: { terminationVerified: true, admissionId: good.admissionId, invocation } }]);
+  const cleanupOnly = await exchange({ op: 'recover', admissionId: excess.admissionId, binding });
+  const proof = { terminationVerified: true, admissionId: excess.admissionId, invocation: refused.invocation };
+  assert.deepEqual(cleanupOnly.lines, [{ outcome: proof }]);
+  const recoveredLimit = await exchange({ op: 'recover', admissionId: excess.admissionId, binding,
+    recovery: { source: { project: 'fixture', revision } } });
+  assert.deepEqual(recoveredLimit.lines, [{ outcome: {
+    ...proof, diagnosticCode: 'executor_invocation_failed', result: refused.result,
+  } }]);
+  await rm(join(f.cwd, `.factory-artifacts-${excess.admissionId}`), { recursive: true });
+  const malformed = await run(revision, "Return the malformed evidence fixture");
+  assert.deepEqual(malformed.lines.map(line => Object.keys(line)), [['outcome']]);
+  const { outcome: unreadable } = malformed.lines[0];
+  assert.equal(unreadable.terminationVerified, true);
+  const malformedEvents = await readFile(join(f.state, malformed.admissionId, 'events.jsonl'), 'utf8');
+  const malformedThread = malformedEvents.trim().split('\n').map(line => JSON.parse(line)).find(event => event.type === 'thread.started');
+  assert.equal(unreadable.invocation.launch, 'session');
+  assert.equal(unreadable.invocation.admissionId, malformed.admissionId);
+  assert.equal(unreadable.invocation.sessionId, malformedThread.thread_id);
+  assert.deepEqual(unreadable.result, { outcome: 'failed', summary: 'Studio could not read the declared artifacts.' });
   const foreign = await exchange({ op: 'recover', admissionId: good.admissionId, binding: nextBinding });
   assert.deepEqual(foreign.lines, [{ outcome: { terminationVerified: false } }]);
 });
