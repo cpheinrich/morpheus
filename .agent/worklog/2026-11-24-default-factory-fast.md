@@ -58,6 +58,9 @@ The initial review found three mismatches between requested and effective speed.
 
 ```morpheus-review
 {
+  "trunkIntegrations": [
+    { "commit": "6712cdabedbbf919099def45c0995a51b0d69549", "reason": "Retained the current trunk versions of two unrelated roadmap records. The reviewed Factory source required no manual conflict resolution." }
+  ],
   "version": 2,
   "base": "ad6a186d2ac4060455bc80c3f1a0a52cccdf0f0b",
   "reviewed": "487ad4c522121832d7b5217aeefc3bdf88adcba7",
