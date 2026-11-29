@@ -106,9 +106,9 @@ xcrun xcresulttool export attachments \
 
 ## Consuming and changing a package
 
-Apps declare `https://github.com/cpheinrich/morpheus` with a version requirement, in
-`Package.swift` or an Xcode package reference, and commit the resulting `Package.resolved`. Pin
-release tags only; a branch or revision pin is not supported.
+Declare `https://github.com/cpheinrich/morpheus` in the app's `Package.swift` or Xcode package
+reference with a release version requirement. Link the selected library product to the app target,
+resolve dependencies with the app's toolchain, and commit the resulting `Package.resolved`.
 
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
