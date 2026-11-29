@@ -3,6 +3,7 @@
 Morpheus publishes native code that several apps share as Swift package products. SwiftPM reads a
 dependency's manifest only from the repository root, so the root `Package.swift` declares every
 product, and all products share this repository's SemVer release tags.
+[SwiftPM package model](https://docs.swift.org/latest/documentation/packagemanagerdocs/introducingpackages/)
 
 | Product | Source | Tests |
 |---|---|---|
@@ -10,9 +11,9 @@ product, and all products share this repository's SemVer release tags.
 
 ## Package boundary
 
-- **Opt-in products.** An app links only the products it names; adding a product changes no
-  existing consumer. Each product is independent, with its own source and tests under
-  `packages/swift/<Package>/`.
+- **Opt-in products.** Each product has its own source and tests under `packages/swift/<Feature>/`.
+  Apps select the products they link. The deployment minimum, Swift tools version, and release
+  tags apply to the whole manifest.
 - **Apple frameworks only.** The manifest declares no package dependencies, so a Morpheus pin
   never adds third-party code to a consumer's `Package.resolved`. A dependency would be an
   architecture decision, recorded before it lands, and CI would then require a committed
@@ -23,6 +24,32 @@ product, and all products share this repository's SemVer release tags.
 - **Generic code only.** Package source, tests and fixtures carry no app identifiers, private
   data or credentials; app-specific configuration stays in the app.
 
+## Extracting a product from an app
+
+1. Read the existing app implementation and its tests. Identify the behavior another app can use
+   and the app settings, services, and data it needs. Use the existing
+   `morpheus-swift-packages` skill to route shared changes to Morpheus.
+2. Move the reusable behavior and its regression tests into
+   `packages/swift/<Feature>/Sources/Morpheus<Feature>/` and
+   `packages/swift/<Feature>/Tests/Morpheus<Feature>Tests/`. In the root [`Package.swift`](../Package.swift),
+   register a library product and its source and test targets with the shared `swiftSettings`.
+   Use Screen QA as the example. Keep the public API small and expose configuration or callbacks
+   where apps have different requirements.
+3. Keep SDK setup, app identity, credentials, and environment selection in the host app.
+   `ScreenQAConfiguration.send` shows the pattern. The package handles the comment flow and calls
+   the uploader supplied by each app. For a subscription feature, shared code could use StoreKit
+   and call an app-supplied backend sync function. The app would supply its product IDs and Firebase
+   setup, and the backend would verify purchases and own the entitlement records. For auth, shared
+   code could manage sign-in state while each app supplies the sign-in operations backed by its
+   configured Firebase Auth client. If a product needs a direct SDK dependency, record the
+   architecture decision, commit the root `Package.resolved`, and check existing consumers'
+   resolution and iOS requirements.
+4. Test the package with synthetic inputs and stubbed service calls. Cover the app's real service
+   integration in its own tests, using Firebase emulators for Auth, Firestore, and rules where
+   applicable. Check that [native CI](#continuous-integration) runs the new product's tests and the
+   existing suites. After the shared release, [adopt it explicitly](#consuming-and-changing-a-package)
+   in the originating app, remove the duplicated implementation, and rerun the app's affected flow.
+
 ## Schemes and adding a product
 
 While `MorpheusScreenQA` is the only product, Xcode generates one automatic scheme named after the
@@ -30,8 +57,15 @@ package, so the package is named `MorpheusScreenQA` and that scheme runs its tes
 product, Xcode generates one scheme per product, whose test actions are empty, plus
 `<package name>-Package`, which runs every test target. Whoever adds the second product renames
 the package, if wanted, and moves the CI caller's `scheme` to the `-Package` scheme in the same
-pull request. The package name is display-only: consumers identify the package by its URL
-(`morpheus`).
+pull request. For example, with the manifest name `Morpheus`, use `Morpheus-Package`. Use the same
+scheme in the private validation caller while Morpheus is public. Update the
+existing manifest and workflow assertions in `tests/swift-packages.test.ts` and `tests/workflows.test.ts`
+to reflect the added target and the aggregate scheme. The package name is display-only for remote
+consumers, which identify the dependency by its URL (`morpheus`).
+
+Verify the scheme with `xcodebuild -list` from the repository root. On the first multi-product run,
+open the exported `Results/tests.json` and confirm that each product's suite actually executed.
+The total test count can be green while one product is missing from the selected scheme.
 
 ## Continuous integration
 
