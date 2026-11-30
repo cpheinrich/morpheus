@@ -75,10 +75,9 @@ jobs:
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-      SKIP_DOMAIN_FLAG: ${{ github.event_name == 'push' && inputs.stage-production && '--skip-domain' || '' }}
     steps:
       - name: Verify staged production build runner
-        if: env.SKIP_DOMAIN_FLAG == '--skip-domain'
+        if: github.event_name == 'push' && inputs.stage-production
         shell: bash
         working-directory: .
         run: |
@@ -125,6 +124,8 @@ jobs:
         env:
           LC_ALL: C
           PRODUCTION_FLAG: ${{ github.event_name == 'push' && '--prod' || '' }}
+          # Step env takes precedence over values written to GITHUB_ENV by the build.
+          SKIP_DOMAIN_FLAG: ${{ github.event_name == 'push' && inputs.stage-production && '--skip-domain' || '' }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           deployment_url="$(vercel deploy --prebuilt ${PRODUCTION_FLAG:+"$PRODUCTION_FLAG"} ${SKIP_DOMAIN_FLAG:+"$SKIP_DOMAIN_FLAG"} --token="$VERCEL_TOKEN")"

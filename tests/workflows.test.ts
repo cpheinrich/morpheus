@@ -659,11 +659,11 @@ describe("vercel-deploy.yml", () => {
     expect(wf.on.workflow_call.inputs["stage-production"]).toMatchObject({ type: "boolean", default: false });
     expect(wf.on.workflow_call.inputs["vercel-cli-version"]?.default).toBe("59.3.0");
     expect(wf.concurrency).toEqual({ group: "vercel-${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": true });
-    expect(job.env.SKIP_DOMAIN_FLAG).toBe("${{ github.event_name == 'push' && inputs.stage-production && '--skip-domain' || '' }}");
+    expect(job.env).not.toHaveProperty("SKIP_DOMAIN_FLAG");
     expect(job["runs-on"]).toBe("ubuntu-latest");
     const guard = job.steps.find((step) => step.name === "Verify staged production build runner");
     expect(job.steps[0]).toBe(guard);
-    expect(guard?.if).toBe("env.SKIP_DOMAIN_FLAG == '--skip-domain'");
+    expect(guard?.if).toBe("github.event_name == 'push' && inputs.stage-production");
     expect(guard?.["working-directory"]).toBe(".");
     for (const [RUNNER_OS, RUNNER_ARCH, status] of [
       ["Linux", "X64", 0], ["Linux", "ARM64", 1], ["macOS", "X64", 1],
@@ -672,7 +672,9 @@ describe("vercel-deploy.yml", () => {
     }
     const pull = job.steps.find((step) => step.name === "Pull Vercel project settings");
     expect(pull?.env?.VERCEL_ENVIRONMENT).toBe("${{ github.event_name == 'push' && 'production' || 'preview' }}");
-    for (const step of [job.steps.find((step) => step.name === "Build deployment"), job.steps.find((step) => step.id === "deploy")]) {
+    const deploy = job.steps.find((step) => step.id === "deploy");
+    expect(deploy?.env?.SKIP_DOMAIN_FLAG).toBe("${{ github.event_name == 'push' && inputs.stage-production && '--skip-domain' || '' }}");
+    for (const step of [job.steps.find((step) => step.name === "Build deployment"), deploy]) {
       expect(step?.env?.PRODUCTION_FLAG).toBe("${{ github.event_name == 'push' && '--prod' || '' }}");
     }
   });
@@ -683,13 +685,17 @@ describe("vercel-deploy.yml", () => {
     { mode: "pull request", buildFlags: [], deployFlags: [] },
   ])("passes the exact CLI arguments and exports the artifact URL for a $mode", async ({ buildFlags, deployFlags }) => {
     const { steps } = (await readVercel()).jobs.deploy;
-    const env = { PRODUCTION_FLAG: buildFlags[0] ?? "", SKIP_DOMAIN_FLAG: deployFlags[1] ?? "" };
+    const env = { PRODUCTION_FLAG: buildFlags[0] ?? "" };
     const build = runVercelStep(steps.find((step) => step.name === "Build deployment"), env);
     expect(build.status).toBe(0);
     expect(build.stderr.split("\n")).toEqual(["build", ...buildFlags, "--token=synthetic token", ""]);
 
     const url = "https://sample-artifact-123.deployments.example.com";
-    const deploy = runVercelStep(steps.find((step) => step.id === "deploy"), { ...env, VERCEL_STDOUT: `${url}\n` });
+    const deploy = runVercelStep(steps.find((step) => step.id === "deploy"), {
+      ...env,
+      SKIP_DOMAIN_FLAG: deployFlags[1] ?? "",
+      VERCEL_STDOUT: `${url}\n`,
+    });
     expect(deploy.status).toBe(0);
     expect(deploy.stderr.split("\n")).toEqual(["deploy", "--prebuilt", ...deployFlags, "--token=synthetic token", ""]);
     expect(deploy.stdout).toBe(`url=${url}\n`);
