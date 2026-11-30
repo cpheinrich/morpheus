@@ -1,21 +1,21 @@
 ---
 owner: cpheinrich
-date: 2026-11-23
+date: 2026-11-30
 agents:
   - codex
-previous: .agent/inbox-archive/2026-11-23-2013-cpheinrich.md
+previous: .agent/inbox-archive/2026-11-30-2030-cpheinrich.md
 ---
-# Inbox — 2026-11-23
+# Inbox — 2026-11-30
 
-The issue automation verified and closed [#693](https://github.com/cpheinrich/morpheus/issues/693)
-against merged [PR #736](https://github.com/cpheinrich/morpheus/pull/736) and 63 passing current-main
-regressions. [PR #764](https://github.com/cpheinrich/morpheus/pull/764) adds validated sibling-worktree
-context reads for #691 and merged after independent review with no findings and passing required checks.
-[PR #767](https://github.com/cpheinrich/morpheus/pull/767) preserves branded ASO terms through
-deduplication and closed #765 after independent review and passing required checks.
-The ledger records 94 of 102 tracked issues closed. Three intervening closures (#335, #723, #759)
-were reconciled with owner or merged evidence. The prior inbox is
-[archived](../../.agent/inbox-archive/2026-11-23-2013-cpheinrich.md); both unanswered items remain.
+The issue automation closed [#600](https://github.com/cpheinrich/morpheus/issues/600) after
+verifying the merged Kairos session gate, recorded founder sign-in acceptance and five fresh
+anonymous document/search/RSC probes. All redirected to sign-in with private, no-store responses.
+[PR #783](https://github.com/cpheinrich/morpheus/pull/783) fixes cross-repository Claude task-context
+attribution for #687: 4,723 tests passed and independent review cleared it without findings.
+The reviewed PR merged after required final-head checks passed, closing #687. Its remote branch
+was deleted. The ledger records 97 of 104
+tracked issues closed. The prior inbox is [archived](../../.agent/inbox-archive/2026-11-30-2030-cpheinrich.md);
+both unanswered items below remain unchanged.
 
 ## ❗ 1. Kairos certificate-chain evidence · `codex`
 
@@ -36,9 +36,12 @@ were reconciled with owner or merged evidence. The prior inbox is
 
 ## ✅ 3. Remaining work is tracked · `codex`
 
-Queued source work: cross-repository evidence attribution (#687), durable worktree storage (#423),
-active Factory cache preservation (#481), and legacy review provenance (#628).
-#600 needs consumer HQ authorization acceptance; #707 needs live Fleet host qualification.
-These deployment/credential steps were not activated. #451 remains the intentional Manager log;
-its older predecessor #335 was archived by the owner. Unrelated audit PRs and claims remain intact.
-Detailed next actions and evidence are in `local/issue-triage/progress.md` and its atomic JSON ledger.
+Source work remains for durable worktree storage (#423), active Factory cache preservation (#481),
+legacy review provenance (#628), and keyboard/touch section links (#771).
+#707 needs live Fleet host qualification under its separate operating authority.
+#451 remains the intentional Manager audit log. Unrelated PRs and claims remain intact.
+
+Kairos's current HQ boundary is verified. The separate decision about older immutable deployment
+URLs remains in [KA-26-11-14-00.11.05](https://github.com/cpheinrich/kairos/blob/main/hq/product/roadmap/KA-26-11-14-00.11.05-close-old-deployment-hq-exposure.md).
+This run changed no production settings, identities or credentials. Detailed evidence and next
+actions are in the local issue-triage JSON and Markdown ledger.
