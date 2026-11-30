@@ -1,5 +1,5 @@
 import { createPublicKey, verify } from "node:crypto";
-import { parseInstant } from "../scheduler/core.js";
+import { parseUtcInstant } from "./occurrence.js";
 /** Raised by the content builders; verification turns it into a refusal. */
 export class ContentError extends Error {
     reason;
@@ -96,8 +96,8 @@ export function verifyAdmission(input) {
     const { fields, expected } = input;
     return signed(() => {
         const content = admissionContent(input.header, fields);
-        if (!parseInstant(fields.scheduledFor)) {
-            throw new ContentError("invalid-scheduled-for", "scheduled-for must be a canonical UTC instant like 2026-01-01T00:00:00Z");
+        if (!parseUtcInstant(fields.scheduledFor)) {
+            throw new ContentError("invalid-scheduled-for", "scheduled-for must be a strict UTC instant like 2026-01-01T00:00:00Z or 2026-01-01T00:00:00.000Z");
         }
         if (fields.repository !== expected.repository)
             throw new ContentError("wrong-repository", "admission is for another repository");

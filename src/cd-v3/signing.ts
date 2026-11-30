@@ -1,11 +1,12 @@
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
-import { parseInstant } from "../scheduler/core.js";
+import { parseUtcInstant } from "./occurrence.js";
 
 /**
  * CD V3 signed admission and rerun grants. The signed bytes are a caller-supplied header that names
  * the lane's version/profile, then `name=value` lines joined by `\n` with no trailing newline. The
  * header is trusted caller policy, so an existing adapter keeps its established bytes per lane and
- * a signature made for one lane never verifies in another.
+ * a signature made for one lane never verifies in another. Every value is signed verbatim; in
+ * particular `scheduled-for` keeps whichever strict UTC spelling the adapter issued.
  */
 
 export interface AdmissionFields {
@@ -151,8 +152,8 @@ export function verifyAdmission(input: AdmissionVerification): Verification {
   const { fields, expected } = input;
   return signed(() => {
     const content = admissionContent(input.header, fields);
-    if (!parseInstant(fields.scheduledFor)) {
-      throw new ContentError("invalid-scheduled-for", "scheduled-for must be a canonical UTC instant like 2026-01-01T00:00:00Z");
+    if (!parseUtcInstant(fields.scheduledFor)) {
+      throw new ContentError("invalid-scheduled-for", "scheduled-for must be a strict UTC instant like 2026-01-01T00:00:00Z or 2026-01-01T00:00:00.000Z");
     }
     if (fields.repository !== expected.repository) throw new ContentError("wrong-repository", "admission is for another repository");
     if (expected.channel !== undefined && fields.channel !== expected.channel) throw new ContentError("wrong-channel", "admission is for another channel");

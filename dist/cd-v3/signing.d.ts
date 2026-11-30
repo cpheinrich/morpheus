@@ -3,7 +3,8 @@ import { type KeyObject } from "node:crypto";
  * CD V3 signed admission and rerun grants. The signed bytes are a caller-supplied header that names
  * the lane's version/profile, then `name=value` lines joined by `\n` with no trailing newline. The
  * header is trusted caller policy, so an existing adapter keeps its established bytes per lane and
- * a signature made for one lane never verifies in another.
+ * a signature made for one lane never verifies in another. Every value is signed verbatim; in
+ * particular `scheduled-for` keeps whichever strict UTC spelling the adapter issued.
  */
 export interface AdmissionFields {
     repository: string;

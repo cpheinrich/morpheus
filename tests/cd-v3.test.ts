@@ -8,6 +8,7 @@ import {
   grantContent,
   historySince,
   parseStagingReceipt,
+  parseUtcInstant,
   promotionEligibility,
   reconcileDispatch,
   verifyAdmission,
@@ -51,6 +52,15 @@ const ADMISSION_BYTES = [
   "source-sha=-",
 ].join("\n");
 const ADMISSION_SIGNATURE = "IrSo9d1/L8JFtJA7zYOfMmXdITyopqj8ftZ68OhTKjWN+Hb4oncilRyI8vPWpHaVfS33XhUu8rtK84TV83DpBg==";
+// The same occurrence in the millisecond spelling another existing adapter issues, signed verbatim.
+const MILLIS = "2026-01-01T06:00:00.000Z";
+const MILLIS_BYTES = ADMISSION_BYTES.replace("scheduled-for=2026-01-01T06:00:00Z", `scheduled-for=${MILLIS}`);
+const MILLIS_SIGNATURE = "t394ICdfG21BJr92LYsgub+aDfP3m4Al+c28Ecc5KXEM+IJxXugtT4PxvHZmLa8hn0JzAkSyirQ/s/orlRh2Dw==";
+// Malformed instants every layer refuses: naive, date-only, offset, other precision, impossible.
+const BAD_INSTANTS = [
+  "2026-01-01T06:00:00", "2026-01-01", "2026-01-01 06:00:00Z", "2026-01-01T06:00:00+00:00", "2026-01-01T06:00:00z",
+  "2026-01-01T06:00Z", "2026-01-01T06:00:00.0Z", "2026-01-01T06:00:00.000000Z", "2026-02-30T06:00:00Z", "2026-01-01T24:00:00Z", "Thu, 01 Jan 2026 06:00:00 GMT",
+];
 
 const grant: GrantFields = { repository: REPO, channel: "staging", runId: 1001, runAttempt: 2, sourceSha: SOURCE };
 const GRANT_SIGNATURE = "5nfIqqfSdbcpUj1ubVAlrmZGZlc+PMPRJpcsloEmjefqtnKOGcGwvhyxmHdp76siChG8nuDU90jtoBCmPEHIAA==";
@@ -115,8 +125,22 @@ describe("signed admission", () => {
     for (const header of ["", "two\nlines", "cr\r"]) expect(admit({}, { header }), JSON.stringify(header)).toMatchObject({ ok: false, reason: "invalid-header" });
   });
 
-  it("refuses a non-canonical occurrence instant", () => {
-    for (const scheduledFor of ["2026-01-01T06:00:00.000Z", "2026-01-01 06:00:00Z", "2026-02-30T06:00:00Z"]) {
+  it("verifies both strict UTC spellings over their exact issued bytes, without normalizing", () => {
+    expect(MILLIS_BYTES).toContain("\nscheduled-for=2026-01-01T06:00:00.000Z\n");
+    expect(admissionContent(STAGING, { ...admission, scheduledFor: MILLIS })).toBe(MILLIS_BYTES);
+    expect(admit({ scheduledFor: MILLIS }, { signature: MILLIS_SIGNATURE })).toEqual({ ok: true, content: MILLIS_BYTES });
+    expect(admit({}, { signature: ADMISSION_SIGNATURE })).toEqual({ ok: true, content: ADMISSION_BYTES });
+    // Each spelling's proof covers only its own bytes.
+    expect(admit({ scheduledFor: MILLIS }, { signature: ADMISSION_SIGNATURE })).toMatchObject({ ok: false, reason: "bad-signature" });
+    expect(admit({}, { signature: MILLIS_SIGNATURE })).toMatchObject({ ok: false, reason: "bad-signature" });
+    expect(parseUtcInstant(MILLIS)!.getTime()).toBe(Date.UTC(2026, 0, 1, 6));
+    expect(parseUtcInstant(admission.scheduledFor)!.getTime()).toBe(Date.UTC(2026, 0, 1, 6));
+    expect(parseUtcInstant("2026-01-01T06:00:00.123Z")!.getTime()).toBe(Date.UTC(2026, 0, 1, 6, 0, 0, 123));
+  });
+
+  it("refuses a malformed occurrence instant", () => {
+    for (const bad of [...BAD_INSTANTS, undefined, 0]) expect(parseUtcInstant(bad), String(bad)).toBeNull();
+    for (const scheduledFor of BAD_INSTANTS) {
       const fields = { ...admission, scheduledFor };
       expect(admit(fields, { signature: signWith(privateKey, admissionContent(STAGING, fields)) }), scheduledFor)
         .toMatchObject({ ok: false, reason: "invalid-scheduled-for" });
@@ -202,15 +226,48 @@ describe("admission history", () => {
     expect(check([run(1, { created_at: at(ADMISSION_WINDOW_MS + 1) })])).toMatchObject({ kind: "reject", reason: expect.stringContaining("24 hours") });
   });
 
-  it("rejects an occurrence another run cancelled or already admitted", () => {
-    expect(check([run(1), run(2, { conclusion: "cancelled" })])).toMatchObject({ kind: "reject", runId: 2 });
+  it("rejects an occurrence another run explicitly withdrew or already admitted", () => {
+    expect(check([run(1), run(2, { conclusion: "cancelled", withdrawn: true })])).toMatchObject({ kind: "reject", runId: 2, reason: expect.stringContaining("withdrawn") });
+    expect(check([run(1), run(2, { withdrawn: true, jobs: null })])).toMatchObject({ kind: "reject", runId: 2 });
+    expect(check([run(1, { withdrawn: true })])).toMatchObject({ kind: "reject", runId: 1, reason: "this run was withdrawn" });
     expect(check([run(1), run(3, { conclusion: "failure", jobs: [marker(1)] })])).toMatchObject({ kind: "reject", runId: 3 });
+    expect(check([run(1), run(3, { conclusion: "cancelled", jobs: [marker(1)] })])).toMatchObject({ kind: "reject", runId: 3 });
     expect(check([run(1), run(3, { jobs: [marker(1, "skipped")] })])).toMatchObject({ kind: "admit" });
+  });
+
+  it("admits a replay whose pending original was cancelled without admission or withdrawal", () => {
+    const replaced = run(1, { created_at: at(30_000), conclusion: "cancelled" });
+    expect(check([replaced, run(2, { created_at: at(11 * 60_000) })], 1, 2)).toMatchObject({ kind: "admit" });
+    expect(check([replaced, run(2), run(3, { conclusion: "cancelled", jobs: null })], 1, 2)).toMatchObject({ kind: "hold" });
+  });
+
+  it("decodes either strict spelling of the occurrence and its run times", () => {
+    const millis = (runs: OccurrenceRun[]) => checkAdmissionHistory({ schedulerId: OCCURRENCE.schedulerId, scheduledFor: MILLIS, runId: 1, runAttempt: 1, runs });
+    const titled = (id: number, overrides: Partial<OccurrenceRun> = {}) => run(id, { display_title: `Example delivery [schedule:example-staging:${MILLIS}]`, ...overrides });
+    // GitHub reports whole seconds; the 24-hour boundary decodes to the same millisecond either way.
+    expect(millis([titled(1, { created_at: "2026-01-02T06:00:00Z" })])).toMatchObject({ kind: "admit" });
+    expect(millis([titled(1, { created_at: "2026-01-02T06:00:00.001Z" })])).toMatchObject({ kind: "reject", reason: expect.stringContaining("24 hours") });
+    expect(check([run(1, { created_at: "2026-01-02T06:00:01Z" })])).toMatchObject({ kind: "reject", reason: expect.stringContaining("24 hours") });
+    // A run named in the other spelling is the same occurrence.
+    expect(millis([titled(1), run(2, { jobs: [marker(1)] })])).toMatchObject({ kind: "reject", runId: 2 });
+    expect(check([run(1), titled(2, { jobs: [marker(1)] })])).toMatchObject({ kind: "reject", runId: 2 });
+    // A sub-second instant is a different occurrence from its whole second.
+    const subSecond = "2026-01-01T06:00:00.123Z";
+    const own = run(1, { display_title: `Example delivery [schedule:example-staging:${subSecond}]` });
+    expect(checkAdmissionHistory({ ...OCCURRENCE, scheduledFor: subSecond, runId: 1, runAttempt: 1, runs: [own, run(2, { jobs: [marker(1)] })] })).toMatchObject({ kind: "admit" });
+    for (const created_at of ["2026-01-01T06:01:00", "2026-01-01", "2026-01-01T06:01:00+00:00"]) {
+      expect(check([run(1, { created_at })]), created_at).toMatchObject({ kind: "hold" });
+    }
+    for (const scheduledFor of BAD_INSTANTS) {
+      expect(checkAdmissionHistory({ ...OCCURRENCE, scheduledFor, runId: 1, runAttempt: 1, runs: [run(1)] }), scheduledFor).toMatchObject({ kind: "reject" });
+    }
   });
 
   it("rejects a rerun whose earlier attempt admitted, and reconciles the exact original attempt later", () => {
     const late = run(1, { created_at: at(ADMISSION_WINDOW_MS + 60_000), conclusion: "success", jobs: [marker(1)] });
     expect(check([late, run(2, { conclusion: "cancelled" })], 1)).toMatchObject({ kind: "reconcile" });
+    // A later explicit withdrawal does not mask the admission this attempt already made.
+    expect(check([{ ...late, withdrawn: true }, run(2, { conclusion: "cancelled", withdrawn: true })], 1)).toMatchObject({ kind: "reconcile" });
     expect(check([late], 2)).toMatchObject({ kind: "reject", reason: expect.stringContaining("grant") });
   });
 
@@ -257,6 +314,49 @@ describe("lost-dispatch reconciliation", () => {
     expect(reconcileDispatch(dispatch, history([earliest, admitted, named, other]), late)).toEqual({ kind: "found", runId: 7, admitted: true });
     expect(reconcileDispatch(dispatch, history([named, earliest, other]), late)).toEqual({ kind: "found", runId: 5, admitted: false });
     expect(reconcileDispatch(dispatch, history([other]), late)).toEqual({ kind: "replay", inputs });
+  });
+
+  it("ignores a pending original cancelled without admission and replays, then finds the replay", () => {
+    const original = run(5, { created_at: at(40_000), conclusion: "cancelled" });
+    const replayRun = run(6, { created_at: at(11 * 60_000) });
+    expect(reconcileDispatch(dispatch, history([original]), after(REPLAY_AFTER_MS - 1))).toMatchObject({ kind: "wait" });
+    expect(reconcileDispatch(dispatch, history([original]), after(REPLAY_AFTER_MS))).toEqual({ kind: "replay", inputs });
+    const replayed = { ...dispatch, lastReplayAt: after(REPLAY_AFTER_MS).toISOString() };
+    expect(reconcileDispatch(replayed, history([original, replayRun]), after(REPLAY_AFTER_MS * 3))).toEqual({ kind: "found", runId: 6, admitted: false });
+    expect(reconcileDispatch(replayed, history([original, run(6, { jobs: [marker(1)] })]), after(REPLAY_AFTER_MS * 3))).toEqual({ kind: "found", runId: 6, admitted: true });
+    // A cancelled run that had admitted still took the occurrence.
+    expect(reconcileDispatch(dispatch, history([{ ...original, jobs: [marker(1)] }]), after(REPLAY_AFTER_MS))).toEqual({ kind: "found", runId: 5, admitted: true });
+  });
+
+  it("never replays an explicitly withdrawn occurrence, without masking an earlier admission", () => {
+    const late = after(REPLAY_AFTER_MS * 10);
+    const withdrawn = run(5, { created_at: at(40_000), conclusion: "cancelled", withdrawn: true });
+    expect(reconcileDispatch(dispatch, history([withdrawn]), late)).toEqual({ kind: "withdrawn", runId: 5 });
+    expect(reconcileDispatch(dispatch, history([withdrawn, run(6, { created_at: at(20_000) })]), late)).toEqual({ kind: "withdrawn", runId: 5 });
+    expect(reconcileDispatch(dispatch, history([withdrawn, run(6, { jobs: [marker(1)] })]), late)).toEqual({ kind: "found", runId: 6, admitted: true });
+    expect(reconcileDispatch(dispatch, history([{ ...withdrawn, jobs: [marker(1)] }]), late)).toEqual({ kind: "found", runId: 5, admitted: true });
+    expect(reconcileDispatch(dispatch, history([{ ...withdrawn, jobs: null }]), late)).toMatchObject({ kind: "hold" });
+  });
+
+  it("decodes both strict spellings of persisted times and refuses malformed ones", () => {
+    const seconds = { ...dispatch, requestedAt: "2026-01-01T06:00:30Z", lastReplayAt: "2026-01-01T06:20:00.000Z" };
+    expect(historySince(seconds).toISOString()).toBe("2026-01-01T05:00:30.000Z");
+    expect(reconcileDispatch(seconds, history([]), new Date("2026-01-01T06:29:59.999Z"))).toEqual({ kind: "wait", until: "2026-01-01T06:30:00.000Z" });
+    expect(reconcileDispatch(seconds, history([], { since: "2026-01-01T05:00:30Z" }), new Date("2026-01-01T06:30:00Z"))).toEqual({ kind: "replay", inputs });
+    expect(reconcileDispatch({ ...dispatch, scheduledFor: MILLIS }, history([run(5, { display_title: `X [schedule:example-staging:${MILLIS}]` })]), after(REPLAY_AFTER_MS)))
+      .toEqual({ kind: "found", runId: 5, admitted: false });
+    const late = after(REPLAY_AFTER_MS * 10);
+    for (const bad of BAD_INSTANTS) {
+      expect(reconcileDispatch({ ...dispatch, requestedAt: bad }, history([]), late), bad).toMatchObject({ kind: "hold" });
+      expect(reconcileDispatch({ ...dispatch, lastReplayAt: bad }, history([]), late), bad).toMatchObject({ kind: "hold" });
+      expect(reconcileDispatch({ ...dispatch, scheduledFor: bad }, history([]), late), bad).toMatchObject({ kind: "hold" });
+      expect(reconcileDispatch(dispatch, history([], { since: bad }), late), bad).toMatchObject({ kind: "hold" });
+      expect(reconcileDispatch(dispatch, history([run(5, { created_at: bad })]), late), bad).toMatchObject({ kind: "hold" });
+      expect(() => historySince({ requestedAt: bad }), bad).toThrow();
+    }
+    for (const now of [new Date(Number.NaN), "2026-01-02T00:00:00Z" as unknown as Date, undefined as unknown as Date]) {
+      expect(reconcileDispatch(dispatch, history([]), now), String(now)).toEqual({ kind: "hold", reason: "the current time is unreadable" });
+    }
   });
 
   it("holds on unreadable truth instead of replaying", () => {
