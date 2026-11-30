@@ -118,3 +118,34 @@ Morpheus roadmap item and open a pull request, or, without write access, file a 
 link it from the app's item. The app updates its pin after a tagged release contains the change.
 The `morpheus-swift-packages` skill (`morpheus skills guide morpheus-swift-packages`) is the
 step-by-step procedure that agents in every project follow.
+
+### Updating an Xcode pin during iOS work
+
+A consumer can opt in by committing `.morpheus/swift-pin.json` at its repository root.
+
+```json
+{
+  "project": "apps/ios/App.xcodeproj",
+  "scheme": "App",
+  "autoUpdateOnIosTaskStart": true
+}
+```
+
+Use `morpheus pm claim <ID> --ios` to start an iOS roadmap task. The check runs after the branch
+has been claimed and bound, in the clean task worktree. A prepared worktree still needs its
+normal second claim. Setting `autoUpdateOnIosTaskStart` to `false` or omitting it skips automatic
+updates. The app still uses its committed pin.
+
+The updater selects the newest stable Git tag, asks Xcode to resolve the exact version in scratch
+space, verifies the annotated tag’s commit and leaves all other pins alone. A current pin is a
+no-op. If lookup or resolution fails, the claim is usable and the package files stay intact.
+
+Use the `morpheus-swift-pin` composite action after checkout in PR CI. It fails if the project
+declaration, lockfile and pinned tag commit disagree, and warns when a newer stable tag is
+available. This keeps the tested dependency graph reproducible when a new tag arrives mid-task.
+
+The owner of a claimed iOS PR is authorized to update the pin during review, including when CI
+finds a missed update. Commit pending task edits first. If the declaration and lockfile already
+disagree or the pinned tag moved, recover a known-good pair without discarding unrelated edits.
+From the repository root, run `morpheus ios swift-pin update`. Include the two resulting files
+in the same PR, record the bump, rerun the affected tests and have the final candidate reviewed.

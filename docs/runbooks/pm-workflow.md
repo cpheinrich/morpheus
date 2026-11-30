@@ -61,6 +61,10 @@ worktree at freshly fetched trunk and prints its absolute path. It moves only th
 untracked intake file; existing items come from trunk. Read the destination's records, refresh
 context there, then repeat `pm claim` there to stake the branch. No receipt is copied automatically.
 An already isolated detached worktree can claim directly after reading and refreshing.
+
+For an iOS roadmap task in an enrolled Xcode project, add `--ios` to the claim command. After
+the claim succeeds it runs the [optional Swift pin update](../swift-packages.md#updating-an-xcode-pin-during-ios-work)
+in the claimed worktree. The preparation-only pass never writes a pin.
 New worktrees are allocated under the operating system's temporary directory, outside `~/code`.
 Existing task worktrees remain usable at their original paths until they are safely removed.
 

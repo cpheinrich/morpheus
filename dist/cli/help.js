@@ -13,7 +13,7 @@ Usage
                             [--slug fix-photo-picker] [--issue 123]
                             — name the slug like a branch; derived otherwise
   morpheus pm tagged <tag> [<tag> ...] [--json]     Read roadmap/worklogs matching all subject tags
-  morpheus pm claim <RM-014>
+  morpheus pm claim <ID> [--ios]
   morpheus pm resume <ID>   reuse an existing task worktree or its remote branch
   morpheus pm unbind <ID>   clear this session’s association to a missing task worktree
   morpheus pm cleanup <ID> [--dry-run|--check] [--release-stale-sessions]
@@ -159,6 +159,8 @@ Usage
                             — the same answer iOS CI's swift-format lint asks for.
                             Without --base, HEAD against its first parent, as CI
                             asks; with it, what the branch changed since that ref
+  morpheus ios swift-pin check|update
+                            validate or update the exact Xcode pin for .morpheus/swift-pin.json
   morpheus ios nightly-core write|check <file>
                             vendor the shared nightly TestFlight admission core into an app
   morpheus cd config|init|tick|request|status|worker [--config .morpheus/cd.json]

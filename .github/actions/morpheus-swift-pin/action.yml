@@ -1,0 +1,11 @@
+name: Check the Morpheus Swift package pin
+description: Validate the Xcode pin against its stable Git tag and report newer stable releases.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        node --input-type=module -e '
+          const { runSwiftPin } = await import(process.argv[1]);
+          process.exitCode = runSwiftPin(process.cwd(), "check");
+        ' "$GITHUB_ACTION_PATH/../../../dist/ios/swift-pin.js"

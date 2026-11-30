@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { run } from "../src/cli/run.js";
 import { startSession } from "../src/cli/session-start.js";
 import { reportContextMcpSetup } from "../src/cli/self.js";
-import { create, ship, tagged } from "../src/cli/pm.js";
+import { claim, create, ship, tagged } from "../src/cli/pm.js";
 import { HELP } from "../src/cli/help.js";
 import { guard } from "../src/cli/context.js";
 import { webInit } from "../src/cli/web.js";
@@ -41,6 +41,12 @@ describe("CLI invocation contract", () => {
   it("forwards the opt-in Swift target and read-only check mode", async () => {
     expect(await run(["tokens", "build", "--swift", "Shared/Palette.swift", "--css", "", "--check"])).toBe(73);
     expect(tokensBuild).toHaveBeenCalledWith(expect.objectContaining({ swift: "Shared/Palette.swift", css: "", check: true }));
+  });
+  it("passes explicit iOS opt-in to the claim handler", async () => {
+    expect(await run(["pm", "claim", "MO-001", "--ios", "--session-id", "swift-task"])).toBe(73);
+    expect(claim).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String), "MO-001", process.cwd(), "swift-task", false, true,
+    );
   });
   it("passes product-research aso options through and --out separately", async () => {
     expect(await run(["product-research", "aso", "--app", "1", "--terms", "a,b,c", "--out", "x.json"])).toBe(73);

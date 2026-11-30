@@ -29,6 +29,7 @@ import { taggedWork } from "../pm/tags.js";
 import { formatReconcile, markShipped, reconcile } from "../pm/ship.js";
 import { currentBranch, resolveTrunk } from "../session/git.js";
 import { projectPolicy } from "../session/policy.js";
+import { runSwiftPin } from "../ios/swift-pin.js";
 
 const KINDS = Object.keys(ARTIFACTS) as ArtifactKind[];
 
@@ -384,9 +385,9 @@ export async function linkIssue(productDir: string, id: string, rawIssue: string
 }
 
 /** Claim a roadmap item by staking its branch on the remote. */
-export async function claim(productDir: string, id: string, cwd: string, sessionId = process.env.CODEX_THREAD_ID, offline = false): Promise<number> {
+export async function claim(productDir: string, id: string, cwd: string, sessionId = process.env.CODEX_THREAD_ID, offline = false, ios = false): Promise<number> {
   if (!id) {
-    console.error("Usage: morpheus pm claim RM-014");
+    console.error("Usage: morpheus pm claim <ID> [--ios]");
     return 1;
   }
   try {
@@ -405,6 +406,7 @@ export async function claim(productDir: string, id: string, cwd: string, session
     console.log(`Claimed ${r.id} — ${r.title}`);
     console.log(`Branch ${r.branch} pushed; status set to in-progress.`);
     await bindTask(cwd, r.id, sessionId);
+    if (ios) runSwiftPin(cwd, "prepare");
     if (r.shipped?.length) {
       console.log(
         `\x1b[2mAlso marked shipped, riding along in this branch: ${r.shipped.join(", ")}\x1b[0m`,

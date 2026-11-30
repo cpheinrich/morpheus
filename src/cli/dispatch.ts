@@ -37,6 +37,7 @@ import * as registry from "./registry.js";
 import { run as doctorRun } from "./doctor.js";
 import { run as changedSwiftRun } from "../ios/changed-swift.js";
 import { run as nightlyCoreRun } from "../ios/nightly-vendor.js";
+import { runSwiftPin } from "../ios/swift-pin.js";
 import { mark as initMark, status as initStatus } from "./onboarding.js";
 import { init as initScaffold } from "./init.js";
 import { webAddConsumerAuth, webInit, webStatus } from "./web.js";
@@ -116,6 +117,7 @@ async function dispatchIos({ flags, command, rest }: Invocation): Promise<number
       });
     }
     if (command === "nightly-core") return nightlyCoreRun(rest[0], rest[1]);
+    if (command === "swift-pin") return runSwiftPin(process.cwd(), rest[0]);
     console.error(`Unknown ios command "${command ?? ""}".\n\n${HELP}`);
     return 1;
   
@@ -578,7 +580,9 @@ async function dispatchPm(invocation: Invocation): Promise<number> {
 const PM_COMMANDS: Record<string, (invocation: Invocation) => Promise<number> | number> = {
   validate: ({ dir }) => validate(dir),
   index: ({ dir, flags }) => index(dir, flags.check),
-  claim: ({ dir, rest, flags }) => claim(dir, rest[0] ?? "", process.cwd(), flags.sessionId, flags.offline),
+  claim: ({ dir, rest, flags }) => claim(
+    dir, rest.find(arg => arg !== "--ios") ?? "", process.cwd(), flags.sessionId, flags.offline, rest.includes("--ios"),
+  ),
   resume: ({ rest, flags }) => resume(rest[0] ?? "", process.cwd(), flags.sessionId),
   unbind: ({ rest, flags }) => unbind(rest[0] ?? "", process.cwd(), flags.sessionId),
   cleanup: ({ dir, rest, flags }) => {
