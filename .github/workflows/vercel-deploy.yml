@@ -33,6 +33,14 @@ on:
         description: GitHub environment used for main-branch deployment receipts.
         type: string
         default: "Production"
+      stage-production:
+        description: On pushes, create a production deployment without assigning production domains.
+        type: boolean
+        default: false
+    outputs:
+      deployment-url:
+        description: Exact Vercel deployment URL for the deployed artifact.
+        value: ${{ jobs.deploy.outputs.deployment-url }}
     secrets:
       VERCEL_TOKEN:
         required: true
@@ -59,6 +67,8 @@ jobs:
     environment:
       name: ${{ github.event_name == 'push' && inputs.production-environment || inputs.preview-environment }}
       url: ${{ steps.deploy.outputs.url }}
+    outputs:
+      deployment-url: ${{ steps.deploy.outputs.url }}
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
@@ -66,6 +76,16 @@ jobs:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
     steps:
+      - name: Verify staged production build runner
+        if: github.event_name == 'push' && inputs.stage-production
+        shell: bash
+        working-directory: .
+        run: |
+          if [ "$RUNNER_OS/$RUNNER_ARCH" != Linux/X64 ]; then
+            echo "Staged production Vercel builds require a Linux x64 runner." >&2
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -92,23 +112,30 @@ jobs:
         run: vercel pull --yes --environment="$VERCEL_ENVIRONMENT" --token="$VERCEL_TOKEN"
 
       - name: Build deployment
+        shell: bash
         env:
           PRODUCTION_FLAG: ${{ github.event_name == 'push' && '--prod' || '' }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: vercel build $PRODUCTION_FLAG --token="$VERCEL_TOKEN"
+        run: vercel build ${PRODUCTION_FLAG:+"$PRODUCTION_FLAG"} --token="$VERCEL_TOKEN"
 
       - name: Deploy prebuilt output
         id: deploy
+        shell: bash
         env:
+          LC_ALL: C
           PRODUCTION_FLAG: ${{ github.event_name == 'push' && '--prod' || '' }}
+          # Step env takes precedence over values written to GITHUB_ENV by the build.
+          SKIP_DOMAIN_FLAG: ${{ github.event_name == 'push' && inputs.stage-production && '--skip-domain' || '' }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          deployment_url="$(vercel deploy --prebuilt $PRODUCTION_FLAG --token="$VERCEL_TOKEN")"
-          case "$deployment_url" in
-            https://*) ;;
-            *) echo "Vercel did not return a deployment URL." >&2; exit 1 ;;
-          esac
-          echo "url=$deployment_url" >> "$GITHUB_OUTPUT"
+          deployment_url="$(vercel deploy --prebuilt ${PRODUCTION_FLAG:+"$PRODUCTION_FLAG"} ${SKIP_DOMAIN_FLAG:+"$SKIP_DOMAIN_FLAG"} --token="$VERCEL_TOKEN")"
+          # A deployment URL is a bare HTTPS origin, including custom deployment suffixes.
+          label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+          if [[ ! "$deployment_url" =~ ^https://($label\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+            echo "Vercel did not return a valid deployment URL." >&2
+            exit 1
+          fi
+          printf 'url=%s\n' "$deployment_url" >> "$GITHUB_OUTPUT"
 
       - name: Add or update preview link
         if: github.event_name == 'pull_request'
