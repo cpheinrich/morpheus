@@ -1,4 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -598,18 +599,26 @@ describe("vercel-deploy.yml", () => {
       printf '%s' "$VERCEL_STDOUT"
       return "$VERCEL_EXIT"
     }`;
-    return spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `${stub}\n${step?.run}`], {
-      encoding: "utf8",
-      env: {
-        PATH: "/usr/bin:/bin",
-        LC_ALL: "C",
-        VERCEL_TOKEN: "synthetic token",
-        VERCEL_STDOUT: "",
-        VERCEL_EXIT: "0",
-        GITHUB_OUTPUT: "/dev/stdout",
-        ...env,
-      },
-    });
+    const root = mkdtempSync(join(tmpdir(), "morpheus-vercel-step-"));
+    try {
+      const outputFile = join(root, "output");
+      writeFileSync(outputFile, "");
+      const result = spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `${stub}\n${step?.run}`], {
+        encoding: "utf8",
+        env: {
+          PATH: "/usr/bin:/bin",
+          LC_ALL: "C",
+          VERCEL_TOKEN: "synthetic token",
+          VERCEL_STDOUT: "",
+          VERCEL_EXIT: "0",
+          ...env,
+          GITHUB_OUTPUT: outputFile,
+        },
+      });
+      return { ...result, outputFileContents: readFileSync(outputFile, "utf8") };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 
   it("is an atomic reusable deploy workflow with explicit credentials", async () => {
@@ -698,7 +707,7 @@ describe("vercel-deploy.yml", () => {
     });
     expect(deploy.status).toBe(0);
     expect(deploy.stderr.split("\n")).toEqual(["deploy", "--prebuilt", ...deployFlags, "--token=synthetic token", ""]);
-    expect(deploy.stdout).toBe(`url=${url}\n`);
+    expect(deploy.outputFileContents).toBe(`url=${url}\n`);
   });
 
   it("does not export a URL from failed deploys or invalid CLI stdout", async () => {
@@ -707,13 +716,13 @@ describe("vercel-deploy.yml", () => {
     const env = { PRODUCTION_FLAG: "--prod", SKIP_DOMAIN_FLAG: "--skip-domain" };
     const failed = runVercelStep(step, { ...env, VERCEL_STDOUT: url, VERCEL_EXIT: "7" });
     expect(failed.status).toBe(7);
-    expect(failed.stdout).toBe("");
+    expect(failed.outputFileContents).toBe("");
     for (const stdout of ["", "https://", "http://sample.vercel.app", `${url}\nother=value`, `${url}\r`,
       `${url}/path`, "https://user@sample.vercel.app", "https://127.0.0.1", "https://-sample.vercel.app"]) {
       const deploy = runVercelStep(step, { ...env, VERCEL_STDOUT: stdout });
       expect(deploy.status, JSON.stringify(stdout)).toBe(1);
       expect(deploy.stderr).toContain("Vercel did not return a valid deployment URL.");
-      expect(deploy.stdout).toBe("");
+      expect(deploy.outputFileContents).toBe("");
     }
   });
 
