@@ -50,7 +50,7 @@ Independent reviewer /root/review_context687 cleared the exact implementation he
   "risk": "high",
   "elapsedMinutes": 4.3,
   "timing": {
-    "source": "wall-clock",
+    "source": "clock",
     "durationMs": 258000,
     "evidence": "UTC clock readings surrounding reviewer invocation: 2026-11-30T20:24:34Z to 2026-11-30T20:28:52Z."
   },
