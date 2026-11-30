@@ -99,6 +99,24 @@ describe("checking a Swift pin", () => {
     expect(remote).not.toHaveBeenCalled();
   });
 
+  it("validates optional SwiftPM lock metadata when present", () => {
+    const f = fixture();
+    const real = JSON.parse(lockText(pinned, "a"));
+    const remote = vi.fn(() => tags);
+    f.write(pinned, JSON.stringify({ ...real, originHash: {} }));
+    expect(() => checkSwiftPin({ ...f.input, remote })).toThrow("invalid originHash");
+    real.pins[0].originalLocation = [1];
+    f.write(pinned, JSON.stringify(real));
+    expect(() => checkSwiftPin({ ...f.input, remote })).toThrow("invalid state for morpheus");
+    expect(remote).not.toHaveBeenCalled();
+    real.pins[0].originalLocation = null;
+    f.write(pinned, JSON.stringify({ ...real, originHash: null }));
+    expect(checkSwiftPin(f.input).pin.version).toBe(pinned);
+    real.pins[0].originalLocation = MORPHEUS_URL;
+    f.write(pinned, JSON.stringify({ ...real, originHash: "fixture" }));
+    expect(checkSwiftPin(f.input).pin.version).toBe(pinned);
+  });
+
   it("rejects mismatched, missing and duplicate entries before looking up tags", () => {
     const { input, write } = fixture();
     const remote = vi.fn();

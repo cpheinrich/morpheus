@@ -94,7 +94,7 @@ function lockIdentity(pin) {
         throw new Error("Package.resolved contains an invalid pin identity, kind, location or state.");
     }
     const { version, revision, branch } = pin.state;
-    if ([version, revision, branch].some(field => field != null && typeof field !== "string") ||
+    if ([version, revision, branch, pin.originalLocation].some(field => field != null && typeof field !== "string") ||
         (typeof version !== "string" && typeof revision !== "string")) {
         throw new Error(`Package.resolved contains an invalid state for ${pin.identity}.`);
     }
@@ -104,6 +104,9 @@ function lockEntries(text) {
     const data = JSON.parse(text);
     if ((data?.version !== 2 && data?.version !== 3) || !Array.isArray(data.pins)) {
         throw new Error("Package.resolved must have a SwiftPM version 2 or 3 pins array.");
+    }
+    if (data.version === 3 && data.originHash != null && typeof data.originHash !== "string") {
+        throw new Error("Package.resolved contains an invalid originHash.");
     }
     const identities = data.pins.map(lockIdentity);
     if (new Set(identities).size !== identities.length) {
