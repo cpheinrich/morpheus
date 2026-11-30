@@ -1,6 +1,7 @@
 import * as leaseStore from "../src/session/store.js";
 import * as sessionTrunk from "../src/session/git.js";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import * as swiftPin from "../src/ios/swift-pin.js";
 import { mkdir, mkdtemp, readFile, realpath, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -275,15 +276,29 @@ describe("one worktree per implementation task", () => {
       expect(await boundTask(local, "recover-race")).toMatchObject({ task: replacementId, root: await realpath(replacement) });
     } finally { spy.mockReset(); }
   });
-  it("retains the association while a new worktree is prepared but not claimed", async () => {
+  it("runs iOS preparation only after the second pass has pushed and bound the claim", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
-    expect(await claim(join(local, "hq/product"), id, local, "pending")).toBe(0);
+    const update = vi.spyOn(swiftPin, "runSwiftPin").mockImplementation(root => {
+      const branch = execFileSync("git", ["branch", "--show-current"], { cwd: root, encoding: "utf8" }).trim();
+      expect(branch).toMatch(new RegExp(`^${id.toLowerCase()}-`));
+      const pushed = execFileSync("git", ["ls-remote", "--heads", "origin", branch], { cwd: root, encoding: "utf8" });
+      expect(pushed).toContain(`refs/heads/${branch}`);
+      return 0;
+    });
+    expect(await claim(join(local, "hq/product"), id, local, "pending", false, true)).toBe(0);
     const pending = await boundTask(local, "pending");
     expect(pending?.pending).toBe(true);
     expect(pending?.task).toBe(id);
     expect(await git(pending!.root, "branch", "--show-current")).toBe("");
+    expect(update).not.toHaveBeenCalled();
     expect(await startSession(local, { sessionId: "pending" }, { morpheus })).toBe(0);
     expect((await boundTask(local, "pending"))?.root).toBe(pending!.root);
+
+    const root = pending!.root;
+    expect((await refresh(root)).lease?.status).toBe("fresh");
+    expect(await claim(join(root, "hq/product"), id, root, "pending", false, true)).toBe(0);
+    expect(update).toHaveBeenCalledExactlyOnceWith(root, "prepare");
+    expect((await boundTask(local, "pending"))?.pending).not.toBe(true);
   });
   it("invalidates inherited receipts even when startup cannot fetch", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});

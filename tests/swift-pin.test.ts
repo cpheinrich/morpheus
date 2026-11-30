@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,9 +29,9 @@ function projectText(version: string) {
 }
 
 function lockText(version: string, letter: string, otherVersion = "1.0.0", otherIdentity = "other") {
-  return JSON.stringify({ pins: [
-    { identity: "morpheus", location: MORPHEUS_URL, state: { version, revision: sha(letter) } },
-    { identity: otherIdentity, location: "https://example.org/other.git", state: { version: otherVersion, revision: sha("d") } },
+  return JSON.stringify({ version: 3, pins: [
+    { identity: "morpheus", kind: "remoteSourceControl", location: MORPHEUS_URL, state: { version, revision: sha(letter) } },
+    { identity: otherIdentity, kind: "remoteSourceControl", location: "https://example.org/other.git", state: { version: otherVersion, revision: sha("d") } },
   ] });
 }
 
@@ -86,17 +86,30 @@ describe("checking a Swift pin", () => {
       .toThrow("Conflicting Morpheus tags");
   });
 
+  it("recognizes SwiftPM v2 and rejects a malformed lock before querying tags", () => {
+    const f = fixture();
+    const real = lockText(pinned, "a");
+    f.write(pinned, real.replace('"version":3', '"version":2'));
+    expect(checkSwiftPin(f.input).pin.version).toBe(pinned);
+    const remote = vi.fn();
+    f.write(pinned, real.replace('"version":3,', ""));
+    expect(() => checkSwiftPin({ ...f.input, remote })).toThrow("SwiftPM version 2 or 3");
+    f.write(pinned, real.replace('"kind":"remoteSourceControl",', ""));
+    expect(() => checkSwiftPin({ ...f.input, remote })).toThrow("invalid pin identity, kind, location or state");
+    expect(remote).not.toHaveBeenCalled();
+  });
+
   it("rejects mismatched, missing and duplicate entries before looking up tags", () => {
     const { input, write } = fixture();
     const remote = vi.fn();
     write(pinned, lockText(latest, "c"));
     expect(() => checkSwiftPin({ ...input, remote })).toThrow("requires 0.1.1 but Package.resolved pins 0.1.10");
-    write(pinned, '{"pins":[]}');
+    write(pinned, '{"version":3,"pins":[]}');
     expect(() => checkSwiftPin({ ...input, remote })).toThrow("one Morpheus pin");
     const resolved = JSON.parse(lockText(pinned, "a"));
     resolved.pins.push(resolved.pins[0]);
     write(pinned, JSON.stringify(resolved));
-    expect(() => checkSwiftPin({ ...input, remote })).toThrow("one Morpheus pin");
+    expect(() => checkSwiftPin({ ...input, remote })).toThrow("duplicate package identity");
     expect(remote).not.toHaveBeenCalled();
   });
 });
@@ -126,9 +139,32 @@ describe("updating a Swift pin", () => {
     expect(() => update(() => { throw new Error("resolver failed"); })).toThrow("resolver failed");
     expect(() => update(project => writeFileSync(join(project, lock), lockText(latest, "e"))))
       .toThrow("different Morpheus version or commit");
-    expect(() => update(project => writeFileSync(join(project, lock), lockText(latest, "c", "2.0.0", "morpheus"))))
+    expect(() => update(project => writeFileSync(join(project, lock), lockText(latest, "c", "2.0.0"))))
       .toThrow("unrelated package pin");
+    expect(() => update(project => writeFileSync(join(project, lock), lockText(latest, "c", "2.0.0", "morpheus"))))
+      .toThrow("duplicate package identity");
+    expect(() => update(project => writeFileSync(join(project, lock), '{}')))
+      .toThrow("SwiftPM version 2 or 3");
     f.assertOriginal();
+  });
+
+  it("refuses linked project and lock files before writing a scratch result", () => {
+    const f = fixture();
+    const paths = ["project.pbxproj", lock];
+    for (const file of paths) {
+      const path = join(f.input.project, file);
+      const content = readFileSync(path, "utf8");
+      const outside = join(f.root, "dependency-file");
+      writeFileSync(outside, content);
+      rmSync(path);
+      symlinkSync(outside, path);
+      const resolvePackages = vi.fn();
+      expect(() => updateSwiftPin({ ...f.input, resolvePackages })).toThrow("must use regular paths");
+      expect(resolvePackages).not.toHaveBeenCalled();
+      expect(readFileSync(outside, "utf8")).toBe(content);
+      rmSync(path);
+      writeFileSync(path, content);
+    }
   });
 
   it("preserves both files if another stable tag appears during resolution", () => {
@@ -169,6 +205,19 @@ describe("the task-start and PR review commands", () => {
     });
     expect(runSwiftPin(f.root, mode)).toBe(0);
     expect(checkSwiftPin(f.input).pin.version).toBe(latest);
+  });
+
+  it("rejects a profile whose project directory links out of the checkout", () => {
+    const f = fixture();
+    const outside = fixture();
+    f.policy(true);
+    rmSync(f.input.project, { recursive: true });
+    symlinkSync(outside.input.project, f.input.project, "dir");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(runSwiftPin(f.root, "prepare")).toBe(0);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("must use regular paths"));
+    expect(execFileSync).not.toHaveBeenCalled();
+    outside.assertOriginal();
   });
 
   it("leaves the claim usable when preparation fails and gives CI a same-PR repair instruction", () => {

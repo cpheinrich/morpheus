@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -9,6 +9,7 @@ const PROJECT_FILE = "project.pbxproj";
 const LOCK_FILE = "project.xcworkspace/xcshareddata/swiftpm/Package.resolved";
 const STABLE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA = /^[0-9a-f]{40}$/;
+const LOCK_KINDS = new Set(["localSourceControl", "remoteSourceControl", "registry"]);
 const REPAIR = "The PR owner is authorized to update the Morpheus package during review. " +
     "In the clean claimed worktree, run morpheus ios swift-pin update, then rerun the affected tests and review.";
 const read = (path) => readFileSync(path, "utf8");
@@ -87,16 +88,35 @@ function declaration(pbxproj) {
     }
     return version;
 }
+function lockIdentity(pin) {
+    if (typeof pin?.identity !== "string" || !pin.identity.trim() ||
+        typeof pin.location !== "string" || !pin.kind || !LOCK_KINDS.has(pin.kind) || !pin.state) {
+        throw new Error("Package.resolved contains an invalid pin identity, kind, location or state.");
+    }
+    const { version, revision, branch } = pin.state;
+    if ([version, revision, branch].some(field => field != null && typeof field !== "string") ||
+        (typeof version !== "string" && typeof revision !== "string")) {
+        throw new Error(`Package.resolved contains an invalid state for ${pin.identity}.`);
+    }
+    return pin.identity.toLowerCase();
+}
 function lockEntries(text) {
     const data = JSON.parse(text);
-    if (!Array.isArray(data?.pins))
-        throw new Error("Package.resolved has no pins array.");
+    if ((data?.version !== 2 && data?.version !== 3) || !Array.isArray(data.pins)) {
+        throw new Error("Package.resolved must have a SwiftPM version 2 or 3 pins array.");
+    }
+    const identities = data.pins.map(lockIdentity);
+    if (new Set(identities).size !== identities.length) {
+        throw new Error("Package.resolved contains a duplicate package identity.");
+    }
     return data.pins;
 }
 function lockedPin(text) {
     const matches = lockEntries(text).filter(pin => isMorpheusRemote(pin?.location));
-    const { version, revision } = matches[0]?.state ?? {};
-    if (matches.length !== 1 || !isVersion(version) || !revision || !SHA.test(revision)) {
+    const match = matches[0];
+    const { version, revision, branch } = match?.state ?? {};
+    if (matches.length !== 1 || match?.identity?.toLowerCase() !== "morpheus" ||
+        match.kind !== "remoteSourceControl" || branch || !isVersion(version) || !revision || !SHA.test(revision)) {
         throw new Error("Package.resolved must contain one Morpheus pin with a stable version and a full commit SHA.");
     }
     return { version, revision };
@@ -128,7 +148,8 @@ function listTags() {
     }
 }
 export function checkSwiftPin({ project, remote = listTags }) {
-    return inspect(read(join(project, PROJECT_FILE)), read(join(project, LOCK_FILE)), remote);
+    const { projectPath, lockPath } = pinPaths(project);
+    return inspect(read(projectPath), read(lockPath), remote);
 }
 function moveRequirement(pbxproj, version) {
     const match = morpheusReference(pbxproj);
@@ -150,7 +171,7 @@ function resolveLock(input, pbxproj, lock, release) {
     try {
         const project = join(scratch, basename(input.project));
         const path = join(project, LOCK_FILE);
-        cpSync(input.project, project, { recursive: true });
+        cpSync(input.project, project, { recursive: true, dereference: true });
         writeFileSync(join(project, PROJECT_FILE), pbxproj);
         (input.resolvePackages ?? resolveWithXcode)(project, scratch, input.scheme);
         const result = read(path);
@@ -168,7 +189,13 @@ function resolveLock(input, pbxproj, lock, release) {
         rmSync(scratch, { force: true, recursive: true });
     }
 }
+function requireRealPaths(...paths) {
+    if (paths.some(path => realpathSync(path) !== path)) {
+        throw new Error("The Xcode project and lockfile must use regular paths inside the claimed checkout.");
+    }
+}
 function installPin(projectPath, lockPath, project, lock, updated, resolved) {
+    requireRealPaths(projectPath, lockPath);
     const staged = mkdtempSync(join(dirname(projectPath), ".morpheus-pin-"));
     try {
         const backup = join(staged, "previous-project");
@@ -193,17 +220,23 @@ function installPin(projectPath, lockPath, project, lock, updated, resolved) {
         rmSync(staged, { force: true, recursive: true });
     }
 }
+function pinPaths(project) {
+    const bundle = realpathSync(project);
+    const projectPath = join(bundle, PROJECT_FILE);
+    const lockPath = join(bundle, LOCK_FILE);
+    requireRealPaths(projectPath, lockPath);
+    return { bundle, projectPath, lockPath };
+}
 export function updateSwiftPin(input) {
     const remote = input.remote ?? listTags;
-    const projectPath = join(input.project, PROJECT_FILE);
-    const lockPath = join(input.project, LOCK_FILE);
+    const { bundle, projectPath, lockPath } = pinPaths(input.project);
     const project = read(projectPath);
     const lock = read(lockPath);
     const { pin, latest } = inspect(project, lock, remote);
     if (pin.version === latest.version)
         return { changed: false, latest };
     const nextProject = moveRequirement(project, latest.version);
-    const nextLock = resolveLock(input, nextProject, lock, latest);
+    const nextLock = resolveLock({ ...input, project: bundle }, nextProject, lock, latest);
     const confirmed = inspect(nextProject, nextLock, remote).latest;
     if (!isDeepStrictEqual(latest, confirmed))
         throw new Error("The newest Morpheus tag changed during resolution. Run the updater again.");
@@ -226,10 +259,12 @@ function readPolicy(root) {
         (policy.autoUpdateOnIosTaskStart !== undefined && typeof policy.autoUpdateOnIosTaskStart !== "boolean")) {
         throw new Error(`${POLICY} needs a relative .xcodeproj path, an Xcode scheme and an optional boolean autoUpdateOnIosTaskStart.`);
     }
-    const project = resolve(root, policy.project);
-    const rel = relative(root, project);
+    const checkout = realpathSync(root);
+    const project = resolve(checkout, policy.project);
+    const rel = relative(checkout, project);
     if (rel === ".." || rel.startsWith("../") || rel.startsWith("..\\"))
         throw new Error(`${POLICY} project must be in this repository.`);
+    requireRealPaths(project);
     return { project, scheme: policy.scheme, autoUpdateOnIosTaskStart: policy.autoUpdateOnIosTaskStart };
 }
 function checkAndReport(policy) {
