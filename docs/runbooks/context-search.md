@@ -221,3 +221,20 @@ Factory workers pinned to their admitted checkout cannot target a sibling, even 
 repository. Use the exact-checkout CLI fallback if an older server lacks the argument, or start
 a session in the intended admitted checkout. Cross-repository attribution remains separate work
 ([#687](https://github.com/cpheinrich/morpheus/issues/687)).
+
+### Claude lookups in another repository
+
+When the launching MCP cannot query the assigned project, run a single CLI lookup:
+
+    cd '/absolute/target checkout' && morpheus context search 'task terms'
+
+The same form supports context task-read, pnpm morpheus and cd --. The read hook
+attributes visible, current-source excerpts to that checkout, even though Claude's
+payload retains the parent cwd. The target must be a Morpheus checkout that ignores
+local/. A Factory-pinned worker cannot credit a different checkout. This changes
+neither MCP scope nor task binding.
+
+Use literal absolute paths (bare, single-quoted or double-quoted). Expansions,
+redirects, pipelines and additional commands after cd earn no task-context credit;
+start the session in the target checkout for more complex shell forms. Output caps
+and exact citation verification still apply.
