@@ -577,7 +577,7 @@ class ReconcileTests(unittest.TestCase):
         manifest = write_manifest(self.root, entry)
         events = []
 
-        def action(factory, creds, manifest, host, name):
+        def action(factory, _creds, manifest, host, name):
             events.append(name)
             return "credentials: loaded\n" + retired if name == "retire" else ""
 
@@ -586,8 +586,8 @@ class ReconcileTests(unittest.TestCase):
              patch.object(controller, "latest_delivery_run", side_effect=lambda consumer: (events.append("runs"), run)[1]), \
              patch.object(controller, "sync_host_tools", side_effect=lambda path: events.append("sync-tools")), \
              patch.object(controller, "consumer_has_pin", side_effect=pinned), \
-             patch.object(controller, "ensure_consumer_pr", side_effect=lambda *a: (events.append("pr"), pr)[1]), \
-             patch.object(controller, "run_agent", side_effect=lambda *a: events.append("agent")):
+             patch.object(controller, "ensure_consumer_pr", side_effect=lambda *_args: (events.append("pr"), pr)[1]), \
+             patch.object(controller, "run_agent", side_effect=lambda *_args: events.append("agent")):
             result = controller.reconcile(self.root, self.root, self.root, manifest, "ci-mini", self.root)
         return result, events
 
