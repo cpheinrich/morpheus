@@ -3906,11 +3906,17 @@ consequences stay with the caller:
   passwordless sudo, so `run-e2e` on a self-hosted runner needs that or a prepared image.
 
 Deployment follows the same boundary as validation. `vercel-deploy.yml` owns the Vercel CLI
-sequence, fork guard, environment receipt and pull-request preview comment. Each project owns only
+sequence, fork guard, environment receipt and pull-request preview comment. Each project owns
 its triggers, application directory and encrypted `VERCEL_TOKEN`, `VERCEL_ORG_ID` and
-`VERCEL_PROJECT_ID` values. Deployment stays separate from agent review: one publishes an exact
-build, while the other spends model budget to judge a change, so neither workflow controls or
-implicitly enables the other.
+`VERCEL_PROJECT_ID` values. Deployment and agent review run independently.
+
+Pushes deploy to production with domain assignment by default. A caller can set
+`stage-production: true` to build a production-target artifact on GitHub-hosted Linux x64 and
+deploy it with `--prod --skip-domain`, leaving production domains on the current deployment.
+After a successful deployment, the workflow returns the exact artifact URL as `deployment-url`.
+A dependent caller job can read `${{ needs.deploy.outputs.deployment-url }}` when the reusable
+workflow job is named `deploy`. The caller owns smoke checks at that URL and any later promotion.
+Pull-request runs still use the preview path and publish their URL in the preview comment.
 
 `python-ci` checks out a single commit by default. Callers whose tests consult Git history
 can request full history with `checkout-fetch-depth: 0`.

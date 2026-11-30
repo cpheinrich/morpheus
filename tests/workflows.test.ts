@@ -574,6 +574,44 @@ describe("Morpheus-only Security import review", () => {
 });
 
 describe("vercel-deploy.yml", () => {
+  type Step = { name?: string; id?: string; if?: string; run?: string; env?: Record<string, string>; "working-directory"?: string };
+  type VercelWorkflow = {
+    on: { workflow_call: {
+      inputs: Record<string, { type: string; default: unknown }>;
+      outputs: Record<string, { value: string }>;
+    } };
+    concurrency: { group: string; "cancel-in-progress": boolean };
+    jobs: { deploy: {
+      "runs-on": string;
+      env: Record<string, string>;
+      environment: { url: string };
+      outputs: Record<string, string>;
+      steps: Step[];
+    } };
+  };
+  const readVercel = async () => (await read("vercel-deploy.yml")) as unknown as VercelWorkflow;
+
+  function runVercelStep(step: Step | undefined, env: Record<string, string>) {
+    // Exercise the workflow's actual shell with a CLI stub and no deployment credentials.
+    const stub = `vercel() {
+      printf '%s\\n' "$@" >&2
+      printf '%s' "$VERCEL_STDOUT"
+      return "$VERCEL_EXIT"
+    }`;
+    return spawnSync("/bin/bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `${stub}\n${step?.run}`], {
+      encoding: "utf8",
+      env: {
+        PATH: "/usr/bin:/bin",
+        LC_ALL: "C",
+        VERCEL_TOKEN: "synthetic token",
+        VERCEL_STDOUT: "",
+        VERCEL_EXIT: "0",
+        GITHUB_OUTPUT: "/dev/stdout",
+        ...env,
+      },
+    });
+  }
+
   it("is an atomic reusable deploy workflow with explicit credentials", async () => {
     const wf = (await read("vercel-deploy.yml")) as {
       on?: {
@@ -604,10 +642,73 @@ describe("vercel-deploy.yml", () => {
   });
 
   it("publishes the exact Vercel URL and updates one PR comment", async () => {
-    const raw = await readFile(join(DIR, "vercel-deploy.yml"), "utf8");
-    expect(raw).toContain('echo "url=$deployment_url" >> "$GITHUB_OUTPUT"');
-    expect(raw).toContain("<!-- morpheus-vercel-preview -->");
-    expect(raw).toContain("steps.deploy.outputs.url");
+    const wf = await readVercel();
+    const job = wf.jobs.deploy;
+    expect(wf.on.workflow_call.outputs["deployment-url"]?.value).toBe("${{ jobs.deploy.outputs.deployment-url }}");
+    expect(job.outputs["deployment-url"]).toBe("${{ steps.deploy.outputs.url }}");
+    expect(job.environment.url).toBe("${{ steps.deploy.outputs.url }}");
+    const comment = job.steps.find((step) => step.name === "Add or update preview link");
+    expect(comment?.if).toBe("github.event_name == 'pull_request'");
+    expect(comment?.env?.DEPLOYMENT_URL).toBe("${{ steps.deploy.outputs.url }}");
+    expect(await readFile(join(DIR, "vercel-deploy.yml"), "utf8")).toContain("<!-- morpheus-vercel-preview -->");
+  });
+
+  it("opts in on pushes only and requires Linux x64 before staged production builds", async () => {
+    const wf = await readVercel();
+    const job = wf.jobs.deploy;
+    expect(wf.on.workflow_call.inputs["stage-production"]).toMatchObject({ type: "boolean", default: false });
+    expect(wf.on.workflow_call.inputs["vercel-cli-version"]?.default).toBe("59.3.0");
+    expect(wf.concurrency).toEqual({ group: "vercel-${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": true });
+    expect(job.env.SKIP_DOMAIN_FLAG).toBe("${{ github.event_name == 'push' && inputs.stage-production && '--skip-domain' || '' }}");
+    expect(job["runs-on"]).toBe("ubuntu-latest");
+    const guard = job.steps.find((step) => step.name === "Verify staged production build runner");
+    expect(job.steps[0]).toBe(guard);
+    expect(guard?.if).toBe("env.SKIP_DOMAIN_FLAG == '--skip-domain'");
+    expect(guard?.["working-directory"]).toBe(".");
+    for (const [RUNNER_OS, RUNNER_ARCH, status] of [
+      ["Linux", "X64", 0], ["Linux", "ARM64", 1], ["macOS", "X64", 1],
+    ] as const) {
+      expect(runVercelStep(guard, { RUNNER_OS, RUNNER_ARCH }).status, `${RUNNER_OS}/${RUNNER_ARCH}`).toBe(status);
+    }
+    const pull = job.steps.find((step) => step.name === "Pull Vercel project settings");
+    expect(pull?.env?.VERCEL_ENVIRONMENT).toBe("${{ github.event_name == 'push' && 'production' || 'preview' }}");
+    for (const step of [job.steps.find((step) => step.name === "Build deployment"), job.steps.find((step) => step.id === "deploy")]) {
+      expect(step?.env?.PRODUCTION_FLAG).toBe("${{ github.event_name == 'push' && '--prod' || '' }}");
+    }
+  });
+
+  it.each([
+    { mode: "default push", buildFlags: ["--prod"], deployFlags: ["--prod"] },
+    { mode: "staged push", buildFlags: ["--prod"], deployFlags: ["--prod", "--skip-domain"] },
+    { mode: "pull request", buildFlags: [], deployFlags: [] },
+  ])("passes the exact CLI arguments and exports the artifact URL for a $mode", async ({ buildFlags, deployFlags }) => {
+    const { steps } = (await readVercel()).jobs.deploy;
+    const env = { PRODUCTION_FLAG: buildFlags[0] ?? "", SKIP_DOMAIN_FLAG: deployFlags[1] ?? "" };
+    const build = runVercelStep(steps.find((step) => step.name === "Build deployment"), env);
+    expect(build.status).toBe(0);
+    expect(build.stderr.split("\n")).toEqual(["build", ...buildFlags, "--token=synthetic token", ""]);
+
+    const url = "https://sample-artifact-123.deployments.example.com";
+    const deploy = runVercelStep(steps.find((step) => step.id === "deploy"), { ...env, VERCEL_STDOUT: `${url}\n` });
+    expect(deploy.status).toBe(0);
+    expect(deploy.stderr.split("\n")).toEqual(["deploy", "--prebuilt", ...deployFlags, "--token=synthetic token", ""]);
+    expect(deploy.stdout).toBe(`url=${url}\n`);
+  });
+
+  it("does not export a URL from failed deploys or invalid CLI stdout", async () => {
+    const step = (await readVercel()).jobs.deploy.steps.find((step) => step.id === "deploy");
+    const url = "https://sample-artifact-123.vercel.app";
+    const env = { PRODUCTION_FLAG: "--prod", SKIP_DOMAIN_FLAG: "--skip-domain" };
+    const failed = runVercelStep(step, { ...env, VERCEL_STDOUT: url, VERCEL_EXIT: "7" });
+    expect(failed.status).toBe(7);
+    expect(failed.stdout).toBe("");
+    for (const stdout of ["", "https://", "http://sample.vercel.app", `${url}\nother=value`, `${url}\r`,
+      `${url}/path`, "https://user@sample.vercel.app", "https://127.0.0.1", "https://-sample.vercel.app"]) {
+      const deploy = runVercelStep(step, { ...env, VERCEL_STDOUT: stdout });
+      expect(deploy.status, JSON.stringify(stdout)).toBe(1);
+      expect(deploy.stderr).toContain("Vercel did not return a valid deployment URL.");
+      expect(deploy.stdout).toBe("");
+    }
   });
 
   it("lets monorepos and app-only repos identify the manifest that pins pnpm", async () => {
