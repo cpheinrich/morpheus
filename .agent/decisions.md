@@ -1,5 +1,16 @@
 # Decisions
 
+## Claude CLI context credit follows a literal target checkout — 2026-11-30
+
+MO-26-11-30-12.18.18, issue #687. Recognize only a literal absolute cd plus a
+single context lookup; reuse projectRoot and observeTaskContext to validate the
+project, visible citation and current text. Preserve Factory pins for shell
+workdir overrides too. No shell is executed by the hook and MCP remains scoped
+to its launching repository. Considered shell-quote 1.12.0 (registry modified
+2026-10-02, no runtime dependencies); a general shell parser would accept more
+syntax than this deliberately bounded provenance recognizer needs. Keep the
+small recognizer in the existing read hook.
+
 ## Context MCP accepts explicit same-repository review worktrees — 2026-11-23
 
 MO-26-11-23-12.02.14, issue #691. All five context tools accept an optional absolute

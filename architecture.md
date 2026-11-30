@@ -1179,6 +1179,13 @@ into code:
   a visible warning, and the receipt records `asserted`. `MORPHEUS_READ_EVIDENCE=off` is the
   declared escape for a hook that runs and cannot see a read.
 
+For a Claude Bash task-context lookup, a literal absolute cd followed by one
+context search or task-read command selects the checkout whose citations are
+verified. This supports cross-repository subagents without broadening MCP scope.
+Ambiguous shell forms, non-project directories and targets outside a Factory pin
+earn no task-context credit. The command selects a source; only its visible current
+text earns evidence.
+
 What the hook still cannot prove is that the model *attended* to text it was shown, and a
 subagent's reads share its parent's session id. It closes the gap that was measured — receipts
 taken with nothing shown — not the one that cannot be.
