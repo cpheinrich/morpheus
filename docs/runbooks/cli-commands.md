@@ -30,6 +30,7 @@ pnpm morpheus wait-ci <pr>         # block once on CI; digest of failures with l
 pnpm morpheus wait-ci --run <id>   # the same for one Actions run (TestFlight, release, nightly)
 pnpm morpheus wait-ci --run <id> --attempt <n>  # after gh run rerun: wait for that attempt, not the last one
 pnpm morpheus wait-ci --workflow <file> --branch <b>  # the latest run of a workflow, following a newer one
+pnpm morpheus ios swift-pin check|update # validate or update the enrolled app’s exact Xcode pin
 pnpm morpheus brand status         # what the brand package still needs
 pnpm morpheus tokens build --swift packages/shared/generated/ios/BrandPalette.swift --css ''
 pnpm morpheus tokens build --swift packages/shared/generated/ios/BrandPalette.swift --css '' --check
