@@ -81,7 +81,7 @@ Fresh normal-risk review cleared the exact implementation commit with no finding
   "version": 2,
   "base": "4ba5e42416e271cfc685edc6c6ebe7855169a08a",
   "reviewed": "d165928ff044eca6222f07e14dfee6682a214cb3",
-  "covered": "d165928ff044eca6222f07e14dfee6682a214cb3",
+  "covered": "c85312a76ae0cda562c0b0ad5eed6e801ff0aa08",
   "authorSession": "01a22d61-f948-7f21-a278-8213719b9cd8",
   "reviewerSession": "/root/morpheus_review",
   "risk": "normal",
@@ -103,6 +103,21 @@ Fresh normal-risk review cleared the exact implementation commit with no finding
     ".agent/worklog/2026-11-23-weekly-code-health-audit.md",
     "qa/audits/2026-11-30-technical-health.md"
   ],
-  "findings": []
+  "findings": [],
+  "followUps": [
+    {
+      "reviewerSession": "/root/morpheus_review",
+      "commit": "c85312a76ae0cda562c0b0ad5eed6e801ff0aa08",
+      "scopeReason": "late PR-metadata correction: link newly opened audit PR #782 from the governed roadmap item and verify the live hold metadata",
+      "outcome": "cleared",
+      "elapsedMinutes": 0.45865,
+      "timing": {
+        "source": "runner",
+        "durationMs": 27519,
+        "evidence": "Collaboration follow-up task /root/morpheus_review reported duration_ms=27519."
+      },
+      "summary": "Same reviewer cleared the one-line roadmap PR link after verifying live PR #782 is open, non-draft, marked, held by its WIP title, correctly labelled, and has auto-merge disabled; PM validation and diff checks pass, and the generated roadmap index is unchanged."
+    }
+  ]
 }
 ```
