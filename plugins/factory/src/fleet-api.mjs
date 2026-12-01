@@ -10,6 +10,7 @@ import { readFleetWork } from "./fleet-work.mjs";
 import { fleetReadiness } from "./fleet-readiness.mjs";
 import { hasClaudeHeadroom, quotaObservation } from "./fleet-quota.mjs";
 import { assertInputBytes, inputManifest, inputName, inputUploadFields, uploadInput, validateStoredInputs } from "./fleet-inputs.mjs";
+import { managerProject, managerProfile } from "./fleet-manager-triage.mjs";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const digest = /^[0-9a-f]{64}$/;
@@ -119,6 +120,7 @@ function launchFor(config, principal, input, prior) {
   if (!project || !enrolled || (!fetchSource && project.revision !== input.revision) || (input.model && input.model !== enrolled.model))
     throw failure(403, "Project revision or model is outside the pilot enrollment");
   const selection = selectionSpeed(config, enrolled, input.speed, prior);
+  if (input.project === managerProject) assertManagerEnrollment(config, principal, input, project, selection);
   if (!validTaskWorkspaceLease(project)) throw failure(403, taskWorkspaceLeaseError);
   let workspace;
   if (input.workspace || project.workspace) {
@@ -131,6 +133,16 @@ function launchFor(config, principal, input, prior) {
     source: { project: input.project, revision: input.revision, ...(fetchSource ? { checkout: "git" } : {}), ...(workspace ? { workspace } : {}) },
     selection,
   };
+}
+
+function assertManagerEnrollment(config, principal, input, project, selection) {
+  const [slot] = project.eligibleSlots;
+  const workers = Object.values(config.users).filter(user => user.role === "worker" && user.slotId === slot);
+  if (principal.projects.length !== 1 || project.eligibleSlots.length !== 1 || project.revision !== "git" ||
+      project.workspace || input.workspace || input.inputs?.length || input.rootId !== managerProject || !input.display ||
+      selection.provider !== "claude" || workers.length !== 1 || Object.entries(config.projects).some(([name, other]) =>
+        name !== managerProject && other.eligibleSlots.includes(slot)))
+    throw failure(403, "Manager triage requires dedicated controller and worker enrollment");
 }
 
 async function signal(db, uids, log) {
@@ -242,6 +254,9 @@ async function finishAttempt(db, binding, objects) {
   if (binding.outcome === "TASK_STATE_SUBMITTED") return { settled: await requeueUnstartedTask(db, binding) };
   const task = await loadTask(db, binding.taskId, task => attemptOwner(task.attempt, binding) || attemptOwner(task.lastAttempt, binding));
   if (task.lastAttempt && !task.attempt) return { settled: true };
+  if (binding.outcome === "TASK_STATE_COMPLETED" && task.source.project === managerProject &&
+      (binding.invocation?.profile !== managerProfile || binding.result?.artifacts?.length !== 1 || binding.result.artifacts[0] !== "decision.json"))
+    throw failure(400, "Manager triage completion requires the packet profile and decision artifact");
   const result = binding.cleanupVerified ? await storedResult(objects, binding) : null;
   return { settled: await settleAttempt(db, { ...binding, result }) };
 }

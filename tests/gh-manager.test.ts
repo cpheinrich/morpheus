@@ -57,7 +57,7 @@ describe("policy", () => {
     const own = parsePolicy(readFileSync(join(REPO, ".github/morpheus-gh-manager.json"), "utf8"));
     for (const prefix of own.protectedPaths) expect(existsSync(join(REPO, prefix)), prefix).toBe(true);
     const engine = [
-      "src/gh-manager/decision.ts", "src/gh-manager/prompt.ts", "src/gh-manager/fleet-controller.mjs", "src/cli/gh-manager.ts", "src/cli/check.ts",
+      "src/gh-manager/decision.ts", "src/gh-manager/prompt.ts", ".github/actions/gh-manager/fleet-controller.mjs", "src/cli/gh-manager.ts", "src/cli/check.ts",
       "src/check/pr.ts", "src/paths.ts", "src/dependabot/policy.ts", "src/security/policy.ts",
       "src/review/manager.ts", "src/review/local.ts", ".github/workflows/gh-manager.yml",
       "src/init/templates.ts", "docs/runbooks/independent-review.md", "docs/runbooks/gh-manager.md",

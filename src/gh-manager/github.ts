@@ -120,10 +120,11 @@ export function fetchChecks(repo: string, sha: string): PullRequestFacts["checks
 }
 
 /** The manager's most recent marker on a pull request, from its own comments only. */
-export function fetchMarker(repo: string, number: number): ManagerMarker | undefined {
+export function fetchMarker(repo: string, number: number, triageHead?: string): ManagerMarker | undefined {
   const comments = pages<{ user: { login: string } | null; body: string | null }>(`repos/${repo}/issues/${number}/comments?per_page=100`);
   // Only the App's comments count. Anyone can type the marker; nobody else can post as the App.
-  return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? "")).filter((m): m is ManagerMarker => m !== undefined).at(-1);
+  return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? ""))
+    .findLast(m => m !== undefined && (triageHead === undefined || (m.head === triageHead && m.triage === true && m.attempts > 0)));
 }
 
 function mergeableState(pull: RestPull): PullRequestFacts["mergeable"] {

@@ -104,7 +104,7 @@ export async function submitFleetTask(client, body) {
   }
 }
 
-export function waitForFleetTask(client, body, seconds = 25) {
+export function waitForFleetTask(client, body, seconds = 25, { retryTransient = false } = {}) {
   let stop;
   return new Promise((resolve, reject) => {
     let busy = false;
@@ -115,7 +115,9 @@ export function waitForFleetTask(client, body, seconds = 25) {
       try {
         latest = await client.call("get", body);
         if (!["TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"].includes(latest.task.state)) resolve(latest);
-      } catch (error) { reject(error); }
+      } catch (error) {
+        if (!retryTransient || error?.retryable !== true) reject(error);
+      }
       finally { busy = false; }
     };
     const unsubscribe = client.listen(read, () => {});

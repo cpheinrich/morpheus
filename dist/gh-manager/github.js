@@ -92,10 +92,11 @@ export function fetchChecks(repo, sha) {
     return checks;
 }
 /** The manager's most recent marker on a pull request, from its own comments only. */
-export function fetchMarker(repo, number) {
+export function fetchMarker(repo, number, triageHead) {
     const comments = pages(`repos/${repo}/issues/${number}/comments?per_page=100`);
     // Only the App's comments count. Anyone can type the marker; nobody else can post as the App.
-    return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? "")).filter((m) => m !== undefined).at(-1);
+    return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? ""))
+        .findLast(m => m !== undefined && (triageHead === undefined || (m.head === triageHead && m.triage === true && m.attempts > 0)));
 }
 function mergeableState(pull) {
     return pull.mergeable === true ? "MERGEABLE" : pull.mergeable === false ? "CONFLICTING" : "UNKNOWN";

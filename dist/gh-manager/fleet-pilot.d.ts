@@ -4,7 +4,7 @@ import { type PullRequestFacts, type Routed } from "./sweep.js";
 export declare const FLEET_DECISION = "decision.json";
 declare const Target: z.ZodObject<{
     repo: z.ZodLiteral<"cpheinrich/morpheus">;
-    project: z.ZodLiteral<"morpheus">;
+    project: z.ZodLiteral<"morpheus-manager-triage">;
     ownerId: z.ZodNumber;
     pr: z.ZodNumber;
     head: z.ZodString;
@@ -30,6 +30,11 @@ export declare function fleetSubmission(value: unknown): {
     rootId: string;
     messageId: string;
     text: string;
+    display: {
+        title: string;
+        summary: string;
+        pullRequests: number[];
+    };
     project: string;
     revision: string;
     provider: string;
@@ -66,13 +71,14 @@ export declare function requestManagerTriage(target: FleetTarget, client: FleetT
             id: string;
             contextId: string;
             source: {
-                project: "morpheus";
+                project: "morpheus-manager-triage";
                 revision: string;
                 checkout: "git";
             };
             brief: {
                 messageId: string;
                 text: string;
+                role: "ROLE_USER";
             };
             selection: {
                 provider: "claude";
@@ -80,6 +86,7 @@ export declare function requestManagerTriage(target: FleetTarget, client: FleetT
                 model: string;
                 speed?: "standard" | undefined;
             };
+            eligibleSlots: [string];
             state: "TASK_STATE_COMPLETED";
             attempt: null;
             lastAttempt: {
@@ -108,8 +115,9 @@ export declare function requestManagerTriage(target: FleetTarget, client: FleetT
             state: "TASK_STATE_COMPLETED";
             launch: "session";
             terminationVerified: true;
+            profile: "manager-triage-packet-v1";
             source: {
-                project: "morpheus";
+                project: "morpheus-manager-triage";
                 revision: string;
                 checkout: "git";
             };

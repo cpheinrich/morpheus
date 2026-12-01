@@ -50,7 +50,7 @@ interface RestPull {
 /** The latest run of each named check on a commit, plus commit statuses (Vercel and friends). */
 export declare function fetchChecks(repo: string, sha: string): PullRequestFacts["checks"];
 /** The manager's most recent marker on a pull request, from its own comments only. */
-export declare function fetchMarker(repo: string, number: number): ManagerMarker | undefined;
+export declare function fetchMarker(repo: string, number: number, triageHead?: string): ManagerMarker | undefined;
 /**
  * The author's permission on the repository, or undefined when it cannot be read. Asked only
  * when the association does not already establish trust, because the association is what the

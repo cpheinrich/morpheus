@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { assertManagerRoute, readWorkerConfig, workerResult } from "../src/gateway-worker.mjs";
+import { managerClaudeArgs, managerInferenceOnly, managerPacket, managerProfile, managerProject, managerSandbox } from "../src/fleet-manager-triage.mjs";
+import { invocationFromWorker } from "../src/fleet-receipt.mjs";
+
+const darwin = process.platform === "darwin";
+const head = "b".repeat(40);
+const source = { project: managerProject, revision: head, checkout: "git" };
+const decision = { version: 1, pr: 17, head, action: "wait", summary: "The draft needs more evidence.", reasoning: "A diff alone does not show acceptance." };
+const fixture = async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "manager-packet-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+};
+
+test("only the dedicated project and enrolled read-only Claude route can use the packet", async t => {
+  const scoped = { fleetManagerTriage: { claudeBinary: "/bin/cat" } };
+  assert.equal(assertManagerRoute(scoped, source, "claude"), undefined);
+  assert.equal(assertManagerRoute({}, { ...source, project: "morpheus" }, "claude"), undefined);
+  for (const [config, input, provider, resume, files] of [
+    [{}, source, "claude"], [scoped, { ...source, project: "morpheus" }, "claude"],
+    [scoped, source, "codex"], [scoped, { ...source, workspace: {} }, "claude"],
+    [scoped, source, "claude", "resume"], [scoped, source, "claude", null, {}],
+  ]) assert.throws(() => assertManagerRoute(config, input, provider, resume, files), /protected packet route/);
+  const cwd = await fixture(t);
+  const config = { ...scoped, version: 1, jobId: "fixture", cwd, effort: "medium", sandbox: "read-only",
+    approvalPolicy: "never", maxRunSeconds: 300, maxLogBytes: 65536,
+    gateway: { provider: "codex", name: "fixture", baseUrl: "https://fixture.invalid", keyRef: "env:FIXTURE_GATEWAY" }, model: "gpt-6.1-sol" };
+  const path = join(cwd, "worker.json");
+  await writeFile(path, JSON.stringify(config), { mode: 0o600 });
+  await assert.rejects(readWorkerConfig(path), /dedicated protected read-only Claude worker/);
+});
+
+test("the executor supplies only exact committed Git data and rejects an oversized diff", async t => {
+  const cwd = await fixture(t);
+  const git = (...args) => execFileSync("/usr/bin/git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  const commit = text => { git("add", "."); git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", text); return git("rev-parse", "HEAD"); };
+  git("init", "-q", "--template=");
+  await writeFile(join(cwd, "README.md"), "base\n");
+  const comparison = commit("base");
+  git("update-ref", "refs/remotes/origin/main", comparison);
+  await writeFile(join(cwd, "CLAUDE.md"), "synthetic repository instructions\n");
+  const checkout = commit("draft");
+  await writeFile(join(cwd, "untracked.txt"), "synthetic untracked host data\n");
+  const brief = revision => JSON.stringify({ repo: "cpheinrich/morpheus", project: managerProject, ownerId: 11, pr: 17, head: revision, base: "main", route: "triage" });
+  const packet = await managerPacket(cwd, { ...source, revision: checkout }, brief(checkout));
+  const data = JSON.parse(packet.split("\n").at(-1));
+  assert.deepEqual({ ...data, diff: data.diff.split("\n").at(-2) }, { pr: 17, head: checkout, comparison, diff: "+synthetic repository instructions" });
+  assert.equal(packet.includes("synthetic untracked host data"), false);
+  await assert.rejects(managerPacket(cwd, source, brief(head)), /checkout mismatch/);
+  await writeFile(join(cwd, "large.txt"), "a".repeat(52 * 1024));
+  const large = commit("oversized");
+  await assert.rejects(managerPacket(cwd, { ...source, revision: large }, brief(large)), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
+});
+
+test("the macOS process can read scratch data and refuses an adjacent placeholder", { skip: !darwin }, async t => {
+  const root = await fixture(t), scratch = join(root, "scratch"), binary = "/bin/cat";
+  await mkdir(scratch);
+  await writeFile(join(scratch, "input"), "packet placeholder");
+  await writeFile(join(root, "outside"), "unrelated host placeholder");
+  const read = file => spawnSync("/usr/bin/sandbox-exec", [...managerSandbox(binary, scratch, 65534), binary, file], {
+    cwd: scratch, env: { HOME: scratch, PATH: "/usr/bin:/bin" }, encoding: "utf8", timeout: 5000,
+  });
+  const allowed = read(join(scratch, "input"));
+  assert.deepEqual([allowed.status, allowed.stdout], [0, "packet placeholder"]);
+  const denied = read(join(root, "outside"));
+  assert.deepEqual([denied.status, denied.stdout], [1, ""]);
+  assert.match(denied.stderr, /Operation not permitted|Permission denied/);
+});
+
+test("the macOS process can connect only to the relay port", { skip: !darwin }, async t => {
+  const scratch = await fixture(t), binary = "/usr/bin/nc";
+  const start = async label => {
+    const server = createTcpServer(socket => socket.end(label));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => server.close());
+    return server.address().port;
+  };
+  const relay = await start("relay placeholder"), other = await start("unrelated placeholder");
+  const connect = async port => {
+    const child = spawn("/usr/bin/sandbox-exec", [...managerSandbox(binary, scratch, relay), binary, "-G", "1", "127.0.0.1", String(port)], {
+      cwd: scratch, env: { HOME: scratch, PATH: "/usr/bin:/bin" }, timeout: 5000, stdio: ["ignore", "pipe", "ignore"],
+    });
+    const chunks = [];
+    child.stdout.on("data", chunk => chunks.push(chunk));
+    const [status] = await once(child, "close");
+    return [status, Buffer.concat(chunks).toString()];
+  };
+  assert.deepEqual(await connect(relay), [0, "relay placeholder"]);
+  assert.deepEqual(await connect(other), [1, ""]);
+});
+
+test("packet relay accepts plain inference fields and rejects provider tool declarations", () => {
+  assert.equal(managerInferenceOnly({ messages: [], tools: [], mcp_servers: [] }), true);
+  for (const fields of [{ tools: ["fixture"] }, { mcp_servers: ["fixture"] }, { tool_choice: { type: "auto" } }, { tools: {} }])
+    assert.equal(managerInferenceOnly(fields), false);
+});
+
+test("worker recovery binds a single tool-free terminal turn to the native session", async t => {
+  const root = await fixture(t);
+  const previous = process.env.FACTORY_HOME;
+  process.env.FACTORY_HOME = root;
+  t.after(() => { if (previous) process.env.FACTORY_HOME = previous; else delete process.env.FACTORY_HOME; });
+  const admissionId = randomUUID(), sessionId = randomUUID();
+  const dir = join(root, "unattended", admissionId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "admission.json"), JSON.stringify({ admissionId, sessionId: null,
+    binding: { profile: managerProfile, gateway: { provider: "claude" }, fleet: { source } } }));
+  await writeFile(join(dir, "process.json"), JSON.stringify({ runId: admissionId, state: "exited", cleanupVerified: true, exitCode: 0 }));
+  const init = { type: "system", subtype: "init", session_id: sessionId, tools: [], mcp_servers: [] };
+  const terminal = { type: "result", subtype: "success", is_error: false, session_id: sessionId, num_turns: 1, result: JSON.stringify(decision) };
+  const recover = async (first, last) => {
+    await writeFile(join(dir, "events.jsonl"), [first, last].map(row => JSON.stringify(row)).join("\n"));
+    return workerResult(admissionId);
+  };
+  const verified = await recover(init, terminal);
+  assert.deepEqual(invocationFromWorker(verified), { launch: "session", admissionId, sessionId, profile: managerProfile, timing: undefined });
+  assert.deepEqual(JSON.parse(verified.result.summary), decision);
+  for (const last of [{ ...terminal, session_id: randomUUID() }, { ...terminal, session_id: undefined }, { ...terminal, num_turns: 2 }])
+    assert.equal((await recover(init, last)).result.outcome, "failed");
+  assert.equal((await recover({ ...init, tools: ["Bash"] }, terminal)).result.outcome, "failed");
+});
+
+test("installed Claude completes a tool-free packet through the sandbox relay", { skip: !darwin || !process.env.MANAGER_TEST_CLAUDE, timeout: 15_000 }, async t => {
+  const scratch = await fixture(t);
+  const model = "claude-sonnet-4-6", requests = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push({ path: req.url, authorization: req.headers.authorization, body: JSON.parse(Buffer.concat(chunks)) });
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    const send = (type, value) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...value })}\n\n`);
+    const usage = { input_tokens: 10, output_tokens: 1 };
+    send("message_start", { message: { id: "msg_fixture", type: "message", role: "assistant", model, content: [], stop_reason: null, usage } });
+    send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
+    send("content_block_delta", { index: 0, delta: { type: "text_delta", text: JSON.stringify(decision) } });
+    send("content_block_stop", { index: 0 });
+    send("message_delta", { delta: { stop_reason: "end_turn" }, usage });
+    send("message_stop", {});
+    res.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const relay = fileURLToPath(new URL("../src/fleet-claude.mjs", import.meta.url));
+  const child = spawn(process.execPath, [relay, "65536", JSON.stringify(managerProfile), ...managerClaudeArgs({
+    fleetManagerTriage: { claudeBinary: process.env.MANAGER_TEST_CLAUDE }, model, effort: "medium",
+  })], { cwd: scratch, timeout: 10_000, env: { HOME: scratch, CLAUDE_CONFIG_DIR: scratch, PATH: "/usr/bin:/bin",
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_AUTH_TOKEN: "synthetic-relay-only" } });
+  const chunks = [], errors = [];
+  child.stdout.on("data", chunk => chunks.push(chunk));
+  child.stderr.on("data", chunk => errors.push(chunk));
+  child.stdin.end(JSON.stringify({ type: "user", message: { role: "user", content: "Return a fixture decision." } }) + "\n");
+  assert.deepEqual(await once(child, "close"), [0, null], Buffer.concat(errors).toString());
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].authorization, "Bearer synthetic-relay-only");
+  assert.equal(requests[0].body.model, model);
+  assert.equal(managerInferenceOnly(requests[0].body), true);
+  const events = Buffer.concat(chunks).toString().trim().split("\n").map(row => JSON.parse(row));
+  const init = events.find(event => event.type === "system" && event.subtype === "init");
+  const result = events.find(event => event.type === "result");
+  assert.deepEqual([init.cwd, init.tools, init.mcp_servers], [scratch, [], []]);
+  assert.deepEqual([result.session_id, result.is_error, JSON.parse(result.result)], [init.session_id, false, decision]);
+});

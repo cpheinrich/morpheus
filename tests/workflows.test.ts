@@ -4297,7 +4297,7 @@ describe("gh-manager.yml", () => {
     });
     expect(triage?.run).toContain('mktemp "$RUNNER_TEMP/manager-fleet-controller.XXXXXXXX"');
     expect(triage?.run).toContain("unset FLEET_CONTROLLER_JSON");
-    expect(triage?.run).toContain("timeout --kill-after=5s 120s");
+    expect(triage?.run).toContain("timeout --kill-after=5s 840s node tooling/.github/actions/gh-manager/fleet-controller.mjs");
     for (const job of ["sweep", "session", "apply"]) expect(JSON.stringify(wf.jobs?.[job])).not.toContain("fleet_controller_json");
     const apply = wf.jobs?.apply?.steps?.find(step => step.id === "decisions");
     expect(apply?.env?.SESSIONS).toBe("${{ needs.sweep.outputs.apply-sessions }}");

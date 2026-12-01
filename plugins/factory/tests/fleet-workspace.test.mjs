@@ -20,6 +20,7 @@ import { authorizeFleetProjects } from "../scripts/fleet-mcp.mjs";
 import { projectRun, dispatchFleet } from "../scripts/fleet-delegate.mjs";
 import { checkoutWorkspace } from "../src/fleet-workspace-checkout.mjs";
 import { fetchStudioRevision, fetchWorkspaceRevision } from "../src/fleet-source.mjs";
+import { managerProfile, managerProject } from "../src/fleet-manager-triage.mjs";
 import { observeFactory } from "../src/host/reporting/factory.mjs";
 
 const git = (cwd, ...args) => execFileSync("/usr/bin/git", ["-C", cwd, ...args], {
@@ -181,6 +182,61 @@ function privateInputStore(deniedOnce = true) {
     return file.bytes;
   } };
 }
+
+test("Manager controller replays one dedicated task and reads its scoped receipt and exact stored artifact", async t => {
+  const f = await fixture(t), objects = privateInputStore(false), api = await service(t, f, objects, true);
+  const project = { ...api.config.projects.app, workspace: undefined, workspaceKey: "manager-lock", eligibleSlots: ["manager-slot"] };
+  api.config.projects[managerProject] = project;
+  api.config.users.manager = { role: "controller", projects: [managerProject] };
+  api.config.users.runner = { role: "worker", hostId: "manager-host", slotId: "manager-slot" };
+  api.config.claudeSelection = { provider: "claude", gateway: "fixture-claude", model: "claude-sonnet-4-6" };
+  const request = { project: managerProject, rootId: managerProject, provider: "claude", speed: "standard",
+    revision: f.revisions.app, messageId: "fixture-id", text: "fixture intent",
+    display: { title: "Triage Morpheus PR #17", summary: "Classify the selected draft.", pullRequests: [17] } };
+  assert.equal((await api.call("submit", request)).status, 403);
+  assert.equal((await api.call("submit", { ...request, display: undefined }, "manager")).status, 403);
+  api.config.projects.app = { ...api.config.projects.app, eligibleSlots: ["manager-slot"] };
+  assert.equal((await api.call("submit", request, "manager")).status, 403);
+  api.config.projects.app.eligibleSlots = ["slot"];
+  const submitted = await api.call("submit", request, "manager");
+  assert.equal(submitted.status, 200);
+  const { task } = submitted.value;
+  assert.deepEqual(submitted.value, { task, replay: false });
+  assert.deepEqual(task.source, { project: managerProject, revision: f.revisions.app, checkout: "git" });
+  assert.deepEqual(task.brief, { text: request.text, messageId: request.messageId, role: "ROLE_USER", createdAt: 100 });
+  assert.deepEqual(task.display, request.display);
+  assert.deepEqual((await api.call("submit", request, "manager")).value, { task, replay: true });
+  const { id: taskId } = task;
+  const scope = { rootId: managerProject, taskId };
+  const attempt = { taskId, attemptId: randomUUID() };
+  const invocation = { launch: "session", admissionId: randomUUID(), sessionId: randomUUID(), profile: managerProfile };
+  const { hostId, slotId } = api.config.users.runner;
+  // Synthetic observation from the already enrolled slot. The service still owns claims and settlement.
+  api.db.docs.set(`factorySlots/${slotId}`, { hostId, available: true, capacity: 1, observedAt: 100,
+    quota: { provider: "claude", observedAt: 100, status: "available", models: { "claude-sonnet-4-6": { status: "available" } } } });
+  const row = api.db.docs.get(`factoryTasks/${taskId}`);
+  row.state = "TASK_STATE_WORKING";
+  row.attempt = { id: attempt.attemptId, hostId, slotId, leaseUntil: 10000 };
+  const pending = await api.call("get", scope, "manager");
+  assert.equal(pending.value.task.state, "TASK_STATE_WORKING");
+  assert.equal(pending.value.receipt, undefined);
+  api.db.docs.set(`factoryWorkspaces/${project.workspaceKey}`, { taskId, attemptId: attempt.attemptId, hostId, slotId });
+  api.db.docs.get(`factorySlots/${slotId}`).attemptId = attempt.attemptId;
+  const file = { name: "decision.json", type: "application/json", bytes: "e30=" };
+  const artifact = await api.call("upload", { ...attempt, ...file }, "runner");
+  assert.equal(artifact.status, 200);
+  const finish = { ...attempt, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId: invocation.admissionId,
+    result: { summary: "fixture decision", artifacts: [file.name] } };
+  assert.equal((await api.call("finish", { ...finish, invocation: { ...invocation, profile: undefined } }, "runner")).status, 400);
+  assert.deepEqual(await api.call("finish", { ...finish, invocation }, "runner"), { status: 200, value: { settled: true } });
+  const terminal = (await api.call("get", scope, "manager")).value;
+  assert.deepEqual(terminal.receipt, { ...invocation, ...attempt, hostId, slotId, source: task.source, selection: task.selection,
+    state: "TASK_STATE_COMPLETED", terminationVerified: true });
+  assert.deepEqual(terminal.task.result.artifacts, [artifact.value]);
+  assert.deepEqual(await api.call("download", { ...scope, name: file.name }, "manager"),
+    { status: 200, value: { artifact: artifact.value, bytes: file.bytes } });
+  assert.equal((await api.call("download", { ...scope, name: file.name })).status, 404);
+});
 
 test("private inputs are immutable, bound to admission, and readable only by the current worker", async t => {
   const f = await fixture(t), objects = privateInputStore(), api = await service(t, f, objects, true);

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ghManagerApply, ghManagerPrompt, ghManagerSweep } from "../src/cli/gh-manager.js";
 import { fleetPilot, fleetSubmission, readFleetDecision, requestManagerTriage, routeFleetPilot, type FleetTarget } from "../src/gh-manager/fleet-pilot.js";
-import { execute, fetchLiveState, fetchOpenPullRequests, fetchPolicy } from "../src/gh-manager/github.js";
+import { execute, fetchLiveState, fetchMarker, fetchOpenPullRequests, fetchPolicy } from "../src/gh-manager/github.js";
 import { GhManagerPolicy } from "../src/gh-manager/policy.js";
 import { parseMarker, sweep, type PullRequestFacts } from "../src/gh-manager/sweep.js";
 import { sessionPushed } from "../src/gh-manager/verify.js";
@@ -19,7 +19,7 @@ const moved = "b".repeat(40);
 const taskId = "11111111-1111-4111-8111-111111111111";
 const attemptId = "22222222-2222-4222-8222-222222222222";
 const policy = GhManagerPolicy.parse({ version: 1 });
-const target: FleetTarget = { repo, project: "morpheus", ownerId: 101, pr: 17, head, base: "main", route: "triage" };
+const target: FleetTarget = { repo, project: "morpheus-manager-triage", ownerId: 101, pr: 17, head, base: "main", route: "triage" };
 const now = new Date("2026-12-01T00:00:00Z");
 
 function pr(overrides: Partial<PullRequestFacts> = {}): PullRequestFacts {
@@ -41,20 +41,21 @@ function completion(overrides: Record<string, unknown> = {}) {
     objectName: `factory/${taskId}/${attemptId}/decision.json`, generation: "12345678901234567890",
     sha256: createHash("sha256").update(text).digest("hex"),
   };
-  const source = { project: "morpheus", revision: head, checkout: "git" };
+  const source = { project: target.project, revision: head, checkout: "git" };
   const selection = { provider: "claude", model: "claude-test-model", gateway: "fixture-gateway" };
   const worker = { hostId: "fixture-host", slotId: "fixture-slot" };
   const request = fleetSubmission(target);
   return {
     task: {
-      id: taskId, contextId: "c".repeat(64), brief: { messageId: request.messageId, text: request.text },
+      id: taskId, contextId: "c".repeat(64), brief: { messageId: request.messageId, text: request.text, role: "ROLE_USER" },
+      eligibleSlots: [worker.slotId],
       source, selection, state: "TASK_STATE_COMPLETED", attempt: null,
       lastAttempt: { ...worker, id: attemptId }, result: { artifacts: [artifact] },
     },
     receipt: {
       ...worker, source, selection, taskId, attemptId, state: "TASK_STATE_COMPLETED",
       launch: "session", terminationVerified: true, admissionId: "33333333-3333-4333-8333-333333333333",
-      sessionId: "44444444-4444-4444-8444-444444444444",
+      sessionId: "44444444-4444-4444-8444-444444444444", profile: "manager-triage-packet-v1",
     },
     bytes: Buffer.from(text).toString("base64"),
   };
@@ -127,12 +128,14 @@ describe("Fleet result binding", () => {
     expect(await requestManagerTriage(target, client)).toEqual({ status: "verified", result });
     expect(await requestManagerTriage({ ...target }, client)).toEqual({ status: "verified", result });
     expect(submit.mock.calls).toEqual([[fleetSubmission(target)], [fleetSubmission(target)]]);
-    const scope = { rootId: "morpheus-gh-manager-triage-v1", taskId };
+    const scope = { rootId: target.project, taskId };
     expect(wait.mock.calls).toEqual([[scope], [scope]]);
     expect(download.mock.calls).toEqual([[{ ...scope, name: "decision.json" }], [{ ...scope, name: "decision.json" }]]);
     expect(fleetSubmission({ ...target, head: moved }).messageId).not.toBe(fleetSubmission(target).messageId);
-    expect(fleetSubmission(target)).toMatchObject({ provider: "claude", speed: "standard" });
-    expect(Object.keys(fleetSubmission(target)).sort()).toEqual(["messageId", "project", "provider", "revision", "rootId", "speed", "text"]);
+    expect(fleetSubmission(target)).toMatchObject({ provider: "claude", speed: "standard", display: {
+      title: "Triage Morpheus PR #17", summary: "Classify the scheduled draft from its exact Git revision.", pullRequests: [17],
+    } });
+    expect(Object.keys(fleetSubmission(target)).sort()).toEqual(["display", "messageId", "project", "provider", "revision", "rootId", "speed", "text"]);
   });
 
   it.each([
@@ -140,6 +143,8 @@ describe("Fleet result binding", () => {
     ["wrong task", (f: ReturnType<typeof completion>) => ({ ...f, receipt: { ...f.receipt, taskId: f.receipt.sessionId } })],
     ["wrong attempt", (f: ReturnType<typeof completion>) => ({ ...f, receipt: { ...f.receipt, attemptId: "another-attempt" } })],
     ["wrong host", (f: ReturnType<typeof completion>) => ({ ...f, receipt: { ...f.receipt, hostId: "another-host" } })],
+    ["unenrolled slot", (f: ReturnType<typeof completion>) => ({ ...f, task: { ...f.task, eligibleSlots: ["another-slot"] } })],
+    ["missing profile", (f: ReturnType<typeof completion>) => ({ ...f, receipt: { ...f.receipt, profile: undefined } })],
     ["wrong source", (f: ReturnType<typeof completion>) => ({ ...f, receipt: { ...f.receipt, source: { ...f.receipt.source, revision: moved } } })],
     ["wrong project", (f: ReturnType<typeof completion>) => ({ ...f, task: { ...f.task, source: { ...f.task.source, project: "other" } } })],
     ["wrong provider", (f: ReturnType<typeof completion>) => ({ ...f, task: { ...f.task, selection: { ...f.task.selection, provider: "codex" } } })],
@@ -158,7 +163,8 @@ describe("Fleet result binding", () => {
   });
 
   it.each([
-    ["TASK_STATE_FAILED", "task-not-completed"], ["TASK_STATE_SUBMITTED", "pending"], ["TASK_STATE_INPUT_REQUIRED", "task-not-completed"],
+    ["TASK_STATE_FAILED", "task-not-completed"], ["TASK_STATE_SUBMITTED", "pending"], ["TASK_STATE_WORKING", "pending"],
+    ["TASK_STATE_INPUT_REQUIRED", "task-not-completed"], ["TASK_STATE_CANCELED", "task-not-completed"],
   ])("does not download when the state is %s", async (state, status) => {
     const result = completion();
     const download = vi.fn();
@@ -220,6 +226,7 @@ describe("Fleet pilot CLI boundaries", () => {
     vi.mocked(fetchPolicy).mockReturnValue(policy);
     vi.mocked(fetchOpenPullRequests).mockReturnValue([pr(), pr({ number: 20, authorId: 202 })]);
     vi.mocked(fetchLiveState).mockReturnValue(live());
+    vi.mocked(fetchMarker).mockReturnValue(undefined);
     vi.mocked(sessionPushed).mockReturnValue("nothing");
     vi.mocked(execute).mockImplementation(() => {});
     ghManagerSweep(repo, sweepFile);
@@ -272,6 +279,15 @@ describe("Fleet pilot CLI boundaries", () => {
     expect(apply()).toEqual({
       number: 17, verdict: "wait", overridden: "the live pull request no longer matches the Fleet triage admission", did: [],
     });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("holds a restored head with an earlier exact App triage marker", () => {
+    writeFileSync(envelope, JSON.stringify(completion()));
+    vi.mocked(fetchLiveState).mockReturnValue(live({ marker: { head: moved, triage: true, verdict: "dormant", attempts: 1, at: now.toISOString() } }));
+    vi.mocked(fetchMarker).mockReturnValue({ head, triage: true, verdict: "incomplete", attempts: 1, at: now.toISOString() });
+    expect(apply()).toEqual({ number: 17, verdict: "wait", overridden: "the live head has already spent a triage attempt", did: [] });
+    expect(fetchMarker).toHaveBeenCalledWith(repo, 17, head);
     expect(execute).not.toHaveBeenCalled();
   });
 

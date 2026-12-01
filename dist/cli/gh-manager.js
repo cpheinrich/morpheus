@@ -4,7 +4,7 @@ import { Decision, planDecision, planNoDecision, planRoute, planTriage, planTria
 import { renderDigest } from "../gh-manager/digest.js";
 import { applyEvidence, evidenceUrl } from "../gh-manager/evidence.js";
 import { fleetPilot, matchesFleetTarget, readFleetDecision, routeFleetPilot } from "../gh-manager/fleet-pilot.js";
-import { assertRepository, execute, publishEvidence, fetchLiveState, fetchPreviewSources, fetchOpenPullRequests, fetchPolicy, postDigest } from "../gh-manager/github.js";
+import { assertRepository, execute, publishEvidence, fetchLiveState, fetchMarker, fetchPreviewSources, fetchOpenPullRequests, fetchPolicy, postDigest } from "../gh-manager/github.js";
 import { GH_MANAGER_POLICY_PATH, GhManagerPolicy } from "../gh-manager/policy.js";
 import { resolvePreview } from "../gh-manager/preview.js";
 import { OVERLAY_PATH, sessionPrompt } from "../gh-manager/prompt.js";
@@ -262,8 +262,7 @@ function fleetWait(why) {
     return { verdict: "wait", overridden: why, operations: [] };
 }
 function fleetApplyPlan(repo, route, target, ctx) {
-    if (route.fleet !== "triage" || !target || target.repo !== repo || target.pr !== route.number
-        || target.head !== route.headSha || route.reason !== target.route || route.route !== "session") {
+    if (!target || !matchesFleetRoute(repo, route, target)) {
         return fleetWait("this owner session is outside the Fleet triage pilot");
     }
     const decision = loadFleetDecision(target, process.env["GH_MANAGER_FLEET_RESULT"]);
@@ -278,11 +277,17 @@ function fleetApplyPlan(repo, route, target, ctx) {
     if (!live.open || !matchesFleetTarget(target, live.facts, routePullRequest(live.facts, policy, ctx.now))) {
         return fleetWait("the live pull request no longer matches the Fleet triage admission");
     }
+    if (fetchMarker(repo, target.pr, target.head))
+        return fleetWait("the live head has already spent a triage attempt");
     const checkout = process.env["GH_MANAGER_CHECKOUT"];
     if (!checkout || sessionPushed(checkout, target.head, live.headSha, `origin/${target.base}`) !== "nothing") {
         return fleetWait("the Fleet triage head could not be verified in the apply checkout");
     }
     return planTriage(decision, { ...live, sessionPushed: "nothing" }, { ...ctx, policy });
+}
+function matchesFleetRoute(repo, route, target) {
+    return route.fleet === "triage" && target.repo === repo && target.pr === route.number && target.head === route.headSha
+        && route.reason === target.route && route.route === "session" && route.attempts === 0;
 }
 function loadFleetDecision(target, path) {
     try {

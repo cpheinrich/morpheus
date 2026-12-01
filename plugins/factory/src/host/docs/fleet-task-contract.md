@@ -26,6 +26,13 @@ uncertain invocation evidence never becomes never-launched proof. Projects witho
 policy retain the original `project`/`revision` submission. An opted-in project requires exact
 workspace intent from every consumer; there is no downgrade to the single-repository contract.
 
+The dedicated `morpheus-manager-triage` enrollment uses one exclusive slot and a
+controller scoped to that project. Its terminal completion receipt requires the
+`manager-triage-packet-v1` profile and a single `decision.json` artifact. The
+profile comes from protected worker configuration and verified native turn evidence.
+The [Manager runbook](../../../../../docs/runbooks/gh-manager.md#scheduled-morpheus-fleet-pilot)
+defines qualification and activation.
+
 Claims, capacity, attempt identity, checkout ownership, approval policy, and the provider
 session live in Factory. Firestore listeners wake runners and clients, and a transaction owns
 the task, slot and writable workspace. An expired lease does not release ownership. An uncertain

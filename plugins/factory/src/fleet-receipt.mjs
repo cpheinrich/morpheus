@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { managerProfile } from "./fleet-manager-triage.mjs";
 
 export const fleetDiagnostic = z.enum(["source_fetch_failed", "checkout_failed", "executor_invocation_failed", "workspace_policy_mismatch", "deadline_reached"]);
 
@@ -15,6 +16,7 @@ export const invocationReceipt = z.discriminatedUnion("launch", [
   z.object({
     launch: z.literal("session"), admissionId: z.uuid(), sessionId: z.uuid(),
     timing: timing.optional(),
+    profile: z.literal(managerProfile).optional(),
   }),
   z.object({ launch: z.literal("never-launched"), admissionId: z.uuid().nullable(), sessionId: z.null() }),
   z.object({ launch: z.literal("unknown"), admissionId: z.uuid(), sessionId: z.null() }),
@@ -25,7 +27,8 @@ export function invocationFromWorker(output) {
   if (output?.terminationVerified !== true) return undefined;
   const { admissionId } = output;
   const candidate = output.launch === "session"
-    ? { launch: "session", admissionId, sessionId: output.sessionId, timing: output.timing }
+    ? { launch: "session", admissionId, sessionId: output.sessionId, timing: output.timing,
+      ...(output.binding?.profile && { profile: output.binding.profile }) }
     : { launch: output.launch ?? "unknown", admissionId, sessionId: null };
   return invocationReceipt.safeParse(candidate).data;
 }

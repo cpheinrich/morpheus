@@ -147,7 +147,7 @@ The jobs in `.github/workflows/gh-manager.yml` isolate credentials and execution
 |---|---|---|
 | `sweep` | Read only | None |
 | `session` | Contents write, everything else read. Cannot label, comment, close, or change a workflow file. | Claude, on the subscription token |
-| `fleet` | Optional project-scoped controller credential in Actions. Only bounded PR facts are sent to Fleet. | Enrolled Claude worker through Fleet's restricted relay |
+| `fleet` | Optional controller credential scoped to the dedicated Manager project. | Packet-only Claude through Fleet's per-invocation relay |
 | `apply` | Write | None. Runs on a fresh runner the session never touched. |
 
 A session can only *ask*, by writing a decision file. `apply` checks each decision against live
@@ -207,18 +207,37 @@ Target repositories hold a policy file and nothing else.
 
 ### Scheduled Morpheus Fleet pilot
 
-The private operations caller keeps its existing GitHub Actions schedule. Pin the reviewed
-reusable workflow and `morpheus-sha` to the published implementation. For the
-`cpheinrich/morpheus` call only, set `fleet-pilot: true`, `fleet-owner-id` to the
-enrolled GitHub user's numeric account ID, and `fleet-pilot-pr` to one eligible PR number.
-Pass the optional `fleet_controller_json` secret using the official Fleet controller file
-format. Give that principal access to the single Git-backed `morpheus` project on opted-in
-workers. Before enabling, qualify every eligible Claude slot for this project on the
-protected `workspace-write` profile that uses Fleet's per-invocation relay. Verify that
-the model tools can access only the relay capability and cannot read gateway credential
-references or access GitHub write, scheduler or deployment credentials. The source mirror
-uses read-only upstream access. The pilot has no other provider route. Keep the principal,
-host and rollout identifiers in the private operating record. [Fleet enrollment](../../plugins/factory/README.md#enroll-the-macs)
+The private operations caller keeps its existing GitHub Actions schedule. Keep `fleet-pilot`
+disabled through review, required CI and slot qualification.
+
+1. Independently review the exact candidate, pass required CI, and publish through the normal
+   protected source path. Pin the reusable workflow and `morpheus-sha` to that published revision.
+2. Deploy the matching Factory service and trusted Studio executor and gateway worker code.
+   Enroll one dedicated Git-backed Factory project `morpheus-manager-triage` with its own
+   controller principal and exactly one Claude slot and worker principal. The slot is exclusive
+   to this project, uses a separate unprivileged execution account and read-only Morpheus mirror,
+   and uses the existing enrolled Standard Claude model and quota. The controller's project list
+   contains only `morpheus-manager-triage`. Keep the account's write, scheduler, deployment and
+   companion credentials absent. Existing interactive workers keep their current profiles.
+3. Install canonical, operator-controlled worker configuration with `sandbox: "read-only"`,
+   `maxRunSeconds` at most `300`, `fleetClaude` matching the service selection, and
+   `fleetManagerTriage: { "claudeBinary": "/absolute/path/to/protected/claude" }`.
+   The binary and its ancestors must be root-controlled and unwritable to the worker. Keep the
+   Factory state, checkout root, read-only mirror and inference credential reference outside the
+   fresh per-admission Claude scratch directory. Keep `fleetWorkspace` and `fleetCredentials`
+   absent. Use the existing protected Studio execution configuration and sudo allowlist to bind
+   the account to the dedicated project. Record principal and host identifiers privately.
+   [Fleet enrollment](../../plugins/factory/README.md#enroll-the-macs)
+4. On the enrolled account and exact installed build, qualify the sandbox and relay with
+   placeholders. Verify a scratch read, a denied outside read, an allowed inference connection,
+   a denied connection to a second local endpoint, and empty Claude tool and MCP lists. Verify
+   matching native init and terminal session IDs, verified cleanup with the protected profile
+   receipt, and controller download of the declared artifact. Record the installed Claude
+   version and source hashes. Keep the pilot disabled if any proof is missing.
+5. For the `cpheinrich/morpheus` call only, set `fleet-pilot: true`, `fleet-owner-id` to the
+   enrolled GitHub user's numeric account ID, and `fleet-pilot-pr` to one eligible PR number.
+   Supply `fleet_controller_json` in the official Fleet controller file format. Verify the first
+   genuine scheduled outcome before enrolling other projects.
 
 The ordinary sweep still decides eligibility and spends its ordinary per-run session budget
 before the provider is selected. The pilot matches the configured PR and GitHub's author ID,
@@ -228,22 +247,31 @@ hold while enabled. Collaborators keep the native route and deterministic routes
 their existing apply path. Disabled is the default. Dry runs and manual invocations with
 the pilot configured hold those owner sessions. Only scheduled, live runs submit.
 
-The Fleet controller receives no GitHub App token. It loads its own private configuration
-from a mode `0600` Actions temp file, removes it on step exit and submits a stable request
-for the selected PR, owner, head and triage route. A cron replay uses the same message ID
-and brief, so the service returns the original task. The controller waits up to 20 seconds
-for the result after submission, inside a 120-second process deadline. Pending work stays
-in Fleet for the next scheduled reconciliation. Failed, cancelled and clarification tasks
-hold on the same head without a replacement submission.
+The Fleet controller receives no GitHub App token. It loads private configuration from a mode
+`0600` Actions temp file and removes it on step exit. The adapter runs from the pinned Actions
+tooling checkout with the optional Factory client installed alongside it. A cron replay uses
+the same message ID and brief for the selected owner, PR, route and head, so the service returns
+the original task. The packet route has its own submission namespace. The official client waits
+up to 12 minutes after submission, with a 14-minute process deadline for authentication, submission,
+status and download. This gives source fetch, the five-minute invocation, verified cleanup and
+artifact publication time to finish in the same run. Pending work remains in Fleet for the next
+scheduled reconciliation. Failed, cancelled and clarification tasks hold on the same head.
 
-The worker inspects its isolated Git checkout. Its sole output is `decision.json`, capped
-at 16 KiB. The job checks the exact task, source, selection, attempt, host, slot, native
-session, verified termination, storage generation and SHA-256 digest. Protected apply
+The trusted executor verifies the isolated checkout and builds a packet from the exact head and
+the pinned `origin/main` comparison. Diffs over 48 KiB fail closed. Claude starts in empty private
+scratch with tools and MCP disabled. The macOS profile restricts file reads to scratch and the
+binary and system paths needed to run it. It permits network access only to the invocation's
+loopback inference relay. The relay forwards the enrolled Standard model, refuses tools and MCP,
+and substitutes the gateway credential outside Claude. The trusted executor publishes `decision.json`,
+capped at 16 KiB, from a single successful turn with a matching native session ID. The job checks
+the exact task, source, selection, attempt, host, slot, profile, native session, verified termination,
+storage generation and SHA-256 digest. Protected apply
 checks the verified envelope again and re-reads GitHub's live policy, PR identity, head and
 route. It verifies the head with Git and uses the existing triage plan for `incomplete`
 or `dormant`. A `wait` decision, unavailable evidence or a stale or already-triaged head
 produces a digest outcome with no PR operation or attempt marker. An applied classification
-spends one attempt and cannot replay on that head. This pilot holds ready promotion,
+spends one attempt. Apply searches the authenticated App comment history for the exact head so
+a later marker for another head does not permit replay. This pilot holds ready promotion,
 full review, repair, conflict resolution and evidence publication for owner sessions.
 Broader work needs its own authenticated review and artifact contract, independently
 reviewed patch and verification path, and the existing protected apply and CI checks before

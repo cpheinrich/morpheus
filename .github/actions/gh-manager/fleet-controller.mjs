@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
-import { fleetSubmission, requestManagerTriage } from "../../dist/gh-manager/fleet-pilot.js";
-import { connectFleet, readFleetConfig, submitFleetTask, waitForFleetTask } from "../../plugins/factory/src/fleet-client.mjs";
+import { fleetSubmission, requestManagerTriage } from "../../../dist/gh-manager/fleet-pilot.js";
+import { connectFleet, readFleetConfig, submitFleetTask, waitForFleetTask } from "../../../plugins/factory/src/fleet-client.mjs";
 
 async function main(configPath, resultPath) {
   const target = JSON.parse(process.env.GH_MANAGER_FLEET_REQUEST);
@@ -9,7 +9,7 @@ async function main(configPath, resultPath) {
   try {
     const { status, result } = await requestManagerTriage(target, {
       submit: request => submitFleetTask(client, request),
-      wait: scope => waitForFleetTask(client, scope, 20),
+      wait: scope => waitForFleetTask(client, scope, 720, { retryTransient: true }),
       download: scope => client.call("download", scope),
     });
     console.log(`Manager Fleet triage: ${status}`);

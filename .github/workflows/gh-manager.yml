@@ -335,7 +335,7 @@ jobs:
     needs: sweep
     if: github.event_name == 'schedule' && !inputs.dry-run && needs.sweep.outputs.fleet-request != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 20
     outputs:
       verified: ${{ steps.upload.outputs.artifact-id != '' }}
     steps:
@@ -370,7 +370,7 @@ jobs:
 
       - name: Submit or reconcile the exact Fleet triage
         id: triage
-        timeout-minutes: 3
+        timeout-minutes: 15
         env:
           GH_MANAGER_FLEET_REQUEST: ${{ needs.sweep.outputs.fleet-request }}
           FLEET_CONTROLLER_JSON: ${{ secrets.fleet_controller_json }}
@@ -386,7 +386,7 @@ jobs:
           printf '%s' "$FLEET_CONTROLLER_JSON" > "$config"
           unset FLEET_CONTROLLER_JSON
           result="$RUNNER_TEMP/manager-fleet-result.json"
-          timeout --kill-after=5s 120s node tooling/src/gh-manager/fleet-controller.mjs "$config" "$result"
+          timeout --kill-after=5s 840s node tooling/.github/actions/gh-manager/fleet-controller.mjs "$config" "$result"
           if [[ -s "$result" ]]; then echo "verified=true" >> "$GITHUB_OUTPUT"; fi
 
       - name: Keep the verified Fleet receipt and decision
