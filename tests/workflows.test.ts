@@ -4212,9 +4212,9 @@ describe("gh-manager.yml", () => {
   it("is reusable, pins its tooling to an exact commit, and takes every credential as a secret", async () => {
     const wf = (await read("gh-manager.yml")) as Manager;
     expect(wf.on?.workflow_call?.inputs?.["morpheus-sha"]?.required).toBe(true);
-    expect(Object.keys(wf.on?.workflow_call?.secrets ?? {}).sort()).toEqual(["app_id", "app_private_key", "claude_code_oauth_token"]);
+    expect(Object.keys(wf.on?.workflow_call?.secrets ?? {}).sort()).toEqual(["app_id", "app_private_key", "claude_code_oauth_token", "fleet_controller_json"]);
     expect(wf.permissions).toEqual({ contents: "read" });
-    for (const job of ["sweep", "session", "apply"]) {
+    for (const job of ["sweep", "session", "fleet", "apply"]) {
       const checkout = wf.jobs?.[job]?.steps?.find(step => step.with?.repository === "cpheinrich/morpheus");
       expect(checkout?.with?.ref, `${job} tooling ref`).toBe("${{ inputs.morpheus-sha }}");
       expect(checkout?.with?.["persist-credentials"], `${job} tooling credentials`).toBe(false);
@@ -4282,9 +4282,31 @@ describe("gh-manager.yml", () => {
     expect(String(upload?.with?.path)).toContain("${{ runner.temp }}/manager/evidence-${{ matrix.pr }}/");
   });
 
+  it("submits to Fleet only from a scheduled opt-in with bounded inputs and an isolated controller secret", async () => {
+    const wf = (await read("gh-manager.yml")) as Manager;
+    const call = wf.on?.workflow_call;
+    expect(call?.inputs?.["fleet-pilot"]?.default).toBe(false);
+    expect(call?.secrets?.fleet_controller_json?.required).toBe(false);
+    expect(wf.jobs?.fleet?.if).toBe("github.event_name == 'schedule' && !inputs.dry-run && needs.sweep.outputs.fleet-request != ''");
+    expect(tokenStep(wf, "fleet")).toBeUndefined();
+    const fleet = wf.jobs?.fleet?.steps ?? [];
+    const triage = fleet.find(step => step.id === "triage");
+    expect(triage?.env).toEqual({
+      GH_MANAGER_FLEET_REQUEST: "${{ needs.sweep.outputs.fleet-request }}",
+      FLEET_CONTROLLER_JSON: "${{ secrets.fleet_controller_json }}",
+    });
+    expect(triage?.run).toContain('mktemp "$RUNNER_TEMP/manager-fleet-controller.XXXXXXXX"');
+    expect(triage?.run).toContain("unset FLEET_CONTROLLER_JSON");
+    expect(triage?.run).toContain("timeout --kill-after=5s 840s node tooling/.github/actions/gh-manager/fleet-controller.mjs");
+    for (const job of ["sweep", "session", "apply"]) expect(JSON.stringify(wf.jobs?.[job])).not.toContain("fleet_controller_json");
+    const apply = wf.jobs?.apply?.steps?.find(step => step.id === "decisions");
+    expect(apply?.env?.SESSIONS).toBe("${{ needs.sweep.outputs.apply-sessions }}");
+    expect(apply?.env?.GH_MANAGER_FLEET_RESULT).toBe("${{ github.workspace }}/manager/fleet/manager-fleet-result.json");
+  });
+
   it("applies on a separate runner, after the sessions, even when one failed", async () => {
     const wf = (await read("gh-manager.yml")) as Manager;
-    expect(wf.jobs?.apply?.needs).toEqual(["sweep", "session"]);
+    expect(wf.jobs?.apply?.needs).toEqual(["sweep", "session", "fleet"]);
     expect(wf.jobs?.apply?.if).toContain("always()");
     expect(wf.jobs?.session?.strategy).toMatchObject({ "fail-fast": false, "max-parallel": 2 });
     const session = wf.jobs?.session?.steps?.find(step => step.id === "session");

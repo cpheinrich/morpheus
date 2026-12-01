@@ -1,6 +1,7 @@
 {
   "version": 1,
   "protectedPaths": [
+    ".github/actions/gh-manager",
     "src/gh-manager",
     "src/cli/gh-manager.ts",
     "src/cli/check.ts",

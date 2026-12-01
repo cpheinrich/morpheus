@@ -14,6 +14,7 @@ import { checkClaude, claudeArgs, applyClaudeEvent } from './claude.mjs';
 import { claudeOverage } from './fleet-claude.mjs';
 import { atomic, readJSON, key } from './store.mjs';
 import { materializeInputs, privateInputPrompt, removeInputs } from './fleet-input-files.mjs';
+import { managerClaudeArgs, managerDecision, managerPacket, managerProfile, managerProject, managerRunSeconds } from './fleet-manager-triage.mjs';
 
 import { workspaceHost, enrolledWorkspace, singleProjectCredentials, credentialEnrollment, checkoutSingleProjectCredentials, operatorControls } from './fleet-workspace-checkout.mjs';
 
@@ -37,6 +38,7 @@ const schema = z.strictObject({
   fleetWorkspace: workspaceHost.optional(),
   fleetCredentials: singleProjectCredentials.optional(),
   fleetClaude: z.strictObject({ gateway: gatewaySchema('claude'), model: fixedModel }).optional(),
+  fleetManagerTriage: z.strictObject({ claudeBinary: z.string().refine(isAbsolute) }).optional(),
   maxRunSeconds: z.number().int().min(1).max(28800),
   maxLogBytes: z.number().int().min(256).max(16 * 1024 * 1024),
 });
@@ -65,6 +67,7 @@ export async function readWorkerConfig(path) {
   if (config.fleetCredentials && (authority !== 'operator' || path !== configPath || config.fleetWorkspace))
     throw new Error('Single-project credentials require canonical protected operator configuration without a workspace policy');
   if (config.fleetClaude && authority !== 'operator') throw new Error('Fleet Claude requires protected operator configuration');
+  if (config.fleetManagerTriage) await validateManagerConfig(config, authority, path === configPath);
   // A service authority file cannot be part of an agent-editable checkout.
   let workspaceRoot;
   try { workspaceRoot = await realpath(execFileSync('git', ['-C', dirname(configPath), 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()); } catch {}
@@ -72,6 +75,20 @@ export async function readWorkerConfig(path) {
   normalizeGateway(config.gateway);
   if (config.fleetClaude) normalizeGateway(config.fleetClaude.gateway);
   return Object.assign(config, { authority });
+}
+async function validateManagerConfig(config, authority, canonical) {
+  const { claudeBinary } = config.fleetManagerTriage;
+  if (authority !== 'operator' || !canonical || !config.fleetClaude || config.sandbox !== 'read-only' ||
+      config.fleetWorkspace || config.fleetCredentials || config.maxRunSeconds > managerRunSeconds ||
+      await realpath(claudeBinary) !== claudeBinary || !(await stat(claudeBinary)).isFile() || !await operatorControls(claudeBinary))
+    throw new Error('Manager triage requires a dedicated protected read-only Claude worker');
+}
+
+export function assertManagerRoute(config, source, provider, resume, inputs) {
+  const scoped = source?.project === managerProject;
+  if (scoped !== Boolean(config.fleetManagerTriage) || (scoped &&
+      (source.checkout !== 'git' || source.workspace || provider !== 'claude' || resume || inputs)))
+    throw new Error('Manager triage admission does not match the protected packet route');
 }
 // The admitted speed reaches only the launch arguments, never the admission binding, so a
 // task admitted before an upgrade keeps its continuation and session home. Omitted is Standard.
@@ -86,6 +103,8 @@ export function fleetWorkerRoute(config, selection) {
   return { gateway: route.gateway, model: route.model, speed };
 }
 export async function enrolledSandbox(config, source) {
+  if (config.fleetManagerTriage) return config.authority === 'operator' && source?.project === managerProject &&
+    source.checkout === 'git' && process.platform === 'darwin' && process.getuid() !== 0;
   const { sandbox, authority } = config;
   if (sandbox === 'workspace-write') return true;
   if (sandbox !== 'danger-full-access' || authority !== 'operator' || source?.checkout !== 'git' || process.getuid() === 0)
@@ -169,6 +188,8 @@ async function gatewayEnv(config, root, binding, step) {
 }
 function workerArgv(config, sessionId) {
   if (config.gateway.provider === 'claude') {
+    if (config.fleetManagerTriage) return [process.execPath, fileURLToPath(new URL('./fleet-claude.mjs', import.meta.url)),
+      String(config.maxLogBytes), JSON.stringify(managerProfile), ...managerClaudeArgs(config)];
     const addDirs = (config.writableRoots ?? []).filter(path => path !== config.cwd);
     const argv = claudeArgs(sessionId, { ...config, speed: 'standard' }, 'bypassPermissions', addDirs, config.cwd);
     const roots = config.sandbox === 'workspace-write' ? [config.cwd, ...addDirs] : null;
@@ -219,9 +240,15 @@ async function prepareJob({ config, prompt, resume, admissionId, root, directory
   record.sessionId = sessionId;
   if (standalone && speed === 'fast') record.standaloneSpeed = speed;
   await atomic(join(directory, 'admission.json'), record);
+  let cwd = config.cwd;
+  if (config.fleetManagerTriage) {
+    prompt = await managerPacket(cwd, binding.fleet.source, prompt);
+    cwd = join(directory, 'packet');
+    await mkdir(cwd, { mode: 0o700 });
+    isolated.CLAUDE_CONFIG_DIR = cwd;
+  } else prompt = await codexHandoff(prompt, [], 'the unattended service');
   const job = {
-    runId: admissionId, cwd: config.cwd, argv,
-    prompt: await codexHandoff(prompt, [], 'the unattended service'), input: claude ? 'stream-json' : 'text',
+    runId: admissionId, cwd, argv, prompt, input: claude ? 'stream-json' : 'text',
     maxRunSeconds: config.maxRunSeconds, maxLogBytes: config.maxLogBytes,
     graceSeconds: 2, background: false,
     admission: { directory: root, workspaceKey: key(config.cwd) },
@@ -284,9 +311,10 @@ async function admittedWorkerConfig(configPath, checkout, fleet, selection) {
 export async function gatewayWorker(configPath, prompt, resume = null, admissionId = randomUUID(), signal, checkout, fleet, selection, inputs) {
   assertWorkerInputs(prompt, admissionId);
   const config = await admittedWorkerConfig(configPath, checkout, fleet, selection);
+  assertManagerRoute(config, fleet?.source, config.gateway.provider, resume, inputs);
   const claude = config.gateway.provider === 'claude';
   const root = await workerStateRoot(config);
-  const binding = { jobId: config.jobId, cwd: config.cwd, gateway: config.gateway, model: config.model, effort: config.effort, sandbox: config.sandbox, approvalPolicy: config.approvalPolicy, ...(fleet ? { fleet } : {}), ...(config.writableRoots ? { writableRoots: config.writableRoots } : {}), ...(claude ? { authority: config.authority } : {}) };
+  const binding = { jobId: config.jobId, cwd: config.cwd, gateway: config.gateway, model: config.model, effort: config.effort, sandbox: config.sandbox, approvalPolicy: config.approvalPolicy, ...(fleet ? { fleet } : {}), ...(config.writableRoots ? { writableRoots: config.writableRoots } : {}), ...(claude ? { authority: config.authority } : {}), ...(config.fleetManagerTriage ? { profile: managerProfile } : {}) };
   const directory = join(root, admissionId);
   const existing = await existingAdmission(directory, admissionId, binding);
   if (existing) return existing;
@@ -347,13 +375,12 @@ const structuredClaude = z.strictObject({
 function foldClaudeEvent(run, event) {
   if (claudeOverage(event)) run.overage = true;
   if (event.type === 'system' && event.subtype === 'init') {
-    if (!z.uuid().safeParse(event.session_id).success || (run.newSession && run.newSession !== event.session_id))
-      run.invalidSession = true;
-    else run.observedSession = run.newSession = event.session_id;
+    observeClaudeSession(run, event);
   } else if (event.session_id && run.newSession && event.session_id !== run.newSession) {
     run.invalidSession = true;
   }
   if (event.type !== 'result') return;
+  if (run.managerHead) { run.result = managerTurnResult(run, event); return; }
   const report = structuredClaude.safeParse(event.structured_output);
   if (event.is_error || !report.success) {
     run.result = null;
@@ -361,9 +388,24 @@ function foldClaudeEvent(run, event) {
   }
   applyClaudeEvent(run, { ...event, structured_output: report.data });
 }
+function observeClaudeSession(run, event) {
+  if (run.managerHead && ![event.tools, event.mcp_servers].every(list => Array.isArray(list) && list.length === 0))
+    run.invalidSession = true;
+  if (!z.uuid().safeParse(event.session_id).success || (run.newSession && run.newSession !== event.session_id))
+    run.invalidSession = true;
+  else run.observedSession = run.newSession = event.session_id;
+}
+function managerTurnResult(run, event) {
+  if (event.is_error !== false || event.subtype !== 'success' || event.num_turns !== 1 ||
+      !run.observedSession || event.session_id !== run.observedSession)
+    return null;
+  const output = managerDecision(event.result, run.managerHead);
+  return output ? { outcome: 'completed', summary: output, evidence: [] } : null;
+}
 async function foldWorkerEvents(directory, record) {
   const claude = record.binding?.gateway?.provider === 'claude';
-  const run = { sequence: 0, newSession: record.sessionId, claude };
+  const run = { sequence: 0, newSession: record.sessionId, claude,
+    managerHead: record.binding?.profile === managerProfile ? record.binding.fleet.source.revision : undefined };
   const events = await readFile(join(directory, 'events.jsonl'), 'utf8').catch(() => '');
   for (const line of events.split('\n')) {
     if (!line.trim()) continue;

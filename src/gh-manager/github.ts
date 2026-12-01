@@ -67,7 +67,7 @@ interface RestPull {
   body: string | null;
   draft: boolean;
   created_at: string;
-  user: { login: string };
+  user: { login: string; id?: number };
   author_association: string;
   head: { sha: string; ref: string; repo: { full_name: string } | null };
   base: { ref: string; repo: { full_name: string } };
@@ -120,10 +120,11 @@ export function fetchChecks(repo: string, sha: string): PullRequestFacts["checks
 }
 
 /** The manager's most recent marker on a pull request, from its own comments only. */
-export function fetchMarker(repo: string, number: number): ManagerMarker | undefined {
+export function fetchMarker(repo: string, number: number, triageHead?: string): ManagerMarker | undefined {
   const comments = pages<{ user: { login: string } | null; body: string | null }>(`repos/${repo}/issues/${number}/comments?per_page=100`);
   // Only the App's comments count. Anyone can type the marker; nobody else can post as the App.
-  return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? "")).filter((m): m is ManagerMarker => m !== undefined).at(-1);
+  return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? ""))
+    .findLast(m => m !== undefined && (triageHead === undefined || (m.head === triageHead && m.triage === true && m.attempts > 0)));
 }
 
 function mergeableState(pull: RestPull): PullRequestFacts["mergeable"] {
@@ -164,6 +165,10 @@ export function fetchPullRequest(repo: string, number: number): { pull: RestPull
       number: pull.number,
       title: pull.title,
       author: pull.user.login,
+      ...(pull.user.id !== undefined ? { authorId: pull.user.id } : {}),
+      ...(pull.head.repo ? { headRepository: pull.head.repo.full_name } : {}),
+      baseRepository: pull.base.repo.full_name,
+      baseRef: pull.base.ref,
       authorAssociation: pull.author_association,
       ...(TRUSTED_ASSOCIATIONS.has(pull.author_association) ? {} : { authorPermission: fetchAuthorPermission(repo, pull.user.login) }),
       isDraft: pull.draft,
@@ -193,7 +198,7 @@ export function fetchOpenPullRequests(repo: string): PullRequestFacts[] {
  * whether its record validates need a real checkout, so the caller fills those in; here they
  * start at the refusing values.
  */
-export function fetchLiveState(repo: string, number: number, supersededBy?: number): LiveState & { open: boolean; branch: string; base: string } {
+export function fetchLiveState(repo: string, number: number, supersededBy?: number): LiveState & { open: boolean; branch: string; base: string; facts: PullRequestFacts } {
   const { pull, facts } = fetchPullRequest(repo, number);
   let supersededMerged: boolean | undefined;
   if (supersededBy !== undefined) {
@@ -201,6 +206,7 @@ export function fetchLiveState(repo: string, number: number, supersededBy?: numb
     try { supersededMerged = api<{ merged: boolean }>(`repos/${repo}/pulls/${supersededBy}`).merged === true; } catch { supersededMerged = undefined; }
   }
   return {
+    facts,
     open: pull.state === "open",
     branch: pull.head.ref,
     base: pull.base.ref,

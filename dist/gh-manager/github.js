@@ -92,10 +92,11 @@ export function fetchChecks(repo, sha) {
     return checks;
 }
 /** The manager's most recent marker on a pull request, from its own comments only. */
-export function fetchMarker(repo, number) {
+export function fetchMarker(repo, number, triageHead) {
     const comments = pages(`repos/${repo}/issues/${number}/comments?per_page=100`);
     // Only the App's comments count. Anyone can type the marker; nobody else can post as the App.
-    return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? "")).filter((m) => m !== undefined).at(-1);
+    return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? ""))
+        .findLast(m => m !== undefined && (triageHead === undefined || (m.head === triageHead && m.triage === true && m.attempts > 0)));
 }
 function mergeableState(pull) {
     return pull.mergeable === true ? "MERGEABLE" : pull.mergeable === false ? "CONFLICTING" : "UNKNOWN";
@@ -133,6 +134,10 @@ export function fetchPullRequest(repo, number) {
             number: pull.number,
             title: pull.title,
             author: pull.user.login,
+            ...(pull.user.id !== undefined ? { authorId: pull.user.id } : {}),
+            ...(pull.head.repo ? { headRepository: pull.head.repo.full_name } : {}),
+            baseRepository: pull.base.repo.full_name,
+            baseRef: pull.base.ref,
             authorAssociation: pull.author_association,
             ...(TRUSTED_ASSOCIATIONS.has(pull.author_association) ? {} : { authorPermission: fetchAuthorPermission(repo, pull.user.login) }),
             isDraft: pull.draft,
@@ -173,6 +178,7 @@ export function fetchLiveState(repo, number, supersededBy) {
         }
     }
     return {
+        facts,
         open: pull.state === "open",
         branch: pull.head.ref,
         base: pull.base.ref,

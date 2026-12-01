@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getApps } from "firebase/app";
-import { connectFleet, submitFleetTask } from "../src/fleet-client.mjs";
+import { connectFleet, submitFleetTask, waitForFleetTask } from "../src/fleet-client.mjs";
 
 const config = {
   endpoint: "https://example.invalid",
@@ -10,6 +10,37 @@ const config = {
   email: "fixture@example.invalid",
   password: "fixture-password",
 };
+
+test("bounded same-run reconciliation reuses the original scope across contact loss and completion", async t => {
+  let wake, stopped = false;
+  const scope = { rootId: "fixture-root", taskId: "fixture-task" };
+  const terminal = { task: { state: "TASK_STATE_COMPLETED" }, receipt: { launch: "session" } };
+  const calls = [];
+  const client = { listen(read) { wake = read; return () => { stopped = true; }; }, async call(op, input) {
+    calls.push([op, input]);
+    if (calls.length === 1) throw Object.assign(new Error("temporary contact loss"), { retryable: true });
+    return calls.length === 2 ? { task: { state: "TASK_STATE_WORKING" } } : terminal;
+  } };
+  const result = waitForFleetTask(client, scope, 10, { retryTransient: true });
+  await Promise.resolve();
+  await wake();
+  await wake();
+  assert.deepEqual(await result, terminal);
+  assert.deepEqual(calls, Array(3).fill(["get", scope]));
+  assert.equal(stopped, true);
+});
+
+test("a deadline with no readable snapshot returns pending without canceling", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const scope = { rootId: "fixture-root", taskId: "fixture-task" };
+  const call = t.mock.fn(async () => { throw Object.assign(new Error("no contact"), { retryable: true }); });
+  const stop = t.mock.fn();
+  const result = waitForFleetTask({ call, listen: () => stop }, scope, 1, { retryTransient: true });
+  t.mock.timers.tick(1000);
+  assert.deepEqual(await result, { pending: true });
+  assert.deepEqual(call.mock.calls.map(entry => entry.arguments), [["get", scope]]);
+  assert.equal(stop.mock.callCount(), 1);
+});
 
 test("one desktop request can close while another root still listens", async (t) => {
   const apps = [];
