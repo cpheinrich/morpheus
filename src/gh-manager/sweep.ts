@@ -53,6 +53,10 @@ export interface PullRequestFacts {
   number: number;
   title: string;
   author: string;
+  authorId?: number;
+  headRepository?: string;
+  baseRepository?: string;
+  baseRef?: string;
   authorAssociation: string;
   /**
    * The author's permission on the repository, read only when the association alone does not
@@ -113,6 +117,7 @@ export interface Routed {
   detail: string;
   /** Sessions already spent on this pull request, carried into the next marker. */
   attempts: number;
+  fleet?: "triage" | "hold";
 }
 
 const HOUR = 60 * 60 * 1000;

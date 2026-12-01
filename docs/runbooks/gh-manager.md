@@ -141,12 +141,13 @@ An existing `morpheus-review` record is left as it is; it is the history the man
 
 ## Security model
 
-Three jobs, three tokens (`.github/workflows/gh-manager.yml`):
+The jobs in `.github/workflows/gh-manager.yml` isolate credentials and execution:
 
 | Job | Token | Model |
 |---|---|---|
 | `sweep` | Read only | None |
 | `session` | Contents write, everything else read. Cannot label, comment, close, or change a workflow file. | Claude, on the subscription token |
+| `fleet` | Optional project-scoped controller credential in Actions. Only bounded PR facts are sent to Fleet. | Enrolled Claude worker through Fleet's restricted relay |
 | `apply` | Write | None. Runs on a fresh runner the session never touched. |
 
 A session can only *ask*, by writing a decision file. `apply` checks each decision against live
@@ -200,8 +201,62 @@ the existing review-metadata workflow to rerun `pr / conventions` with an App-ba
 neither a label nor PR prose is proof. A transient hold gets one same-head retry. Findings or a
 head change require a new candidate and review. The ordinary bot-lane skip remains in force.
 
-The App key and the Claude subscription token live only in the private operations repository.
+The App key, Claude subscription token, and optional Fleet controller configuration live only
+in the private operations repository.
 Target repositories hold a policy file and nothing else.
+
+### Scheduled Morpheus Fleet pilot
+
+The private operations caller keeps its existing GitHub Actions schedule. Pin the reviewed
+reusable workflow and `morpheus-sha` to the published implementation. For the
+`cpheinrich/morpheus` call only, set `fleet-pilot: true`, `fleet-owner-id` to the
+enrolled GitHub user's numeric account ID, and `fleet-pilot-pr` to one eligible PR number.
+Pass the optional `fleet_controller_json` secret using the official Fleet controller file
+format. Give that principal access to the single Git-backed `morpheus` project on opted-in
+workers. Before enabling, qualify every eligible Claude slot for this project on the
+protected `workspace-write` profile that uses Fleet's per-invocation relay. Verify that
+the model tools can access only the relay capability and cannot read gateway credential
+references or access GitHub write, scheduler or deployment credentials. The source mirror
+uses read-only upstream access. The pilot has no other provider route. Keep the principal,
+host and rollout identifiers in the private operating record. [Fleet enrollment](../../plugins/factory/README.md#enroll-the-macs)
+
+The ordinary sweep still decides eligibility and spends its ordinary per-run session budget
+before the provider is selected. The pilot matches the configured PR and GitHub's author ID,
+the exact base and head repository, `main`, and the swept head. The selected PR needs an
+eligible triage route and zero triage attempts on that head. All other owner session routes
+hold while enabled. Collaborators keep the native route and deterministic routes keep
+their existing apply path. Disabled is the default. Dry runs and manual invocations with
+the pilot configured hold those owner sessions. Only scheduled, live runs submit.
+
+The Fleet controller receives no GitHub App token. It loads its own private configuration
+from a mode `0600` Actions temp file, removes it on step exit and submits a stable request
+for the selected PR, owner, head and triage route. A cron replay uses the same message ID
+and brief, so the service returns the original task. The controller waits up to 20 seconds
+for the result after submission, inside a 120-second process deadline. Pending work stays
+in Fleet for the next scheduled reconciliation. Failed, cancelled and clarification tasks
+hold on the same head without a replacement submission.
+
+The worker inspects its isolated Git checkout. Its sole output is `decision.json`, capped
+at 16 KiB. The job checks the exact task, source, selection, attempt, host, slot, native
+session, verified termination, storage generation and SHA-256 digest. Protected apply
+checks the verified envelope again and re-reads GitHub's live policy, PR identity, head and
+route. It verifies the head with Git and uses the existing triage plan for `incomplete`
+or `dormant`. A `wait` decision, unavailable evidence or a stale or already-triaged head
+produces a digest outcome with no PR operation or attempt marker. An applied classification
+spends one attempt and cannot replay on that head. This pilot holds ready promotion,
+full review, repair, conflict resolution and evidence publication for owner sessions.
+Broader work needs its own authenticated review and artifact contract, independently
+reviewed patch and verification path, and the existing protected apply and CI checks before
+any branch write or merge.
+
+For the first scheduled proof, retain the private Actions run and its `fleet-triage-*`
+and `outcomes-*` artifacts. Join the exact workflow revision and PR head to the Fleet
+task, host, slot, admission, session, artifact digest, verified cleanup and apply verdict.
+Observe the PR or Manager digest from the target repository. Stop new admission by
+removing the pilot opt-in from the private caller. Reconcile any queued task in Fleet
+before changing controller principals or moving the pilot. Keep other projects outside
+the pilot until the controller qualifies owner-scoped access and repository-specific
+worker permissions on each opted-in device.
 
 ## Audit trail
 

@@ -133,6 +133,10 @@ export function fetchPullRequest(repo, number) {
             number: pull.number,
             title: pull.title,
             author: pull.user.login,
+            ...(pull.user.id !== undefined ? { authorId: pull.user.id } : {}),
+            ...(pull.head.repo ? { headRepository: pull.head.repo.full_name } : {}),
+            baseRepository: pull.base.repo.full_name,
+            baseRef: pull.base.ref,
             authorAssociation: pull.author_association,
             ...(TRUSTED_ASSOCIATIONS.has(pull.author_association) ? {} : { authorPermission: fetchAuthorPermission(repo, pull.user.login) }),
             isDraft: pull.draft,
@@ -173,6 +177,7 @@ export function fetchLiveState(repo, number, supersededBy) {
         }
     }
     return {
+        facts,
         open: pull.state === "open",
         branch: pull.head.ref,
         base: pull.base.ref,

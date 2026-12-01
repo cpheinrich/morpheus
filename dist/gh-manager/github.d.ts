@@ -21,6 +21,7 @@ interface RestPull {
     created_at: string;
     user: {
         login: string;
+        id?: number;
     };
     author_association: string;
     head: {
@@ -70,6 +71,7 @@ export declare function fetchLiveState(repo: string, number: number, supersededB
     open: boolean;
     branch: string;
     base: string;
+    facts: PullRequestFacts;
 };
 /** Carry out one operation. Text reaches `gh` as a file or an argument, never as shell. */
 export declare function execute(repo: string, number: number, op: Operation): void;
