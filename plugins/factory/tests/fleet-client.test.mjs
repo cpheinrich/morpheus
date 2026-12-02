@@ -76,7 +76,7 @@ test("Fleet marks network and service interruptions separately from an authority
   await assert.rejects(client.call("inspect", {}), error => error.retryable === true);
   await assert.rejects(client.call("renew", {}), { message: "Temporary Factory transport failure.", retryable: true });
   await assert.rejects(client.call("renew", {}), { message: "Factory authority request rejected (403).", retryable: false });
-  await assert.rejects(client.call("submit", {}), { message: "Project revision or model is outside the pilot enrollment", retryable: false });
+  await assert.rejects(client.call("submit", {}), { message: "Project revision or model is outside the pilot enrollment", retryable: false, status: 403 });
 });
 
 test("slow worker control requests have room to finish while controller and artifact deadlines stay bounded", async (t) => {

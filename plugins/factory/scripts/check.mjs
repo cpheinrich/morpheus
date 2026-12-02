@@ -1,11 +1,12 @@
 import { readdir } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 for (const dir of ["src", "scripts", "tests"])
   for (const name of await readdir(new URL(`../${dir}/`, import.meta.url)))
     if (name.endsWith(".mjs"))
       execFileSync(
         process.execPath,
-        ["--check", new URL(`../${dir}/${name}`, import.meta.url).pathname],
+        ["--check", fileURLToPath(new URL(`../${dir}/${name}`, import.meta.url))],
         { stdio: "inherit" },
       );
 execFileSync(

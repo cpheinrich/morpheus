@@ -183,6 +183,32 @@ function privateInputStore(deniedOnce = true) {
   } };
 }
 
+test("scoped controllers can use their own projects and cannot read or cancel another owner's task", async t => {
+  const f = await fixture(t), api = await service(t, f);
+  for (const [uid, project] of [["app-owner", "app"], ["library-owner", "library"]]) {
+    api.config.users[uid] = { role: "controller", projects: [project] };
+    api.config.projects[project] = { ...api.config.projects[project], workspace: undefined, workspaceKey: project };
+  }
+  const submit = project => ({ project, revision: f.revisions[project], provider: "codex", text: "fixture", messageId: "same-message" });
+  for (const [uid, project, outside] of [["app-owner", "app", "library"], ["library-owner", "library", "app"]]) {
+    const allowed = await api.call("readiness", { project, provider: "codex" }, uid);
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.value.project, project);
+    assert.equal((await api.call("readiness", { project: outside, provider: "codex" }, uid)).status, 403);
+    assert.equal((await api.call("submit", submit(outside), uid)).status, 403);
+  }
+  const first = await api.call("submit", submit("app"), "app-owner");
+  const second = await api.call("submit", submit("library"), "library-owner");
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.notEqual(first.value.task.contextId, second.value.task.contextId);
+  const input = { taskId: first.value.task.id };
+  assert.equal((await api.call("get", input, "library-owner")).status, 404);
+  assert.equal((await api.call("cancel", input, "library-owner")).status, 404);
+  assert.equal((await api.call("get", { ...input, rootId: "another-root" }, "app-owner")).status, 404);
+  assert.equal((await api.call("get", input, "app-owner")).value.task.state, "TASK_STATE_SUBMITTED");
+});
+
 test("Manager controller replays one dedicated task and reads its scoped receipt and exact stored artifact", async t => {
   const f = await fixture(t), objects = privateInputStore(false), api = await service(t, f, objects, true);
   const project = { ...api.config.projects.app, workspace: undefined, workspaceKey: "manager-lock", eligibleSlots: ["manager-slot"] };
@@ -874,7 +900,6 @@ async function singleProjectFixture(t) {
 
 async function installFixtureProvider(f, provider, enrolled) {
   const claude = provider === "claude";
-  const credentialsModule = new URL("../../../dist/credentials/index.js", import.meta.url).href;
   const result = { outcome: "completed", summary: "fixture provider checked credential scope", evidence: [], question: "" };
   const codexEvents = [{ type: "thread.started", thread_id: f.session }, { type: "item.completed", item: { type: "agent_message", text: JSON.stringify(result) } }, { type: "turn.completed" }];
   const claudeEvents = [{ type: "system", subtype: "init", session_id: f.session }, { type: "result", subtype: "success", is_error: false, structured_output: result, session_id: f.session }];
@@ -889,7 +914,8 @@ assert.equal(prompt.includes('Never read secret files'), ${enrolled});
 assert.equal(process.env.SYNTHETIC_ACCESS, undefined);
 assert.equal(process.env.MORPHEUS_CREDENTIALS_REPO, undefined);
 if (${enrolled}) {
-  const cli = (action, ...args) => execFileSync(process.execPath, ['--input-type=module', '-e', 'import { credentials } from ' + JSON.stringify(${JSON.stringify(credentialsModule)}) + '; process.exitCode = credentials(process.argv.slice(1));', '--', action, ...args], { encoding: 'utf8' }).trim();
+  const wrapper = ${JSON.stringify(join(f.link, "bin", "credentials"))};
+  const cli = (action, ...args) => execFileSync(wrapper, [action, ...args], { encoding: 'utf8' }).trim();
   assert.equal(cli('list'), 'SYNTHETIC_ACCESS');
   assert.equal(cli('doctor'), 'ready');
   assert.equal(cli('run', '--', process.execPath, '-e', 'process.exit(process.env.SYNTHETIC_ACCESS === "approved" ? 0 : 4)'), '');

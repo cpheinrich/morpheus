@@ -2,26 +2,28 @@
 // Explicit, user-run installation only. Never called by Morpheus init or npm hooks.
 import {
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import {
   LEGACY,
-  findHelper,
-  helperCandidates,
   legacyPaths,
   installCopyFilter,
   legacyStatusLine,
   settingsMigration,
+  withFactoryMarketplaceEntry,
   withoutLegacyMarketplaceEntry,
 } from "./install-lib.mjs";
 const source = fileURLToPath(new URL("..", import.meta.url));
@@ -42,6 +44,8 @@ const run = (command, args, options = {}) =>
   execFileSync(command, args, { stdio: "inherit", ...options });
 const quiet = (command, args) =>
   execFileSync(command, args, { encoding: "utf8", stdio: "pipe" });
+const codex = (args) =>
+  execFileSync("codex", ["plugin", ...args], { cwd: homedir(), encoding: "utf8", stdio: "pipe" });
 const exists = async (path) => {
   try {
     await stat(path);
@@ -60,6 +64,16 @@ const readJSON = async (path, fallback) => {
 };
 const writeJSON = (path, value) =>
   writeFile(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+async function writeCatalog(bytes, mode = 0o600) {
+  await mkdir(dirname(marketplace), { recursive: true });
+  const next = marketplace + "." + randomUUID();
+  try {
+    await writeFile(next, bytes, { flag: "wx", mode });
+    await rename(next, marketplace);
+  } finally {
+    await rm(next, { force: true });
+  }
+}
 function installClaudePlugin(path) {
   const markets = JSON.parse(quiet("claude", ["plugin", "marketplace", "list", "--json"]));
   if (markets.some?.((m) => m.name === "factory-local"))
@@ -144,17 +158,17 @@ async function removeLegacy(catalogName) {
   }
   await step("Codex plugin", () => {
     try {
-      quiet("codex", ["plugin", "remove", `${LEGACY.name}@${catalogName}`]);
+      codex(["remove", `${LEGACY.name}@${catalogName}`]);
     } catch (e) {
       if (!/not installed|not found|unknown/i.test(String(e.stderr ?? e.message))) throw e;
     }
     return `removed ${LEGACY.name}@${catalogName}`;
   });
   await step("personal marketplace", async () => {
-    const current = await readJSON(marketplace, null);
-    const next = withoutLegacyMarketplaceEntry(current);
+    const { catalog, mode } = await readCatalog();
+    const next = withoutLegacyMarketplaceEntry(catalog);
     if (!next) return "had no old entry";
-    await writeJSON(marketplace, next);
+    await writeCatalog(JSON.stringify(next, null, 2) + "\n", mode);
     return `dropped the ${LEGACY.name} entry`;
   });
   await step("old install copy", async () => {
@@ -166,26 +180,16 @@ async function removeLegacy(catalogName) {
   );
 }
 let migrating = false;
-// The personal marketplace catalog, refusing one whose name or factory entry is not ours.
 async function readCatalog() {
-  let catalog = null;
   try {
-    catalog = JSON.parse(await readFile(marketplace, "utf8"));
+    const info = await lstat(marketplace);
+    if (!info.isFile()) throw new Error("Personal marketplace must be a regular file");
+    const bytes = await readFile(marketplace);
+    return { bytes, mode: info.mode & 0o777, catalog: JSON.parse(bytes) };
   } catch (e) {
-    if (e.code !== "ENOENT") throw e;
+    if (e.code === "ENOENT") return {};
+    throw e;
   }
-  if (catalog && !/^[A-Za-z0-9_-]+$/.test(catalog.name))
-    throw new Error("Invalid existing personal marketplace name");
-  const existing = catalog?.plugins?.find((p) => p.name === "factory");
-  if (
-    existing &&
-    (existing.source?.source !== "local" ||
-      existing.source?.path !== "./plugins/factory")
-  )
-    throw new Error(
-      "Existing factory marketplace entry has a different source. Resolve it explicitly before installing.",
-    );
-  return catalog;
 }
 // Copy, install, check and test the package in a staging directory before anything is replaced.
 async function stageVerified() {
@@ -203,7 +207,8 @@ async function stageVerified() {
     },
   );
   run(process.execPath, ["scripts/check.mjs"], { cwd: staged });
-  run("pnpm", ["test"], { cwd: staged });
+  // Darwin's per-user TMPDIR can exceed the Unix socket path limit in bridge tests.
+  run("pnpm", ["test"], { cwd: staged, env: { ...process.env, TMPDIR: "/tmp" } });
   return staged;
 }
 async function stampInstallation(staged) {
@@ -218,14 +223,18 @@ async function stampInstallation(staged) {
   );
 }
 // Register and verify the new copy; the caller restores the previous copy on failure.
-async function activate(catalogName, { probe, probeClaude }) {
-  const installed = JSON.parse(
-    execFileSync(
-      "codex",
-      ["plugin", "add", `factory@${catalogName}`, "--json"],
-      { encoding: "utf8" },
-    ),
-  );
+async function checkMarketplace(catalogName) {
+  const { marketplaces } = JSON.parse(codex(["marketplace", "list", "--json"]));
+  const matches = marketplaces.filter(market => market.name === catalogName);
+  if (matches.length !== 1 || await realpath(matches[0].root) !== await realpath(homedir()))
+    throw new Error("Codex did not resolve the personal marketplace to this home directory.");
+}
+
+async function activate(plugin, { probe, probeClaude }) {
+  const installed = JSON.parse(codex(["add", plugin, "--json"]));
+  const stamp = root => readFile(join(root, "src", "installation.mjs"), "utf8");
+  if (installed.pluginId !== plugin || await stamp(installed.installedPath) !== await stamp(destination))
+    throw new Error("Codex did not install the staged Factory package.");
   await probe(installed.installedPath);
   console.log(`Verified installed MCP tools at ${installed.installedPath}`);
   // The old name's status line must be gone before ours installs, or ours would chain
@@ -242,59 +251,62 @@ async function activate(catalogName, { probe, probeClaude }) {
     console.log("Registered the Claude Code plugin and status-line recorder.");
   }
 }
-async function swapInstall(staged, catalog, probes) {
-  await mkdir(dirname(destination), { recursive: true });
-  const next = destination + ".next-" + process.pid;
-  await cp(staged, next, { recursive: true, dereference: true });
-  const previous = destination + ".previous";
-  await rm(previous, { recursive: true, force: true });
-  try {
-    await rename(destination, previous);
-  } catch (e) {
-    if (e.code !== "ENOENT") throw e;
-  }
-  const catalogName = catalog?.name || "personal";
+async function swapInstall(staged, snapshot, nextCatalog, probes) {
+  const { catalog, bytes, mode } = snapshot;
+  const { name: catalogName } = nextCatalog;
+  const plugin = `factory@${catalogName}`;
   migrating = await legacyPresent(catalog);
+  await mkdir(dirname(destination), { recursive: true });
+  const transaction = await mkdtemp(join(dirname(destination), ".factory-install-"));
+  const next = join(transaction, "next");
+  const previous = join(transaction, "previous");
+  const undo = [];
   try {
+    await cp(staged, next, { recursive: true, dereference: true });
+    const hadCopy = await exists(destination);
+    if (hadCopy) {
+      await rename(destination, previous);
+      undo.push(() => rename(previous, destination));
+    }
     await rename(next, destination);
-    await activate(catalogName, probes);
+    undo.push(() => rm(destination, { recursive: true, force: true }));
+    if (catalog !== nextCatalog) {
+      await writeCatalog(JSON.stringify(nextCatalog, null, 2) + "\n", mode);
+      undo.push(() => bytes ? writeCatalog(bytes, mode) : rm(marketplace));
+    }
+    await checkMarketplace(catalogName);
+    // Codex replaces the prior cache version on add. Restore it after restoring the source.
+    const restoreRegistration = catalog === nextCatalog && hadCopy ? "add" : "remove";
+    undo.unshift(() => codex([restoreRegistration, plugin, "--json"]));
+    await activate(plugin, probes);
   } catch (e) {
-    await rm(destination, { recursive: true, force: true });
     try {
-      await rename(previous, destination);
-    } catch {}
+      for (const restore of undo.reverse()) await restore();
+    } catch (rollback) {
+      throw new Error(`${e.message}\nFactory rollback failed: ${rollback.message}\nCheck ${transaction} for a backup.`);
+    }
+    await rm(transaction, { recursive: true, force: true });
     throw e;
   }
-  await rm(previous, { recursive: true, force: true });
+  await rm(transaction, { recursive: true, force: true });
   // Only now, with factory committed, is the old plugin removed.
   if (migrating) await removeLegacy(catalogName);
 }
 async function install() {
   if (process.platform !== "darwin")
     throw new Error("This release is supported on macOS execution hosts only.");
-  // Fail before changing user state if the supported marketplace helper is missing.
-  const helper = await findHelper(
-    helperCandidates(codexHome, process.env.CODEX_PLUGIN_CREATOR),
-  );
-  const catalog = await readCatalog();
+  // Validate early and re-read after staging so intervening catalog edits survive.
+  withFactoryMarketplaceEntry((await readCatalog()).catalog);
   const staged = await stageVerified();
   const probes = await import(
     pathToFileURL(join(staged, "scripts", "probe.mjs")).href
   );
-  // Use the official helper to update only the requested personal marketplace entry.
-  // It also creates a throwaway scaffold; the reviewed package supplies the installed files.
-  run("python3", [
-    helper,
-    "factory",
-    "--path",
-    join(temp, "scaffold"),
-    "--with-marketplace",
-    "--force",
-  ]);
   await stampInstallation(staged);
-  await swapInstall(staged, catalog, probes);
+  const snapshot = await readCatalog();
+  const nextCatalog = withFactoryMarketplaceEntry(snapshot.catalog);
+  await swapInstall(staged, snapshot, nextCatalog, probes);
   console.log(
-    `Installed a standalone copy at ${destination}. Factory is experimental; routing remains at this machine's saved setting (off on first install). Start a new Codex task (and Claude session) to load the plugin and review/trust its hooks. Then run doctor and explicitly enable model-directed mode with \`enable manual\` (\`automatic\` remains a compatibility alias).`,
+    `Installed a standalone copy at ${destination}. Factory is experimental; routing remains at this machine's saved setting (off on first install). Start a new Codex task${withClaude ? " and Claude session" : ""} to load the plugin and review/trust its hooks. Then run doctor and explicitly enable model-directed mode with \`enable manual\` (\`automatic\` remains a compatibility alias).`,
   );
 }
 try {

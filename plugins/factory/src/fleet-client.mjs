@@ -49,7 +49,7 @@ async function requestFleet(endpoint, user, op, body, signal) {
     throw Object.assign(new Error(`Factory authority request rejected (${response.status}).`), { retryable: false });
   }
   const value = await response.json().catch(() => null);
-  throw Object.assign(new Error(value?.error ?? "Factory service rejected the operation"), { retryable });
+  throw Object.assign(new Error(value?.error ?? "Factory service rejected the operation"), { retryable, status: response.status });
 }
 
 export async function readFleetConfig(path) {
