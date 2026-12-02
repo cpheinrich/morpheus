@@ -263,7 +263,11 @@ scratch with tools and MCP disabled. The macOS profile restricts file reads to s
 binary and system paths needed to run it. It permits network access only to the invocation's
 loopback inference relay. The relay forwards the enrolled Standard model, refuses tools and MCP,
 and substitutes the gateway credential outside Claude. The trusted executor publishes `decision.json`,
-capped at 16 KiB, from a single successful turn with a matching native session ID. The job checks
+capped at 16 KiB, from a single successful turn with a matching native session ID. The prompt asks
+for strings in the optional `missing` and `remainingChecks` fields and directs Claude to omit them
+when absent. The executor also accepts a nonempty array of nonblank strings in either optional
+field, trims each note, and joins them with newlines. Each resulting prose string must still be
+8 to 2000 characters, and the entire model response must fit within 16 KiB of UTF-8. The job checks
 the exact task, source, selection, attempt, host, slot, profile, native session, verified termination,
 storage generation and SHA-256 digest. Protected apply
 checks the verified envelope again and re-reads GitHub's live policy, PR identity, head and
