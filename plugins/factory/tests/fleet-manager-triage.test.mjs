@@ -20,6 +20,9 @@ const decision = { version: 1, pr: 17, head, action: "wait", summary: "The draft
 const decisionJson = JSON.stringify(decision);
 const decisionBlock = "```json\n" + JSON.stringify(decision, null, 2) + "\n```";
 const observedResult = "The draft should wait because the available evidence is incomplete.\n\n" + decisionBlock;
+const remainingChecks = ["Run the focused tests.", "Verify the acceptance criteria.", "Review the final change."];
+const resultWithNotes = JSON.stringify({ ...decision, remainingChecks });
+const decisionWithNotes = { ...decision, remainingChecks: remainingChecks.join("\n") };
 const fixture = async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "manager-packet-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -58,6 +61,7 @@ test("the executor supplies only exact committed Git data and rejects an oversiz
   const brief = revision => JSON.stringify({ repo: "cpheinrich/morpheus", project: managerProject, ownerId: 11, pr: 17, head: revision, base: "main", route: "triage" });
   const packet = await managerPacket(cwd, { ...source, revision: checkout }, brief(checkout));
   assert.match(packet, /Return only one bare JSON object, without narration or Markdown fences\./);
+  assert.match(packet, /Omit either optional field when there is nothing to report\./);
   const data = JSON.parse(packet.split("\n").at(-1));
   assert.deepEqual({ ...data, diff: data.diff.split("\n").at(-2) }, { pr: 17, head: checkout, comparison, diff: "+synthetic repository instructions" });
   assert.equal(packet.includes("synthetic untracked host data"), false);
@@ -120,6 +124,37 @@ test("the decision parser accepts bare JSON and the observed fenced result", () 
   assert.equal(managerDecision("```json\n" + quotedFence + "\n```", head), quotedFence);
 });
 
+test("the decision parser normalizes optional text arrays into prose strings", () => {
+  assert.equal(managerDecision(resultWithNotes, head), JSON.stringify(decisionWithNotes));
+  const input = { ...decision, missing: ["  Finish the implementation. ", " Add acceptance evidence.\t"], remainingChecks: " Run the focused tests. " };
+  const expected = { ...decision, missing: "Finish the implementation.\nAdd acceptance evidence.", remainingChecks: "Run the focused tests." };
+  assert.equal(managerDecision(JSON.stringify(input), head), JSON.stringify(expected));
+  for (const [first, second] of [["x", "y".repeat(6)], ["x".repeat(999), "y".repeat(1000)]]) {
+    assert.equal(managerDecision(JSON.stringify({ ...decision, missing: [first, second] }), head),
+      JSON.stringify({ ...decision, missing: `${first}\n${second}` }));
+  }
+});
+
+test("the decision parser rejects invalid note arrays and keeps required prose strict", () => {
+  for (const [label, notes] of [
+    ["empty array", []],
+    ["empty note", ["", remainingChecks[0]]],
+    ["whitespace-only note", ["  \t", remainingChecks[0]]],
+    ["mixed types", [remainingChecks[0], 17]],
+    ["nested array", [remainingChecks[0], [remainingChecks[1]]]],
+    ["object note", [{ check: remainingChecks[0] }]],
+    ["null instead of omitted field", null],
+    ["joined prose shorter than eight characters", ["x", "y".repeat(5)]],
+    ["joined prose larger than 2000 characters", ["x".repeat(1000), "y".repeat(1000)]],
+    ["oversized individual note", ["x".repeat(2001)]],
+  ]) {
+    assert.equal(managerDecision(JSON.stringify({ ...decision, remainingChecks: notes }), head), undefined, label);
+  }
+  for (const field of ["summary", "reasoning"]) {
+    assert.equal(managerDecision(JSON.stringify({ ...decision, [field]: remainingChecks }), head), undefined, field);
+  }
+});
+
 test("the decision parser rejects malformed or competing payloads", () => {
   for (const [label, result] of [
     ["unfenced JSON after prose", `The decision follows.\n\n${decisionJson}`],
@@ -160,14 +195,14 @@ test("worker recovery binds a single tool-free terminal turn to the native sessi
     binding: { profile: managerProfile, gateway: { provider: "claude" }, fleet: { source } } }));
   await writeFile(join(dir, "process.json"), JSON.stringify({ runId: admissionId, state: "exited", cleanupVerified: true, exitCode: 0 }));
   const init = { type: "system", subtype: "init", session_id: sessionId, tools: [], mcp_servers: [] };
-  const terminal = { type: "result", subtype: "success", is_error: false, session_id: sessionId, num_turns: 1, result: observedResult };
+  const terminal = { type: "result", subtype: "success", is_error: false, session_id: sessionId, num_turns: 1, result: resultWithNotes };
   const recover = async (first, last) => {
     await writeFile(join(dir, "events.jsonl"), [first, last].map(row => JSON.stringify(row)).join("\n"));
     return workerResult(admissionId);
   };
   const verified = await recover(init, terminal);
   assert.deepEqual(invocationFromWorker(verified), { launch: "session", admissionId, sessionId, profile: managerProfile, timing: undefined });
-  assert.deepEqual(JSON.parse(verified.result.summary), decision);
+  assert.deepEqual(JSON.parse(verified.result.summary), decisionWithNotes);
   for (const last of [{ ...terminal, session_id: randomUUID() }, { ...terminal, session_id: undefined },
     { ...terminal, num_turns: 2 }, { ...terminal, result: `${observedResult}\n\n${decisionBlock}` }])
     assert.equal((await recover(init, last)).result.outcome, "failed");
