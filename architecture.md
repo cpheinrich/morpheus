@@ -3545,6 +3545,10 @@ the executor materialize an attempt-owned checkout. Upstream credentials
 stay with the supervisor. The controller owns PR review, CI and merge after
 the worker returns its artifacts. The direct `factory_remote` tool also
 supports the original pinned checkout and artifact retrieval.
+A Codex-only collaborator can configure these tools with the operator's nonsecret profile
+and their own Firebase sign-in. The controller CLI matches canonical local Git roots to
+the profile's GitHub origins and checks Codex readiness for each project before creating
+an owner-only local configuration. Factory activation remains a separate device choice.
 A Firebase-authenticated HTTPS service verifies enrollment and owns the
 Firestore task, message, and lease transactions. Native listeners watch
 per-client wake documents. Workstations fetch the authoritative snapshot from

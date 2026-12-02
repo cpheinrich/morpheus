@@ -9,6 +9,7 @@ const exec = promisify(execFile);
 export const home = () =>
   process.env.FACTORY_HOME ||
   join(homedir(), ".local", "share", "factory");
+export const fleetControllerPath = () => join(home(), "fleet-controller.json");
 export const modeSchema = z.enum(["off", "manual", "automatic"]);
 /**
  * Repository-owned release status. Factory is experimental and ships off: installing or
