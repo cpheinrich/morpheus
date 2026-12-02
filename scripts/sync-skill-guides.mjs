@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 const GUIDES = [
   { name: "visual-design", module: "src/design/visual-design.ts", constant: "VISUAL_DESIGN_SKILL" },
   { name: "morpheus-swift-packages", module: "src/swift-packages/skill.ts", constant: "SWIFT_PACKAGES_SKILL" },
+  { name: "sentry-bug-triage", module: "src/sentry/skill.ts", constant: "SENTRY_BUG_TRIAGE_SKILL" },
 ];
 
 const root = join(import.meta.dirname, "..");

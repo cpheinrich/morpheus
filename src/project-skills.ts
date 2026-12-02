@@ -13,6 +13,7 @@ import {
   motionDesignExplorationSkill,
   researchEngineerPointerSkill,
   swiftPackagesPointerSkill,
+  sentryBugTriagePointerSkill,
   vpDesignPointerSkill,
   visualDesignPointerSkill,
   websiteInitSkill,
@@ -85,6 +86,15 @@ export const PROJECT_SKILLS: readonly ProjectSkillDefinition[] = [
     canonical: true,
     guide: "morpheus skills guide morpheus-swift-packages",
     render: swiftPackagesPointerSkill,
+  },
+  {
+    name: "sentry-bug-triage",
+    providers: ["agents", "claude"],
+    kinds: ALL_KINDS,
+    distribution: "pointer",
+    canonical: true,
+    guide: "morpheus skills guide sentry-bug-triage",
+    render: sentryBugTriagePointerSkill,
   },
   {
     name: "ios-capture-refresh",

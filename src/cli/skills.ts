@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { VISUAL_DESIGN_SKILL } from "../design/visual-design.js";
 import { SWIFT_PACKAGES_SKILL } from "../swift-packages/skill.js";
+import { SENTRY_BUG_TRIAGE_SKILL } from "../sentry/skill.js";
 import {
   projectSkillCatalog,
   syncProjectSkills,
@@ -16,6 +17,7 @@ const providerName = (provider: SkillProvider): string =>
 const GUIDES: Readonly<Record<string, string>> = {
   "visual-design": VISUAL_DESIGN_SKILL,
   "morpheus-swift-packages": SWIFT_PACKAGES_SKILL,
+  "sentry-bug-triage": SENTRY_BUG_TRIAGE_SKILL,
 };
 
 export function showProjectSkillGuide(name?: string): number {

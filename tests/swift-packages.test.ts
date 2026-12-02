@@ -39,7 +39,7 @@ describe("the morpheus-swift-packages skill (distribution, not an agent behavior
       expect(await run(["skills", "guide", "constructor"])).toBe(1);
       expect(log).not.toHaveBeenCalled();
       expect(error.mock.calls).toEqual([
-        [`Unknown project skill guide "constructor". Guides: visual-design, ${NAME}.`],
+        [`Unknown project skill guide "constructor". Guides: visual-design, ${NAME}, sentry-bug-triage.`],
       ]);
     } finally {
       log.mockRestore();
