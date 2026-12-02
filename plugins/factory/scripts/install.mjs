@@ -251,8 +251,62 @@ async function activate(plugin, { probe, probeClaude }) {
     console.log("Registered the Claude Code plugin and status-line recorder.");
   }
 }
+// Codex's installed list, not the catalog or source, records whether factory was registered.
+// Without a source copy, the documented cache copy is the only restorable package, and
+// `codex plugin add` replaces it, so it is set aside first.
+const cacheVersion = /^(?!\.{1,2}$)[0-9A-Za-z._+-]+$/;
+async function priorRegistration(catalogName, plugin, hadCopy, backup) {
+  const { installed } = JSON.parse(codex(["list", "--marketplace", catalogName, "--json"]));
+  if (!Array.isArray(installed)) throw new Error("Codex returned an unreadable plugin list.");
+  const entries = installed.filter(p => p?.pluginId === plugin && p.installed === true);
+  if (entries.length > 1) throw new Error(`Codex listed ${plugin} more than once.`);
+  if (!entries.length) return { registered: false };
+  const [{ version, enabled }] = entries;
+  const prior = { registered: true, disabled: enabled === false };
+  if (hadCopy) return prior;
+  const parent = join(codexHome, "plugins", "cache", catalogName, "factory");
+  const cached = join(parent, String(version));
+  try {
+    if (typeof version !== "string" || !cacheVersion.test(version)) throw new Error("unsafe version");
+    if (dirname(await realpath(cached)) !== await realpath(parent)) throw new Error("outside the plugin cache");
+    const manifest = JSON.parse(await readFile(join(cached, ".codex-plugin", "plugin.json"), "utf8"));
+    if (manifest.name !== "factory" || manifest.version !== version) throw new Error("manifest mismatch");
+  } catch (e) {
+    throw new Error(`${plugin} is installed, but ${destination} is missing and its cached copy ${cached} cannot be verified (${e.message}). The install was rolled back. Restore ${destination} from a known Factory copy, or accept losing the installed copy with \`codex plugin remove ${plugin}\`, then rerun.`);
+  }
+  await cp(cached, backup, { recursive: true });
+  return { ...prior, backup };
+}
+async function removeRegistration(plugin) {
+  try {
+    codex(["remove", plugin, "--json"]);
+  } catch (e) {
+    if (!/not installed|not found|unknown/i.test(String(e.stderr ?? e.message))) throw e;
+  }
+}
+// Undo in dependency order: the prior source must be back before Codex re-adds it, and the
+// candidate catalog must still resolve while Codex re-adds or removes the registration.
+async function rollback(done, { plugin, prior, previous, snapshot: { bytes, mode } }) {
+  if (done.next) await rm(destination, { recursive: true, force: true });
+  if (done.previous) await rename(previous, destination);
+  if (done.add) {
+    if (!prior.registered) await removeRegistration(plugin);
+    else if (!prior.backup) codex(["add", plugin, "--json"]);
+    else {
+      await cp(prior.backup, destination, { recursive: true });
+      try {
+        codex(["add", plugin, "--json"]);
+      } finally {
+        await rm(destination, { recursive: true, force: true });
+      }
+    }
+    if (prior.disabled)
+      console.error(`${plugin} was disabled before this install and Codex re-enabled it on restore; disable it again in Codex.`);
+  }
+  if (done.catalog) await (bytes ? writeCatalog(bytes, mode) : rm(marketplace));
+}
 async function swapInstall(staged, snapshot, nextCatalog, probes) {
-  const { catalog, bytes, mode } = snapshot;
+  const { catalog, mode } = snapshot;
   const { name: catalogName } = nextCatalog;
   const plugin = `factory@${catalogName}`;
   migrating = await legacyPresent(catalog);
@@ -260,30 +314,30 @@ async function swapInstall(staged, snapshot, nextCatalog, probes) {
   const transaction = await mkdtemp(join(dirname(destination), ".factory-install-"));
   const next = join(transaction, "next");
   const previous = join(transaction, "previous");
-  const undo = [];
+  const done = {};
+  let prior;
   try {
-    await cp(staged, next, { recursive: true, dereference: true });
-    const hadCopy = await exists(destination);
-    if (hadCopy) {
-      await rename(destination, previous);
-      undo.push(() => rename(previous, destination));
-    }
-    await rename(next, destination);
-    undo.push(() => rm(destination, { recursive: true, force: true }));
     if (catalog !== nextCatalog) {
       await writeCatalog(JSON.stringify(nextCatalog, null, 2) + "\n", mode);
-      undo.push(() => bytes ? writeCatalog(bytes, mode) : rm(marketplace));
+      done.catalog = true;
     }
     await checkMarketplace(catalogName);
-    // Codex replaces the prior cache version on add. Restore it after restoring the source.
-    const restoreRegistration = catalog === nextCatalog && hadCopy ? "add" : "remove";
-    undo.unshift(() => codex([restoreRegistration, plugin, "--json"]));
+    const hadCopy = await exists(destination);
+    prior = await priorRegistration(catalogName, plugin, hadCopy, join(transaction, "cached"));
+    await cp(staged, next, { recursive: true, dereference: true });
+    if (hadCopy) {
+      await rename(destination, previous);
+      done.previous = true;
+    }
+    await rename(next, destination);
+    done.next = true;
+    done.add = true;
     await activate(plugin, probes);
   } catch (e) {
     try {
-      for (const restore of undo.reverse()) await restore();
-    } catch (rollback) {
-      throw new Error(`${e.message}\nFactory rollback failed: ${rollback.message}\nCheck ${transaction} for a backup.`);
+      await rollback(done, { plugin, prior, previous, snapshot });
+    } catch (failure) {
+      throw new Error(`${e.message}\nFactory rollback failed: ${failure.message}\nCheck ${transaction} for a backup.`);
     }
     await rm(transaction, { recursive: true, force: true });
     throw e;
