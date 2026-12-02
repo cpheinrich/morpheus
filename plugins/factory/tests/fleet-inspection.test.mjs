@@ -59,10 +59,11 @@ esac
   return { base, directory, root, sha, binary, runtime };
 }
 
-function mcpConfig(args) {
-  return Object.fromEntries(args.filter(arg => arg.startsWith("mcp_servers.codebase_memory.")).map(arg => {
-    const [key, ...value] = arg.split("=");
-    return [key.split(".").at(-1), JSON.parse(value.join("="))];
+function mcpConfig(args, server = "codebase_memory") {
+  const prefix = `mcp_servers.${server}.`;
+  return Object.fromEntries(args.filter(arg => arg.startsWith(prefix)).map(arg => {
+    const [key, ...value] = arg.slice(prefix.length).split("=");
+    return [key, JSON.parse(value.join("="))];
   }));
 }
 
@@ -88,6 +89,8 @@ test("binds CBM CLI and scout to the same private runtime and cache in a sanitiz
   assert.equal(config.required, true);
   assert.deepEqual(config.enabled_tools, ["list_projects", "index_status", "check_index_coverage", "search_graph",
     "trace_path", "get_code_snippet", "get_architecture"]);
+  assert.deepEqual(Object.entries(config).filter(([key]) => key.includes("approval_mode")),
+    config.enabled_tools.map(name => [`tools.${name}.approval_mode`, "approve"]));
   const calls = (await readFile(join(cache, "commands"), "utf8")).trim().split("\n")
     .filter(command => command !== "daemon status" && !command.startsWith("--cbm-daemon-internal"));
   assert.deepEqual(calls, ["--version", "config set auto_watch false", `cli --json index_repository --repo-path ${f.root} --mode full`,
@@ -98,6 +101,7 @@ test("binds CBM CLI and scout to the same private runtime and cache in a sanitiz
   assert.ok(argv.includes(`mcp_servers.morpheus_context.cwd=${JSON.stringify(f.root)}`));
   assert.ok(argv.includes('mcp_servers.morpheus_context.env.MORPHEUS_CONTEXT_WORKTREE_PIN="1"'));
   assert.ok(argv.includes("mcp_servers.morpheus_context.required=true"));
+  assert.deepEqual(Object.keys(mcpConfig(argv, "morpheus_context")).filter(key => key.includes("approval_mode")), []);
   assert.equal(codexArgs(null, {}, codexPermission("plan"), null, f.root)
     .includes("mcp_servers.morpheus_context.required=true"), false);
   for (const flag of ["--ignore-user-config", 'sandbox_mode="read-only"', 'approval_policy="never"', "shell_tool", "unified_exec", "hooks"])
@@ -191,10 +195,31 @@ test("authentic 0.10.8 MCP returns only the admitted graph and refuses mutation 
   await toolError("search_graph", { project: "unrelated-project", name_pattern: "localInspectionMarker", format: "json" });
 });
 
-test("Codex advertises only inspection tools and refuses an unavailable required Context server",
+function sendResponse(res, id, item) {
+  const events = [
+    { type: "response.output_item.added", output_index: 0, item },
+    { type: "response.output_item.done", output_index: 0, item },
+    { type: "response.completed", response: { id, status: "completed", output: [item] } },
+  ];
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.end(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""));
+}
+
+function toolOutput(request, callId) {
+  return request.input.find(item => item.type === "function_call_output" && item.call_id === callId)?.output;
+}
+
+function listedProjects(output) {
+  try { return JSON.parse(output.split("\nOutput:\n").at(-1)).projects; }
+  catch { return []; }
+}
+
+test("Codex executes the approved graph search and refuses an unavailable required Context server",
   { skip: !native || !codex, timeout: 90_000 }, async t => {
   const f = await cloneFixture(t);
   const args = await indexInspection(native, f.root, f.sha, f.directory, f.runtime, {});
+  const listId = "call_scout_list";
+  const searchId = "call_scout_search";
   const scratch = join(f.directory, "scratch");
   const bin = join(f.base, "bin");
   await mkdir(scratch);
@@ -213,14 +238,34 @@ readline.createInterface({input: process.stdin}).on("line", line => {
 });
 `, { mode: 0o700 });
   const requests = [];
-  const observed = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     if (req.url === "/v1/responses") {
       const request = JSON.parse(Buffer.concat(chunks));
       requests.push(request);
-      observed.resolve(request);
+      if (requests.length === 1) {
+        return sendResponse(res, "resp_scout_list", {
+          type: "function_call", id: "fc_scout_list", call_id: listId, status: "completed",
+          namespace: "mcp__codebase_memory", name: "list_projects", arguments: "{}",
+        });
+      }
+      if (requests.length === 2) {
+        const project = listedProjects(toolOutput(request, listId))?.find(row => row.root_path === f.root)?.name;
+        return sendResponse(res, "resp_scout_call", {
+          type: "function_call", id: "fc_scout_search", call_id: searchId, status: "completed",
+          namespace: "mcp__codebase_memory", name: "search_graph",
+          arguments: JSON.stringify({ project: project ?? "missing-fixture", name_pattern: "localInspectionMarker", format: "json" }),
+        });
+      }
+      if (requests.length === 3) {
+        return sendResponse(res, "resp_scout_done", {
+          type: "message", id: "msg_scout_done", role: "assistant", status: "completed", content: [{
+            type: "output_text", annotations: [],
+            text: JSON.stringify({ outcome: "completed", summary: "Fixture inspected.", evidence: [], question: "" }),
+          }],
+        });
+      }
     }
     res.writeHead(400, { "content-type": "application/json" }).end('{"error":{"message":"synthetic end of probe"}}');
   });
@@ -238,20 +283,25 @@ readline.createInterface({input: process.stdin}).on("line", line => {
     child.stdout.on("data", chunk => { output += chunk; });
     child.stderr.on("data", chunk => { output += chunk; });
     child.stdin.end("Inspect the synthetic checkout.");
-    return { child, exit: once(child, "close").then(([code]) => ({ code, output })) };
+    return once(child, "close").then(([code]) => ({ code, output }));
   };
-  const ready = launch();
-  const request = await Promise.race([observed.promise, ready.exit.then(({ output }) => assert.fail(output))]);
+  const ready = await launch();
+  assert.equal(ready.code, 0, ready.output);
+  assert.equal(requests.length, 3, ready.output);
+  const [request, listed, searched] = requests;
   const names = tools => tools.flatMap(tool => [tool.name ?? tool.type, ...names(tool.tools ?? [])]);
   const advertised = names(request.tools);
   assert.ok(advertised.some(name => name.endsWith("search_graph")), JSON.stringify(request.tools));
   assert.ok(advertised.some(name => name.endsWith("get_context_overview")), JSON.stringify(advertised));
   assert.deepEqual(advertised.filter(name => /shell|exec|apply_patch|web_search|spawn|browser|image|create_goal|update_goal/i.test(name)), []);
-  ready.child.kill("SIGKILL");
-  await ready.exit;
+  const listOutput = toolOutput(listed, listId);
+  assert.deepEqual(listedProjects(listOutput)?.map(row => row.root_path), [f.root], JSON.stringify(listOutput));
+  const searchOutput = toolOutput(searched, searchId);
+  assert.match(JSON.stringify(searchOutput), /localInspectionMarker/);
+  assert.match(JSON.stringify(searchOutput), /fixture\.ts/);
   const before = requests.length;
   await rm(join(bin, "morpheus"));
-  const failed = await launch().exit;
+  const failed = await launch();
   assert.equal(failed.code, 1, failed.output);
   assert.match(failed.output, /morpheus_context/);
   assert.equal(requests.length, before);

@@ -1056,8 +1056,10 @@ the foreground Codebase Memory daemon. Cancellation stops the active preparation
 command, reaps that daemon, and removes the private runtime before the executor
 returns a prelaunch failure. Codex starts in scratch with
 shell, external apps, plugins, hooks and web search disabled. Both MCP servers
-are required and pinned to the admitted checkout. A missing or failed MCP server
-blocks the inspection turn.
+are required and pinned to the admitted checkout. The seven enabled, read-only
+Codebase Memory scout tools each have an explicit Codex approval. The worker's
+global approval policy is `never`. A missing or failed MCP server blocks the
+inspection turn.
 
 Before enabling a user-facing service, send a synthetic Git fixture through
 each project and check the exact revision, a positive graph finding, pinned

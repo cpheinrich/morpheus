@@ -16,6 +16,8 @@ export const inspectionConfig = z.strictObject({
 });
 // Keep aligned with Morpheus's reviewed native package pin in src/codebase-memory.ts.
 const version = "codebase-memory-mcp 0.10.8";
+const scoutTools = ["list_projects", "index_status", "check_index_coverage", "search_graph",
+  "trace_path", "get_code_snippet", "get_architecture"];
 const exec = promisify(execFile);
 const revision = /^[0-9a-f]{40}$/;
 const gitEnv = { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
@@ -149,8 +151,8 @@ export async function indexInspection(binary, root, sha, directory, runtime, ste
   return codexMcpArgs("codebase_memory", {
     command: "/usr/bin/env", cwd: root, required: true, startup_timeout_sec: 20, env_vars: [],
     args: ["-i", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), binary, "--tool-profile=scout"],
-    enabled_tools: ["list_projects", "index_status", "check_index_coverage", "search_graph",
-      "trace_path", "get_code_snippet", "get_architecture"],
+    enabled_tools: scoutTools,
+    ...Object.fromEntries(scoutTools.map(name => [`tools.${name}.approval_mode`, "approve"])),
   });
 }
 
