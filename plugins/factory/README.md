@@ -1522,10 +1522,22 @@ implementation ticket through independent review, CI, and merge.
 The Fleet operator verifies the collaborator already has access to each private GitHub
 repository, then enrolls their own Firebase email/password UID as a `controller` in the
 existing service. Grant the exact project IDs the collaborator needs. Enroll each project
-for Git source checkout and Codex execution on the appropriate slots. The collaborator sets
-their own password through the approved Firebase account flow. Their GitHub login controls
-access to local clones and PRs. The supervisor's Git access, runtime IAM and gateway
-credentials stay on the service side.
+for Git source checkout and Codex execution on the appropriate slots. When an existing project
+route attaches the operator's project credentials or carries other authority the collaborator
+should not have, do not grant that route. Enroll a dedicated project alias instead, routed to
+separate workspace-write execution accounts with no attached credential companion. Their GitHub
+login controls access to local clones and PRs. The supervisor's Git access, runtime IAM and
+gateway credentials stay on the service side.
+
+Create the Firebase account with a random initial password and discard it without sharing it.
+Then request a reset so the collaborator sets their own password. Either the operator or the
+collaborator can run this with the profile below; it sends one Firebase reset email and prints
+no secret:
+
+```sh
+node "$HOME/plugins/factory/scripts/fleet-controller.mjs" reset-password \
+  "$HOME/Downloads/fleet-profile.json" "you@example.invalid"
+```
 
 The operator shares a nonsecret JSON profile through a trusted channel. Use the deployed
 service's HTTPS origin and public Firebase Web SDK values. Keep profiles for private repositories

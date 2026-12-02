@@ -3,8 +3,11 @@ import { execFileSync } from "node:child_process";
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { test } from "node:test";
-import { configureController, verifyController } from "../src/fleet-controller-setup.mjs";
+import { createFleetApi } from "../src/fleet-api.mjs";
+import { sendFleetPasswordReset } from "../src/fleet-client.mjs";
+import { configureController, requestPasswordReset, verifyController } from "../src/fleet-controller-setup.mjs";
 
 const profile = {
   endpoint: "https://fleet.example.invalid",
@@ -53,7 +56,8 @@ test("configuration verifies each exact project, saves canonical owner-only path
   assert.equal(JSON.parse(bytes).password, password);
   await assert.rejects(lstat(join(f.directory, "config.json")), { code: "ENOENT" });
   assert.deepEqual(await verifyController(f.path, "outside", connect), expected);
-  assert.deepEqual(calls, ["app", "lib", "app", "lib", "outside"].map(project => ["readiness", { project, provider: "codex" }]));
+  assert.deepEqual(calls, ["app", "lib", "app", "lib", "outside"].map(project =>
+    ["readiness", { rootId: "factory-collab-config-verification", project, provider: "codex" }]));
   assert.equal(closed, 2);
   await assert.rejects(verifyController(f.path, "app", connect), /out-of-scope/);
   await assert.rejects(verifyController(f.path, "unknown", connect), /expected 403/);
@@ -96,4 +100,54 @@ test("failed sign-in, a denied second project, and a concurrent enrollment prese
   }), /already exists/);
   assert.equal(await readFile(f.path, "utf8"), "concurrent enrollment");
   assert.deepEqual(await readdir(f.directory), ["fleet-controller.json"]);
+});
+
+// Sends the setup's own request bodies through the real API handler, exactly as requestFleet
+// serializes them, so a field the service schema requires cannot be omitted unnoticed.
+test("setup readiness requests satisfy the live service schema for granted and denied projects", async t => {
+  const f = await fixture(t);
+  const slot = { hostId: "host", capacity: 1, available: true, observedAt: 100 };
+  const project = { revision: "git", eligibleSlots: ["slot"], selection: { provider: "codex", gateway: "fixture", model: "fixture-model" } };
+  const handler = createFleetApi({
+    db: { doc: () => ({ get: async () => ({ data: () => slot }) }) },
+    config: { projects: { app: project, lib: project, outside: project },
+      users: { collaborator: { role: "controller", projects: ["app", "lib"] }, worker: { role: "worker", hostId: "host", slotId: "slot" } } },
+    objects: {}, verifyToken: async uid => ({ uid }), clock: () => 100, log: () => {},
+  });
+  const statuses = [];
+  const connect = async () => ({ async call(op, body) {
+    const request = Object.assign(Readable.from([Buffer.from(JSON.stringify({ ...body, op }))]),
+      { headers: { authorization: "Bearer collaborator" }, method: "POST", url: "/v1" });
+    const response = { statusCode: 200, setHeader() {}, end(payload) { this.value = JSON.parse(payload); } };
+    await handler(request, response);
+    statuses.push([body.project, response.statusCode]);
+    if (response.statusCode !== 200) throw Object.assign(new Error(response.value.error), { status: response.statusCode });
+    return response.value;
+  }, async close() {} });
+  const ready = [{ project: "app", placementCandidate: false }, { project: "lib", placementCandidate: false }];
+  assert.deepEqual(await configureController(f.path, profile, f.paths, email, readPassword, connect), ready);
+  assert.deepEqual(await verifyController(f.path, "outside", connect), ready);
+  assert.deepEqual(statuses, [["app", 200], ["lib", 200], ["app", 200], ["lib", 200], ["outside", 403]]);
+});
+
+test("password reset validates the profile and email before requesting one Firebase reset", async () => {
+  const sent = [];
+  const reset = async (...args) => { sent.push(args); };
+  await requestPasswordReset(profile, email, reset);
+  assert.deepEqual(sent, [[profile.firebase, email]]);
+  const unused = () => assert.fail("invalid input must not request a reset");
+  await assert.rejects(requestPasswordReset({ ...profile, password }, email, unused), /^Error: Invalid Fleet operator profile\.$/);
+  await assert.rejects(requestPasswordReset(profile, "not-an-email", unused), /^Error: Provide a valid Fleet sign-in email\.$/);
+  await assert.rejects(requestPasswordReset(profile, `${email}\n`, unused), /valid Fleet sign-in email/);
+  await assert.rejects(requestPasswordReset(profile, email, async () => { throw new Error(`Firebase rejected ${email}`); }),
+    /^Error: Firebase password reset request failed\. Check the Fleet profile and email\.$/);
+});
+
+test("the Firebase reset helper passes a profile-bound auth instance and email to the SDK", async () => {
+  const sent = [];
+  await sendFleetPasswordReset(profile.firebase, email, async (auth, address) => {
+    sent.push([auth.app.options.apiKey, auth.app.options.projectId, address]);
+  });
+  assert.deepEqual(sent, [[profile.firebase.apiKey, profile.firebase.projectId, email]]);
+  await assert.rejects(sendFleetPasswordReset(profile.firebase, email, async () => { throw new Error("mock failure"); }), /mock failure/);
 });

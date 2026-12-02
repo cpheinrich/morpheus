@@ -4,13 +4,17 @@ import { link, lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { connectFleet, readFleetConfig } from "./fleet-client.mjs";
+import { connectFleet, readFleetConfig, sendFleetPasswordReset } from "./fleet-client.mjs";
 import { githubRepository } from "./fleet-display.mjs";
 import { checkoutInfo, gitEnv, MAX_TARGETS } from "./workspace.mjs";
 
 const exec = promisify(execFile);
 const projectId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).refine(id => !Object.hasOwn(Object.prototype, id));
 const passwordSchema = z.string().min(1).max(4096).regex(/^[^\0\r\n]+$/);
+const emailSchema = z.email().max(254);
+// The readiness operation shares the controller scope contract, so it requires a root ID even
+// though readiness itself creates no task context. Setup probes use this fixed, nonsecret root.
+export const setupRootId = "factory-collab-config-verification";
 const endpoint = z.url().refine(value => {
   const url = new URL(value);
   return url.protocol === "https:" && [url.origin, url.origin + "/"].includes(value);
@@ -33,7 +37,7 @@ const profile = z.strictObject({
   })).min(1).max(MAX_TARGETS),
 });
 const localConfig = profile.extend({
-  email: z.email().max(254),
+  email: emailSchema,
   password: passwordSchema,
   projects: z.record(projectId, z.string().refine(isAbsolute)),
 });
@@ -78,14 +82,14 @@ async function probeReadiness(config, connect, denied) {
   try {
     const results = [];
     for (const project of Object.keys(config.projects)) {
-      const readiness = await client.call("readiness", { project, provider: "codex" }).catch(() => null);
+      const readiness = await client.call("readiness", { rootId: setupRootId, project, provider: "codex" }).catch(() => null);
       if (readiness?.project !== project || readiness.selection?.provider !== "codex" ||
           !Array.isArray(readiness.slots) || !readiness.slots.length)
         throw new Error(`Factory Codex readiness could not be verified for ${project}.`);
       results.push({ project, placementCandidate: readiness.slots.some(slot => slot?.placementCandidate === true) });
     }
     if (denied) {
-      const status = await client.call("readiness", { project: denied, provider: "codex" })
+      const status = await client.call("readiness", { rootId: setupRootId, project: denied, provider: "codex" })
         .then(() => null, error => error.status);
       if (status !== 403) throw new Error("Fleet did not return the expected 403 for the out-of-scope project.");
     }
@@ -137,4 +141,14 @@ export async function verifyController(path, denied, connect = connectFleet) {
     throw new Error("Choose an out-of-scope Fleet project ID for --deny.");
   await validatedProjects(config.repositories, new Map(Object.entries(config.projects)));
   return probeReadiness(config, connect, denied);
+}
+
+// Account bootstrap: the operator discards the initial password, and the collaborator sets their
+// own through Firebase's reset email. Runs only when explicitly invoked.
+export async function requestPasswordReset(input, email, reset = sendFleetPasswordReset) {
+  const { firebase: web } = validated(profile, input, "Invalid Fleet operator profile.");
+  const address = validated(emailSchema, email, "Provide a valid Fleet sign-in email.");
+  await reset(web, address).catch(() => {
+    throw new Error("Firebase password reset request failed. Check the Fleet profile and email.");
+  });
 }

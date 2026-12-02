@@ -2,11 +2,12 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fleetControllerPath } from "../src/config.mjs";
-import { configureController, verifyController } from "../src/fleet-controller-setup.mjs";
+import { configureController, requestPasswordReset, verifyController } from "../src/fleet-controller-setup.mjs";
 
 const usage = `Usage:
   node scripts/fleet-controller.mjs configure PROFILE EMAIL --checkout PROJECT PATH [--checkout PROJECT PATH ...]
   node scripts/fleet-controller.mjs verify [--deny PROJECT]
+  node scripts/fleet-controller.mjs reset-password PROFILE EMAIL
 
 Configure reads one password line from stdin. Use the hidden terminal command in the Factory README.`;
 
@@ -21,6 +22,12 @@ async function passwordFromStdin() {
   return input.replace(/\r?\n$/, "");
 }
 
+function readProfile(file) {
+  return readFile(file, "utf8").then(JSON.parse).catch(() => {
+    throw new Error("Could not read the Fleet operator profile as JSON.");
+  });
+}
+
 async function configure([file, email, ...args]) {
   if (!file || !email || !args.length || args.length % 3) throw new Error(usage);
   const paths = new Map();
@@ -29,10 +36,7 @@ async function configure([file, email, ...args]) {
     if (flag !== "--checkout" || !project || !path || paths.has(project)) throw new Error(usage);
     paths.set(project, resolve(path));
   }
-  const input = await readFile(file, "utf8").then(JSON.parse).catch(() => {
-    throw new Error("Could not read the Fleet operator profile as JSON.");
-  });
-  return configureController(fleetControllerPath(), input, paths, email, passwordFromStdin);
+  return configureController(fleetControllerPath(), await readProfile(file), paths, email, passwordFromStdin);
 }
 
 async function verify(args) {
@@ -60,6 +64,11 @@ async function main([command, ...args]) {
     case "verify":
       printReadiness(await verify(args));
       if (args.length) console.log("Out-of-scope project denied (403).");
+      break;
+    case "reset-password":
+      if (args.length !== 2) throw new Error(usage);
+      await requestPasswordReset(await readProfile(args[0]), args[1]);
+      console.log("Firebase accepted the password reset request. Follow the emailed link to set your own password.");
       break;
     default:
       throw new Error(usage);
