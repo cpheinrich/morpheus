@@ -71,7 +71,7 @@ export function codexArgs(session, selection, permission, gateway = null, cwd) {
     args.push("-c", `model_reasoning_effort="${selection.effort}"`);
   if (selection.writableRoots?.length)
     args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(selection.writableRoots)}`);
-  args.push(...contextMcpArgs(cwd, "codex"), "--output-schema", resultSchemaPath);
+  args.push(...(selection.inspectionArgs ?? contextMcpArgs(cwd, "codex")), "--output-schema", resultSchemaPath);
   if (session) args.push(session);
   args.push("-"); // The prompt arrives on stdin, never in argv.
   return args;

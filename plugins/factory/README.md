@@ -1012,6 +1012,73 @@ commands; `setup` and `sync` belong to the operator, not to an admitted worker. 
 not change controller project grants, sandbox permissions, or approvals for external actions.
 The OS account remains the read-access boundary; do not share it with unauthorized workloads.
 
+### Enroll a read-only graph inspection route
+
+Use a dedicated project enrollment for each repository to inspect. On the service,
+set the project to `revision: "git"`, give it a unique workspace key and one
+exclusive Codex slot, and set `inspectionController` to the Firebase UID of the
+dedicated controller. Grant that UID only inspection projects. Assign one worker
+identity to each slot. Keep databases, provider deployments and GitHub publishing
+credentials outside the inspection identity's authority. Keep ordinary project
+enrollments and workers for implementation.
+
+On the Mac, use a dedicated unprivileged execution account with a private home
+and a separate attempt root and mirror binding for the project. Install the
+verified **native** Codebase Memory 0.10.8 executable from the reviewed Morpheus
+pin to a canonical absolute path owned by the operator. All ancestors must be
+operator-controlled and unwritable by the execution account. Do not use an npm
+shim or let the worker install or update the executable. Use the normal protected
+worker configuration outside the checkout with:
+
+```json
+{
+  "sandbox": "read-only",
+  "approvalPolicy": "never",
+  "fleetInspection": {
+    "project": "example-inspection",
+    "binary": "/opt/factory/tools/codebase-memory-0.10.8/codebase-memory-mcp"
+  }
+}
+```
+
+These are additive fields on an otherwise complete worker configuration. Omit
+`fleetCredentials`, `fleetWorkspace`, `fleetClaude` and `fleetManagerTriage` on this
+route. Each enrolled revision must contain a regular `morpheus.json` at its root.
+Install the Morpheus CLI and its pinned Tantivy runtime for the same execution
+account. Qualify them on the staging executor through a pinned MCP search that
+returns a Tantivy citation, a cited read, and a Context coverage check for each
+Evo and Morpheus checkout. The worker verifies the admitted Git root and head, rejects
+out-of-tree tracked symlinks and local extras, builds a private per-admission
+graph, and verifies its indexed SHA before starting the model. The graph commands
+and native `scout` MCP share an owner-only `CBM_RUNTIME_DIR` under `/private/tmp`
+with a path short enough for macOS Unix sockets. During preparation, Fleet owns
+the foreground Codebase Memory daemon. Cancellation stops the active preparation
+command, reaps that daemon, and removes the private runtime before the executor
+returns a prelaunch failure. Codex starts in scratch with
+shell, external apps, plugins, hooks and web search disabled. Both MCP servers
+are required and pinned to the admitted checkout. The seven enabled, read-only
+Codebase Memory scout tools each have an explicit Codex approval. The worker's
+global approval policy is `never`. A missing or failed MCP server blocks the
+inspection turn.
+
+Before enabling a user-facing service, send a synthetic Git fixture through
+each project and check the exact revision, a positive graph finding, pinned
+Context coverage and a terminal `codebase-memory-scout-v1` receipt. Probe a wrong
+controller, an unavailable executable and a mismatched revision. Verify no
+artifact upload, native fallback or alternate slot. To withdraw the route,
+stop new submissions, drain the exclusive slot and remove only its inspection
+enrollment and worker configuration. Fleet removes the runtime directory after a
+prelaunch failure or verified worker termination. If a crash interrupts cleanup,
+reap the owner-only `/private/tmp/fleet-cbm-<first 13 characters of admission ID>-*`
+directory after verifying termination, along with the retained attempt data.
+
+Each invocation inspects one committed repository and returns a text summary.
+For separate Evo and Morpheus enrollments, submit each exact revision to its
+inspection enrollment and combine the two findings at the controller. The
+scout profile provides structural discovery and coverage signals. Private
+inputs, artifact publication, continuation, related workspaces, shell-based
+tests, and file edits are outside this route.
+
 ### Controller private task inputs
 
 Use the existing authenticated `POST /v1` endpoint. The upload and submission must use

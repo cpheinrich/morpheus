@@ -30,6 +30,7 @@ const schema = z.strictObject({
     workspaceKey: id,
     workspaceLease: z.literal("task").optional(),
     workspace: id.optional(),
+    inspectionController: id.optional(),
     eligibleSlots: z.array(id).min(1).max(16),
     selection: z.strictObject({ provider: z.literal("codex"), gateway: id, model: fleetModel }),
   }).refine(validTaskWorkspaceLease, taskWorkspaceLeaseError)),

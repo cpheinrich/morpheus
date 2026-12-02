@@ -15,6 +15,7 @@ import { claudeOverage } from './fleet-claude.mjs';
 import { atomic, readJSON, key } from './store.mjs';
 import { materializeInputs, privateInputPrompt, removeInputs } from './fleet-input-files.mjs';
 import { managerClaudeArgs, managerDecision, managerPacket, managerProfile, managerProject, managerRunSeconds } from './fleet-manager-triage.mjs';
+import { assertInspectionRoute, inspectionCodexArgs, inspectionConfig, inspectionProfile, prepareInspection } from './fleet-inspection.mjs';
 
 import { workspaceHost, enrolledWorkspace, singleProjectCredentials, credentialEnrollment, checkoutSingleProjectCredentials, operatorControls } from './fleet-workspace-checkout.mjs';
 
@@ -39,6 +40,7 @@ const schema = z.strictObject({
   fleetCredentials: singleProjectCredentials.optional(),
   fleetClaude: z.strictObject({ gateway: gatewaySchema('claude'), model: fixedModel }).optional(),
   fleetManagerTriage: z.strictObject({ claudeBinary: z.string().refine(isAbsolute) }).optional(),
+  fleetInspection: inspectionConfig.optional(),
   maxRunSeconds: z.number().int().min(1).max(28800),
   maxLogBytes: z.number().int().min(256).max(16 * 1024 * 1024),
 });
@@ -63,11 +65,7 @@ export async function readWorkerConfig(path) {
   try { config = schema.parse(JSON.parse(await readFile(configPath, 'utf8'))); }
   catch { throw new Error('Invalid unattended worker configuration'); }
   config.cwd = await realpath(config.cwd);
-  if (config.fleetWorkspace && authority !== 'operator') throw new Error('Workspace policy requires protected operator configuration');
-  if (config.fleetCredentials && (authority !== 'operator' || path !== configPath || config.fleetWorkspace))
-    throw new Error('Single-project credentials require canonical protected operator configuration without a workspace policy');
-  if (config.fleetClaude && authority !== 'operator') throw new Error('Fleet Claude requires protected operator configuration');
-  if (config.fleetManagerTriage) await validateManagerConfig(config, authority, path === configPath);
+  await validateWorkerPolicies(config, authority, path === configPath);
   // A service authority file cannot be part of an agent-editable checkout.
   let workspaceRoot;
   try { workspaceRoot = await realpath(execFileSync('git', ['-C', dirname(configPath), 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()); } catch {}
@@ -75,6 +73,19 @@ export async function readWorkerConfig(path) {
   normalizeGateway(config.gateway);
   if (config.fleetClaude) normalizeGateway(config.fleetClaude.gateway);
   return Object.assign(config, { authority });
+}
+async function validateWorkerPolicies(config, authority, canonical) {
+  if (config.fleetWorkspace && authority !== 'operator') throw new Error('Workspace policy requires protected operator configuration');
+  if (config.fleetCredentials && (authority !== 'operator' || !canonical || config.fleetWorkspace))
+    throw new Error('Single-project credentials require canonical protected operator configuration without a workspace policy');
+  if (config.fleetClaude && authority !== 'operator') throw new Error('Fleet Claude requires protected operator configuration');
+  if (config.fleetManagerTriage) await validateManagerConfig(config, authority, canonical);
+  if (config.fleetInspection) validateInspectionPolicy(config, authority, canonical);
+}
+function validateInspectionPolicy(config, authority, canonical) {
+  if (authority !== 'operator' || !canonical || config.sandbox !== 'read-only' ||
+      config.fleetWorkspace || config.fleetCredentials || config.fleetClaude || config.fleetManagerTriage)
+    throw new Error('Inspection requires a dedicated protected read-only Codex configuration');
 }
 async function validateManagerConfig(config, authority, canonical) {
   const { claudeBinary } = config.fleetManagerTriage;
@@ -107,10 +118,16 @@ export async function enrolledSandbox(config, source) {
     source.checkout === 'git' && process.platform === 'darwin' && process.getuid() !== 0;
   const { sandbox, authority } = config;
   if (sandbox === 'workspace-write') return true;
-  if (sandbox !== 'danger-full-access' || authority !== 'operator' || source?.checkout !== 'git' || process.getuid() === 0)
+  if (authority !== 'operator' ||
+      source?.checkout !== 'git' || process.getuid() === 0)
     return false;
+  if (sandbox !== 'danger-full-access' && !inspectionSandbox(config, source)) return false;
   const info = await stat(homedir());
   return info.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077);
+}
+function inspectionSandbox(config, source) {
+  return config.sandbox === 'read-only' && config.fleetInspection?.project === source.project &&
+    source.profile === inspectionProfile && process.platform === 'darwin';
 }
 function assertWorkerInputs(prompt, admissionId) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(admissionId)) throw new Error('Invalid admission UUID');
@@ -212,7 +229,7 @@ async function enrolledCredentials(config, fleet, resume) {
 }
 
 // Every step before the guardian spawn; `step.summary` names the phase a failure is reported as.
-async function prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone }, step) {
+async function prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone, signal }, step) {
   let sessionId = null;
   let sessionBinding = binding;
   let speed = config.speed;
@@ -230,8 +247,15 @@ async function prepareJob({ config, prompt, resume, admissionId, root, directory
   step.summary = 'Studio credential enrollment or checkout verification failed; no launch.';
   if (await enrolledCredentials(config, binding.fleet, Boolean(resume)))
     prompt += '\n\nUse the enrolled local companion only as needed for this project. Use `morpheus credentials list`, `morpheus credentials doctor`, or `morpheus credentials run -- <trusted-command>`. Never read secret files or print, copy, or record credential values.';
+  const inspectionArgs = config.fleetInspection && [
+    ...await prepareInspection(config, binding.fleet.source, directory, step, signal), ...inspectionCodexArgs(),
+  ];
   const isolated = await gatewayEnv(config, root, sessionBinding, step);
-  const argv = workerArgv({ ...config, speed }, sessionId);
+  if (config.fleetInspection) {
+    isolated.CODEX_HOME = join(directory, 'codex');
+    await mkdir(isolated.CODEX_HOME, { mode: 0o700 });
+  }
+  const argv = workerArgv({ ...config, speed, inspectionArgs: inspectionArgs || undefined }, sessionId);
   const claude = config.gateway.provider === 'claude';
   if (inputs) {
     const paths = await materializeInputs(root, binding.fleet.attemptId, inputs.manifest, inputs.bytes, resume);
@@ -240,15 +264,9 @@ async function prepareJob({ config, prompt, resume, admissionId, root, directory
   record.sessionId = sessionId;
   if (standalone && speed === 'fast') record.standaloneSpeed = speed;
   await atomic(join(directory, 'admission.json'), record);
-  let cwd = config.cwd;
-  if (config.fleetManagerTriage) {
-    prompt = await managerPacket(cwd, binding.fleet.source, prompt);
-    cwd = join(directory, 'packet');
-    await mkdir(cwd, { mode: 0o700 });
-    isolated.CLAUDE_CONFIG_DIR = cwd;
-  } else prompt = await codexHandoff(prompt, [], 'the unattended service');
+  const { cwd, handoff } = await prepareHandoff(config, directory, isolated, binding, prompt);
   const job = {
-    runId: admissionId, cwd, argv, prompt, input: claude ? 'stream-json' : 'text',
+    runId: admissionId, cwd, argv, prompt: handoff, input: claude ? 'stream-json' : 'text',
     maxRunSeconds: config.maxRunSeconds, maxLogBytes: config.maxLogBytes,
     graceSeconds: 2, background: false,
     admission: { directory: root, workspaceKey: key(config.cwd) },
@@ -256,6 +274,22 @@ async function prepareJob({ config, prompt, resume, admissionId, root, directory
   };
   await atomic(join(directory, 'job.json'), job);
   return isolated;
+}
+
+async function prepareHandoff(config, directory, isolated, binding, prompt) {
+  if (config.fleetManagerTriage) {
+    const handoff = await managerPacket(config.cwd, binding.fleet.source, prompt);
+    const cwd = join(directory, 'packet');
+    await mkdir(cwd, { mode: 0o700 });
+    isolated.CLAUDE_CONFIG_DIR = cwd;
+    return { cwd, handoff };
+  }
+  if (config.fleetInspection) {
+    const cwd = join(directory, 'inspection');
+    await mkdir(cwd, { mode: 0o700 });
+    return { cwd, handoff: prompt };
+  }
+  return { cwd: config.cwd, handoff: await codexHandoff(prompt, [], 'the unattended service') };
 }
 // Runs the guardian to its end; true only when python3 itself could not be spawned.
 async function runGuardian(directory, isolated, signal) {
@@ -308,13 +342,26 @@ async function admittedWorkerConfig(configPath, checkout, fleet, selection) {
     throw new Error('Checkout differs from the enrolled Fleet attempt');
   return config;
 }
+async function assertInspectionCheckout(config, checkout, selection, fleet) {
+  if (checkout !== config.cwd || !selection || !z.uuid().safeParse(fleet?.taskId).success ||
+      !z.uuid().safeParse(fleet?.attemptId).success || config.cwd !== join(dirname(config.cwd), fleet.attemptId) ||
+      !await enrolledSandbox(config, fleet.source)) throw new Error('Inspection checkout differs from admission');
+}
+
+function jobBinding(config, fleet) {
+  const claude = config.gateway.provider === 'claude';
+  const profile = config.fleetInspection ? inspectionProfile : config.fleetManagerTriage ? managerProfile : undefined;
+  return { jobId: config.jobId, cwd: config.cwd, gateway: config.gateway, model: config.model, effort: config.effort, sandbox: config.sandbox, approvalPolicy: config.approvalPolicy, ...(fleet ? { fleet } : {}), ...(config.writableRoots ? { writableRoots: config.writableRoots } : {}), ...(claude ? { authority: config.authority } : {}), ...(profile ? { profile } : {}) };
+}
+
 export async function gatewayWorker(configPath, prompt, resume = null, admissionId = randomUUID(), signal, checkout, fleet, selection, inputs) {
   assertWorkerInputs(prompt, admissionId);
   const config = await admittedWorkerConfig(configPath, checkout, fleet, selection);
   assertManagerRoute(config, fleet?.source, config.gateway.provider, resume, inputs);
-  const claude = config.gateway.provider === 'claude';
+  assertInspectionRoute(config, fleet?.source, config.gateway.provider, resume, inputs);
+  if (config.fleetInspection) await assertInspectionCheckout(config, checkout, selection, fleet);
   const root = await workerStateRoot(config);
-  const binding = { jobId: config.jobId, cwd: config.cwd, gateway: config.gateway, model: config.model, effort: config.effort, sandbox: config.sandbox, approvalPolicy: config.approvalPolicy, ...(fleet ? { fleet } : {}), ...(config.writableRoots ? { writableRoots: config.writableRoots } : {}), ...(claude ? { authority: config.authority } : {}), ...(config.fleetManagerTriage ? { profile: managerProfile } : {}) };
+  const binding = jobBinding(config, fleet);
   const directory = join(root, admissionId);
   const existing = await existingAdmission(directory, admissionId, binding);
   if (existing) return existing;
@@ -328,17 +375,27 @@ export async function gatewayWorker(configPath, prompt, resume = null, admission
   };
   const step = { summary: 'Worker preparation failed; no launch.' };
   const standalone = !fleet && selection === undefined;
-  let isolated;
+  let guardianMayBeLive = false;
   try {
-    isolated = await prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone }, step);
-  } catch {
-    // No guardian spawn has been attempted. Never persist raw resolver/OS errors.
-    return neverLaunched('preparation', step.summary);
+    let isolated;
+    try {
+      isolated = await prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone, signal }, step);
+    } catch {
+      // No guardian spawn has been attempted. Never persist raw resolver/OS errors.
+      return neverLaunched('preparation', signal?.aborted ? 'Worker canceled before guardian launch.' : step.summary);
+    }
+    if (signal?.aborted) return neverLaunched('preparation', 'Worker canceled before guardian launch.');
+    guardianMayBeLive = true;
+    if (await runGuardian(directory, isolated, signal)) {
+      guardianMayBeLive = false;
+      return neverLaunched('guardian-spawn', 'Guardian executable unavailable; no launch.');
+    }
+    const result = await workerResult(admissionId);
+    guardianMayBeLive = !result.terminationVerified;
+    return result;
+  } finally {
+    if (step.runtime && !guardianMayBeLive) await rm(step.runtime, { recursive: true, force: true });
   }
-  if (signal?.aborted) return neverLaunched('preparation', 'Worker canceled before guardian launch.');
-  if (await runGuardian(directory, isolated, signal))
-    return neverLaunched('guardian-spawn', 'Guardian executable unavailable; no launch.');
-  return workerResult(admissionId);
 }
 const terminationProof = fileURLToPath(new URL('./termination_proof.py', import.meta.url));
 // The guardian's admission gate uses the same Python check, so status and resume agree.
