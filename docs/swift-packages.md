@@ -138,7 +138,11 @@ let liveQA = ScreenQALiveSessionConfiguration(
 
 `service` and `call` in this example belong to the host. The shared package handles the UI,
 capture, and lifecycle. The host handles authorization, permissions, audio, diagnostics, transport,
-and storage. `start` receives a package-generated UUID and the active account ID. Return a transport
+and storage. Scene deactivation cancels a connecting call or ends an active call, including when
+iOS presents a microphone permission or authentication prompt. Ask for microphone permission and
+complete any authentication prompts before `start`. Keep `isAvailable` false until microphone
+permission is granted and the host is ready to connect without a prompt. `start` receives a
+package-generated UUID and the active account ID. Return a transport
 when the call is ready, initially unmuted, or throw. A throwing start cleans up any resources it
 opened. If cancellation races with a successful start, the package ends the returned transport
 without starting capture. An optional connection stream reports `.reconnecting` while the host
