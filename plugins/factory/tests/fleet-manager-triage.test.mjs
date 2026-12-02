@@ -10,13 +10,16 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertManagerRoute, readWorkerConfig, workerResult } from "../src/gateway-worker.mjs";
-import { managerClaudeArgs, managerInferenceOnly, managerPacket, managerProfile, managerProject, managerSandbox } from "../src/fleet-manager-triage.mjs";
+import { managerClaudeArgs, managerDecision, managerInferenceOnly, managerPacket, managerProfile, managerProject, managerSandbox } from "../src/fleet-manager-triage.mjs";
 import { invocationFromWorker } from "../src/fleet-receipt.mjs";
 
 const darwin = process.platform === "darwin";
 const head = "b".repeat(40);
 const source = { project: managerProject, revision: head, checkout: "git" };
 const decision = { version: 1, pr: 17, head, action: "wait", summary: "The draft needs more evidence.", reasoning: "A diff alone does not show acceptance." };
+const decisionJson = JSON.stringify(decision);
+const decisionBlock = "```json\n" + JSON.stringify(decision, null, 2) + "\n```";
+const observedResult = "The draft should wait because the available evidence is incomplete.\n\n" + decisionBlock;
 const fixture = async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "manager-packet-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -54,6 +57,7 @@ test("the executor supplies only exact committed Git data and rejects an oversiz
   await writeFile(join(cwd, "untracked.txt"), "synthetic untracked host data\n");
   const brief = revision => JSON.stringify({ repo: "cpheinrich/morpheus", project: managerProject, ownerId: 11, pr: 17, head: revision, base: "main", route: "triage" });
   const packet = await managerPacket(cwd, { ...source, revision: checkout }, brief(checkout));
+  assert.match(packet, /Return only one bare JSON object, without narration or Markdown fences\./);
   const data = JSON.parse(packet.split("\n").at(-1));
   assert.deepEqual({ ...data, diff: data.diff.split("\n").at(-2) }, { pr: 17, head: checkout, comparison, diff: "+synthetic repository instructions" });
   assert.equal(packet.includes("synthetic untracked host data"), false);
@@ -107,6 +111,43 @@ test("packet relay accepts plain inference fields and rejects provider tool decl
     assert.equal(managerInferenceOnly(fields), false);
 });
 
+test("the decision parser accepts bare JSON and the observed fenced result", () => {
+  assert.equal(managerDecision(` \t${decisionJson}\r\n`, head), decisionJson);
+  assert.equal(managerDecision(decisionBlock, head), decisionJson);
+  assert.equal(managerDecision(observedResult, head), decisionJson);
+  assert.equal(managerDecision(observedResult.replaceAll("\n", "\r\n") + "\r\n", head), decisionJson);
+  const quotedFence = JSON.stringify({ ...decision, reasoning: "The diff mentions a ```json fence." });
+  assert.equal(managerDecision("```json\n" + quotedFence + "\n```", head), quotedFence);
+});
+
+test("the decision parser rejects malformed or competing payloads", () => {
+  for (const [label, result] of [
+    ["unfenced JSON after prose", `The decision follows.\n\n${decisionJson}`],
+    ["two fenced decisions", `${decisionBlock}\n\n${decisionBlock}`],
+    ["unlabeled competing fence", "```\nexample\n```\n\n" + decisionBlock],
+    ["tilde competing fence", `~~~text\nexample\n~~~\n\n${decisionBlock}`],
+    ["raw decision in prose", `An earlier decision was ${decisionJson}.\n\n${decisionBlock}`],
+    ["malformed JSON in prose", `A candidate was {"action":}.\n\n${decisionBlock}`],
+    ["unclosed competing fence", "```json\nexample\n\n" + decisionBlock],
+    ["unclosed decision", decisionBlock.slice(0, -3)],
+    ["trailing prose", `${decisionBlock}\n\nThat is my decision.`],
+    ["inline opening fence", `The decision follows. ${decisionBlock}`],
+    ["extra object inside fence", decisionBlock.replace("\n```", `\n${decisionJson}\n` + "```")],
+    ["malformed fenced JSON", decisionBlock.replace('"version": 1', '"version":')],
+    ["extra decision field", decisionBlock.replace('"version": 1', '"version": 1, "extra": true')],
+    ["wrong head", decisionBlock.replace(head, "c".repeat(40))],
+  ]) assert.equal(managerDecision(result, head), undefined, label);
+});
+
+test("the decision parser caps the full result at 16 KiB of UTF-8", () => {
+  const maxBytes = 16 * 1024;
+  const suffix = `\u00e9\n\n${decisionBlock}`;
+  const atLimit = "a".repeat(maxBytes - Buffer.byteLength(suffix)) + suffix;
+  assert.equal(Buffer.byteLength(atLimit), maxBytes);
+  assert.equal(managerDecision(atLimit, head), decisionJson);
+  assert.equal(managerDecision("a" + atLimit, head), undefined);
+});
+
 test("worker recovery binds a single tool-free terminal turn to the native session", async t => {
   const root = await fixture(t);
   const previous = process.env.FACTORY_HOME;
@@ -119,7 +160,7 @@ test("worker recovery binds a single tool-free terminal turn to the native sessi
     binding: { profile: managerProfile, gateway: { provider: "claude" }, fleet: { source } } }));
   await writeFile(join(dir, "process.json"), JSON.stringify({ runId: admissionId, state: "exited", cleanupVerified: true, exitCode: 0 }));
   const init = { type: "system", subtype: "init", session_id: sessionId, tools: [], mcp_servers: [] };
-  const terminal = { type: "result", subtype: "success", is_error: false, session_id: sessionId, num_turns: 1, result: JSON.stringify(decision) };
+  const terminal = { type: "result", subtype: "success", is_error: false, session_id: sessionId, num_turns: 1, result: observedResult };
   const recover = async (first, last) => {
     await writeFile(join(dir, "events.jsonl"), [first, last].map(row => JSON.stringify(row)).join("\n"));
     return workerResult(admissionId);
@@ -127,7 +168,8 @@ test("worker recovery binds a single tool-free terminal turn to the native sessi
   const verified = await recover(init, terminal);
   assert.deepEqual(invocationFromWorker(verified), { launch: "session", admissionId, sessionId, profile: managerProfile, timing: undefined });
   assert.deepEqual(JSON.parse(verified.result.summary), decision);
-  for (const last of [{ ...terminal, session_id: randomUUID() }, { ...terminal, session_id: undefined }, { ...terminal, num_turns: 2 }])
+  for (const last of [{ ...terminal, session_id: randomUUID() }, { ...terminal, session_id: undefined },
+    { ...terminal, num_turns: 2 }, { ...terminal, result: `${observedResult}\n\n${decisionBlock}` }])
     assert.equal((await recover(init, last)).result.outcome, "failed");
   assert.equal((await recover({ ...init, tools: ["Bash"] }, terminal)).result.outcome, "failed");
 });
