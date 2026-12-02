@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { deleteApp, initializeApp } from "firebase/app";
-import { getAuth, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { getAuth, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { doc, getFirestore, onSnapshot, terminate } from "firebase/firestore";
 
 // The supervisor also enforces its last confirmed lease on a separate timer.
@@ -49,7 +49,7 @@ async function requestFleet(endpoint, user, op, body, signal) {
     throw Object.assign(new Error(`Factory authority request rejected (${response.status}).`), { retryable: false });
   }
   const value = await response.json().catch(() => null);
-  throw Object.assign(new Error(value?.error ?? "Factory service rejected the operation"), { retryable });
+  throw Object.assign(new Error(value?.error ?? "Factory service rejected the operation"), { retryable, status: response.status });
 }
 
 export async function readFleetConfig(path) {
@@ -62,6 +62,12 @@ export async function readFleetConfig(path) {
   } finally {
     await file.close();
   }
+}
+
+export async function sendFleetPasswordReset(firebase, email, send = sendPasswordResetEmail) {
+  const app = initializeApp(firebase, randomUUID());
+  try { await send(getAuth(app), email); }
+  finally { await deleteApp(app); }
 }
 
 export async function connectFleet(config, signIn = signInWithEmailAndPassword) {

@@ -2,29 +2,28 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   LEGACY,
-  findHelper,
-  helperCandidates,
   legacyPaths,
   legacyStatusLine,
   migrateConfig,
+  withFactoryMarketplaceEntry,
   withoutLegacyMarketplaceEntry,
 } from "../scripts/install-lib.mjs";
 
-test("the plugin-creator helper is looked for where Codex has put it, override first", async () => {
-  const candidates = helperCandidates("/h/.codex", "/override/create_basic_plugin.py");
-  assert.equal(candidates[0], "/override/create_basic_plugin.py");
-  assert.ok(candidates.includes("/h/.codex/.tmp/plugins/.agents/skills/plugin-creator/scripts/create_basic_plugin.py"));
-  assert.ok(candidates.includes("/h/.codex/skills/.system/plugin-creator/scripts/create_basic_plugin.py"));
-  assert.equal(helperCandidates("/h/.codex", undefined).length, 2);
-  // The first existing candidate wins.
-  const found = await findHelper(candidates, async (p) => p.endsWith("/.tmp/plugins/.agents/skills/plugin-creator/scripts/create_basic_plugin.py"));
-  assert.match(found, /\.tmp\/plugins/);
-  // None existing: the error names every path tried and the override variable.
-  await assert.rejects(findHelper(candidates, async () => false), (e) => {
-    for (const c of candidates) assert.ok(e.message.includes(c), c);
-    assert.match(e.message, /CODEX_PLUGIN_CREATOR/);
-    return true;
-  });
+test("a Factory entry preserves all custom catalog metadata and other entries on install and update", () => {
+  const fresh = withFactoryMarketplaceEntry();
+  const entry = { name: "factory", source: { source: "local", path: "./plugins/factory" },
+    policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Development" };
+  assert.deepEqual(fresh, { name: "personal", plugins: [entry] });
+  const catalog = { name: "custom-market", interface: { displayName: "Work Tools" }, plugins: [
+    { name: LEGACY.name, source: { source: "local", path: "./plugins/codex-claude" } },
+    { name: "other", source: { source: "local", path: "./tools with spaces" } },
+  ] };
+  const updated = withFactoryMarketplaceEntry(catalog);
+  assert.deepEqual(updated, { ...catalog, plugins: [...catalog.plugins, entry] });
+  assert.equal(withFactoryMarketplaceEntry(updated), updated);
+  assert.throws(() => withFactoryMarketplaceEntry({ ...catalog, plugins: [entry, entry] }), /ambiguous source/);
+  assert.throws(() => withFactoryMarketplaceEntry({ ...catalog, plugins: [{ ...entry, source: { source: "local", path: "./foreign" } }] }), /different or ambiguous source/);
+  assert.throws(() => withFactoryMarketplaceEntry({ name: "../another", plugins: [] }), /Invalid existing/);
 });
 
 test("legacy settings carry over except the ones whose meaning changed", () => {

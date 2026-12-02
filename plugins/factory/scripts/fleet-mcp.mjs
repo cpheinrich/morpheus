@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { dashboardMetadata } from "../src/fleet-display.mjs";
-import { delegatedMarker, fleetModel, fleetProvider, workerSpeed, home } from "../src/config.mjs";
+import { delegatedMarker, fleetControllerPath, fleetModel, fleetProvider, workerSpeed, home } from "../src/config.mjs";
 import { call } from "../src/client.mjs";
 import { codexRootId } from "./codex-root.mjs";
 
@@ -22,8 +22,6 @@ const operation = z.discriminatedUnion("op", [
   z.object({ op: z.literal("cancel"), ...task }),
   z.object({ op: z.literal("download"), ...task, name: artifact }),
 ]);
-
-export const fleetControllerPath = () => join(home(), "fleet-controller.json");
 
 export async function authorizeFleetProjects(config, rootId, project, workspace, { checkoutPath, checkoutPaths } = {}, authorize = call) {
   const projects = workspace ? Object.keys(workspace.revisions ?? Object.fromEntries(workspace.repositories.map(r => [r.project, r.revision]))) : [project];

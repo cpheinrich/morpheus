@@ -21,7 +21,7 @@ This README is the canonical reference; the `delegate` (Codex) and `delegate-to-
   with default mode `off`. The plugin manifests say so, and `bridge.mjs doctor` reports
   `factory: { status, mode, enabled }` for this machine.
 - **Personal installs only.** `node scripts/install.mjs` is the only installer. On the machine
-  it runs on, it registers `factory@personal` in your own Codex personal marketplace and
+  it runs on, it registers `factory` in your own Codex personal marketplace and
   `factory@factory-local` at Claude Code user scope. Nothing distributes it: `morpheus init`,
   the device bootstrap, `self install`/`self update`/`self ensure`, session start and cloning
   a repository never install, register or enable it (Morpheus's
@@ -66,7 +66,9 @@ This README is the canonical reference; the `delegate` (Codex) and `delegate-to-
 
 ## Install on each execution host
 
-Prerequisites: macOS, Node 22+, Python 3, pnpm 11 and both CLIs on PATH. Include
+Prerequisites: macOS, Node 22+, Python 3, pnpm 11, and Codex CLI with
+`codex plugin add` (verified with 0.172.0). The dual-provider install also needs Claude
+Code on PATH. Include
 `~/.local/bin` and `/opt/homebrew/bin` in the host's environment when needed. The coordinator
 uses its own sign-in as usual. What a worker needs depends on its route:
 
@@ -83,16 +85,15 @@ From this package directory, explicitly run:
 node scripts/install.mjs
 ```
 
+For a Codex-only Fleet controller, run `node scripts/install.mjs --codex-only`.
+
 The installer copies the package, installs its locked dependencies, tests it, verifies the
 installed MCP servers against their exact tool-name contracts and identical provider-neutral
-Factory schemas, checks that neither hook manifest dispatches prompts, and uses Codex's
-bundled plugin-creator helper to register it in the personal marketplace. A contract error
-lists the missing, unexpected, and observed tool names. It
-preserves other marketplace entries. The helper is looked for under
-`~/.codex/.tmp/plugins/.agents/skills/plugin-creator/` and the older
-`~/.codex/skills/.system/plugin-creator/`; if it is elsewhere, set `CODEX_PLUGIN_CREATOR`
-to its `create_basic_plugin.py` path. Installation does not choose manual or automatic
-mode.
+Factory schemas, and checks that neither hook manifest dispatches prompts. It adds the reviewed
+local package to `~/.agents/plugins/marketplace.json`, preserving the existing catalog name
+and other entries, then runs `codex plugin add factory@<catalog-name> --json`.
+A first install uses `personal` when no catalog exists. A contract error lists the
+missing, unexpected, and observed tool names. The saved Factory mode survives installation.
 
 **Updating.** Re-run the installer from an updated source; nothing else updates an install. It
 keeps `config.json`, so the saved `mode`, gateways, `keyRef`s and admin references survive. Finish
@@ -1161,12 +1162,8 @@ required CI and protected delivery. Keep source capture, transport and delivery 
 
 ### Enroll the Macs
 
-- On the Pro, place `fleet-controller.json` in the owner-only Factory home.
-  It contains `endpoint` (Cloud Run HTTPS URL), `databaseId`, `firebase`
-  (the Firebase web app's public SDK configuration), and the separate
-  controller `email` and `password`. Set `projects` to a map of enrolled
-  project IDs to absolute local repository paths. Use mode `0600`. Install
-  and enable the updated plugin for `factory_remote`. Submissions and answers
+- Use [Codex collaborator setup](#codex-collaborator-setup) to enroll a controller.
+  Existing hand-managed controllers keep their configuration. Submissions and answers
   require a currently authorized root and an enabled target repository.
 - On Studio, use separate unprivileged supervisor and execution accounts.
   Install Node, this plugin with `pnpm install --frozen-lockfile`, and all
@@ -1519,6 +1516,100 @@ waives independent review, required CI, branch protection or the release identit
 The controller applies the verified patch to its claimed worktree and owns the
 implementation ticket through independent review, CI, and merge.
 
+
+### Codex collaborator setup
+
+The Fleet operator verifies the collaborator already has access to each private GitHub
+repository, then enrolls their own Firebase email/password UID as a `controller` in the
+existing service. Grant the exact project IDs the collaborator needs. Enroll each project
+for Git source checkout and Codex execution on the appropriate slots. When an existing project
+route attaches the operator's project credentials or carries other authority the collaborator
+should not have, do not grant that route. Enroll a dedicated project alias instead, routed to
+separate workspace-write execution accounts with no attached credential companion. Their GitHub
+login controls access to local clones and PRs. The supervisor's Git access, runtime IAM and
+gateway credentials stay on the service side.
+
+Create the Firebase account with a random initial password and discard it without sharing it.
+Then request a reset so the collaborator sets their own password. Either the operator or the
+collaborator can run this with the profile below; it sends one Firebase reset email and prints
+no secret:
+
+```sh
+node "$HOME/plugins/factory/scripts/fleet-controller.mjs" reset-password \
+  "$HOME/Downloads/fleet-profile.json" "you@example.invalid"
+```
+
+The operator shares a nonsecret JSON profile through a trusted channel. Use the deployed
+service's HTTPS origin and public Firebase Web SDK values. Keep profiles for private repositories
+in the operator's approved channel. Use GitHub `owner/repository` identities for projects the
+collaborator is enrolling as individual targets. For an existing multi-repository workspace
+binding, follow the [workspace enrollment contract](#enroll-a-related-repository-workspace).
+
+```json
+{
+  "endpoint": "https://fleet.example.invalid",
+  "databaseId": "factory-pilot",
+  "firebase": {
+    "apiKey": "<public Firebase Web SDK apiKey>",
+    "projectId": "<Firebase project ID>",
+    "appId": "<Web SDK appId>"
+  },
+  "repositories": [
+    { "project": "app", "repository": "example/private-app" },
+    { "project": "library", "repository": "example/private-library" }
+  ]
+}
+```
+
+After `node scripts/install.mjs --codex-only`, run this from your own interactive macOS
+Terminal in zsh. Substitute the profile path, your Fleet email and the root of each local
+clone. Checkout paths may contain spaces. Fleet accepts credential-free
+`https://github.com/owner/repo.git` and `git@github.com:owner/repo.git` origins.
+
+```zsh
+(
+  unsetopt XTRACE VERBOSE ALLEXPORT
+  unset fleet_password
+  printf 'Fleet password: ' >&2
+  IFS= read -rs fleet_password </dev/tty || exit 1
+  printf '\n' >&2
+  printf '%s\n' "$fleet_password" |
+    node "$HOME/plugins/factory/scripts/fleet-controller.mjs" configure \
+      "$HOME/Downloads/fleet-profile.json" "you@example.invalid" \
+      --checkout app "$HOME/Projects/Private App" \
+      --checkout library "$HOME/Projects/Private Library"
+)
+```
+
+The hidden prompt passes the password over stdin. The CLI checks Git origins, signs in and
+checks Codex readiness for every project before creating `fleet-controller.json` in your
+Factory home. The existing Fleet client uses the saved password for later sign-ins, so keep the
+file private. Its mode is `0600`. An existing file is preserved. For a password or grant
+change, archive the existing file privately outside the active location, configure again, then
+remove the stale copy once the new setup passes. Server-side revocation should remove the relevant
+project grants or the controller UID from the deployed enrollment. Disable the Firebase account
+and revoke its refresh tokens for full offboarding. Revocation of access and cancellation of
+already-admitted work are separate operator actions.
+
+```sh
+node "$HOME/plugins/factory/scripts/fleet-controller.mjs" verify --deny "$UNGRANTED_FLEET_PROJECT"
+```
+
+Set `UNGRANTED_FLEET_PROJECT` to an existing project on the same service, confirmed by the
+operator. For a positive-only check, omit `--deny` and its argument. Verify reports whether each
+enrolled project currently has a placement candidate. A project can authenticate successfully
+while its slots are busy, stale or out of quota. The negative check expects HTTP 403.
+
+Run the first live task yourself in a new Codex task with verified Full Access. Review and
+trust the installed hooks, then run `node "$HOME/plugins/factory/scripts/bridge.mjs" enable manual`
+when you want to activate Factory. Keep local placement as the default and choose
+`placement: "fleet"` for the first explicit delegation. Target a clean, claimed linked
+checkout at a published commit under one enrolled project. Start with a bounded read-only
+request and ask for a short private artifact recording the source revision. Confirm the
+returned terminal receipt binds the intended project, revision, provider and worker session.
+Repeat for the other project as needed. Keep receipts private. Capacity and quota are checked
+again at admission. Any implementation still requires distinct independent review,
+required CI and the ordinary PR process.
 
 ### Read slot readiness and a terminal receipt
 

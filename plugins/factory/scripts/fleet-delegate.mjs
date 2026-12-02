@@ -3,11 +3,11 @@ import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { call } from "../src/client.mjs";
-import { home } from "../src/config.mjs";
+import { fleetControllerPath, home } from "../src/config.mjs";
 import { atomic, key, readJSON } from "../src/store.mjs";
 import { readPlacement } from "../src/fleet-placement.mjs";
 import { checkoutInfo, gitEnv } from "../src/workspace.mjs";
-import { authorizeFleetProjects, fleetControllerPath, fleetOperation } from "./fleet-mcp.mjs";
+import { authorizeFleetProjects, fleetOperation } from "./fleet-mcp.mjs";
 
 const states = {
   TASK_STATE_SUBMITTED: "starting",
