@@ -159,13 +159,16 @@ public struct ScreenQAConfiguration {
     public var handoff: ScreenQABatchHandoff?
     /// Whether Review offers notes for a batch. Hide the field if the host does not store batch notes.
     public var showsBatchNotes: Bool
+    /// Optional Live QA transport and capture policy for the active toolbar.
+    public var liveSession: ScreenQALiveSessionConfiguration?
 
     public init(
         appName: String, theme: ScreenQATheme = .standard, accountID: String?, isAvailable: Bool,
         isForeground: Bool, showsLauncher: Bool, screenName: String, accessExplanation: String,
         send: @escaping ScreenCommentSession.Sender, snapshot: ((ScreenQAPinContext) -> QASnapshot?)? = nil,
         dictation: Dictation? = nil, decorateSheet: @escaping (AnyView) -> AnyView = { $0 },
-        handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true
+        handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true,
+        liveSession: ScreenQALiveSessionConfiguration? = nil
     ) {
         self.appName = appName
         self.theme = theme
@@ -181,6 +184,7 @@ public struct ScreenQAConfiguration {
         self.decorateSheet = decorateSheet
         self.handoff = handoff
         self.showsBatchNotes = showsBatchNotes
+        self.liveSession = liveSession
     }
 
     /// Whether a pin can be placed right now.
@@ -205,6 +209,7 @@ public struct ScreenQAConfiguration {
 @MainActor
 public final class ScreenQAController: ObservableObject {
     public let session: ScreenCommentSession
+    let live = ScreenQALiveSession()
     @Published public var placing = false
     @Published var candidate: ScreenCommentCandidate?
     @Published var showingReview = false
@@ -225,8 +230,43 @@ public final class ScreenQAController: ObservableObject {
 
     private var canComment: Bool { configuration?.canComment ?? false }
 
+    func startLive() {
+        guard let configuration, let accountID = configuration.accountID,
+            let liveConfiguration = configuration.liveSession, let window = live.window
+        else { return }
+        placing = false
+        showingHint = false
+        live.start(
+            accountID: accountID, configuration: liveConfiguration,
+            eligible: { [weak self, weak window] in self?.canRunLive(for: accountID, in: window) == true },
+            context: { [weak self, weak window] in self?.liveCaptureContext(in: window) },
+            capture: { [weak window] context in
+                guard let window else { return nil }
+                return ScreenCommentCapture.liveScreen(in: window, policy: context.policy)
+            })
+    }
+
+    private func canRunLive(for accountID: String, in window: UIWindow?) -> Bool {
+        guard let window, let scene = window.windowScene, live.window === window,
+            session.isActive, let configuration, configuration.canComment,
+            configuration.accountID == accountID, configuration.liveSession?.isAvailable == true
+        else { return false }
+        return ScreenCommentCapture.appWindow(in: scene) === window
+    }
+
+    private func liveCaptureContext(in window: UIWindow?) -> ScreenQALiveSession.CaptureContext? {
+        guard let configuration, let live = configuration.liveSession, let window,
+            !placing, !capturing, candidate == nil, !showingReview, !showingExit
+        else { return nil }
+        let size = window.bounds.size
+        let policy = live.capture(configuration.screenName, size)
+        guard policy != .exclude else { return nil }
+        return .init(screenName: configuration.screenName, size: size, policy: policy)
+    }
+
     /// Ends QA mode and every sheet, prompt and pin it had open.
     func close() {
+        live.stop()
         session.close()
         showingExit = false
         showingAccessExplanation = false
@@ -277,6 +317,7 @@ public final class ScreenQAController: ObservableObject {
         if session.records.contains(where: { !$0.uploaded }) {
             showingExit = true
         } else {
+            live.stop()
             session.close()
         }
     }
@@ -322,6 +363,7 @@ public final class ScreenQAController: ObservableObject {
 /// Hosts QA mode around the app's content: the header's reserved row, the launcher and header
 /// windows above every sheet, the editor and Review, and the account and availability lifecycle.
 public struct ScreenQAHost<Content: View>: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var controller: ScreenQAController
     @ObservedObject private var session: ScreenCommentSession
     private let configuration: ScreenQAConfiguration
@@ -338,6 +380,12 @@ public struct ScreenQAHost<Content: View>: View {
 
     private var reservesToolbarRow: Bool { session.isActive && configuration.canComment }
     private var offersLauncher: Bool { configuration.showsLauncher && !reservesToolbarRow }
+    private var liveAccount: String? {
+        guard session.isActive, configuration.canComment, scenePhase == .active,
+            configuration.liveSession?.isAvailable == true
+        else { return nil }
+        return configuration.accountID
+    }
 
     public var body: some View {
         controller.configuration = configuration
@@ -385,6 +433,15 @@ public struct ScreenQAHost<Content: View>: View {
         .onChange(of: configuration.isAvailable) { _, available in
             if !available { controller.close() }
         }
+        .onChange(of: liveAccount) { old, _ in
+            if old != nil { controller.live.stop() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { event in
+            if let scene = event.object as? UIScene, controller.live.window?.windowScene === scene {
+                controller.live.stop()
+            }
+        }
+        .onDisappear { controller.live.stop() }
         .alert(
             "Screen comments",
             isPresented: Binding(
@@ -415,6 +472,8 @@ public struct ScreenQAHost<Content: View>: View {
         let editing = controller.candidate != nil || controller.showingReview
         return ScreenCommentGesture(
             configuration: configuration,
+            live: liveAccount == nil ? nil : controller.live,
+            onStartLive: controller.startLive,
             enabled: canComment && !editing && !controller.showingExit,
             showsHeader: canComment && session.isActive && !controller.capturing && !editing
                 && !controller.showingExit,
@@ -435,9 +494,15 @@ public struct ScreenQAHost<Content: View>: View {
             session: session,
             tab: configuration.screenName,
             onToggle: controller.toggle,
-            onKeepDrafts: { [session] in session.close() },
+            onKeepDrafts: { [controller, session] in
+                controller.live.stop()
+                session.close()
+            },
             onDiscardDrafts: { [controller, session] in
-                do { try session.discard() } catch { controller.error = error.localizedDescription }
+                do {
+                    try session.discard()
+                    controller.live.stop()
+                } catch { controller.error = error.localizedDescription }
             },
             onAdd: controller.beginPlacement,
             onPlace: { [controller] point, hitView in

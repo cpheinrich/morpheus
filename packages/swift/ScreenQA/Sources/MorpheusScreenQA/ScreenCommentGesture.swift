@@ -4,6 +4,8 @@ import UIKit
 /// Observes the app window and keeps QA controls above sheets without taking key-window ownership.
 struct ScreenCommentGesture: UIViewRepresentable {
     let configuration: ScreenQAConfiguration
+    var live: ScreenQALiveSession? = nil
+    var onStartLive: () -> Void = {}
     let enabled: Bool
     let showsHeader: Bool
     let reservesHeaderSpace: Bool
@@ -113,6 +115,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
         }
 
         func updateHeader() {
+            configuration?.live?.window = window
             guard let configuration, let window, let scene = window.windowScene,
                 configuration.showsLauncher || configuration.showsHeader || configuration.reservesHeaderSpace
             else {
@@ -218,6 +221,8 @@ struct ScreenCommentGesture: UIViewRepresentable {
         private func overlay(configuration: ScreenCommentGesture) -> ScreenCommentOverlay {
             return ScreenCommentOverlay(
                 configuration: configuration.configuration,
+                live: configuration.live,
+                onStartLive: configuration.onStartLive,
                 session: configuration.session, tab: configuration.tab,
                 topInset: window?.safeAreaInsets.top ?? 0,
                 showsHeader: configuration.showsHeader,
