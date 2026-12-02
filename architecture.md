@@ -3691,8 +3691,11 @@ Fleet also offers a dedicated, operator-enrolled read-only Codex inspection
 profile for one Git repository per task. Its exclusive controller and slot
 admit text-only findings, and its protected worker pins Codebase Memory to the
 exact canonical checkout and verified Git revision in a private admission cache.
-Codex uses the native scout tool profile and pinned Morpheus Context from a
-private scratch directory. The inspection enrollment cannot attach project
+Codex requires the native scout tool profile and pinned Morpheus Context from a
+private scratch directory. The admitted root provides a regular `morpheus.json`,
+and staging qualifies the installed Tantivy search runtime separately. The worker
+passes cancellation through graph preparation and reaps its private daemon.
+The inspection enrollment cannot attach project
 credentials or substitute for a write-enabled implementation route.
 See the [inspection enrollment contract](plugins/factory/README.md#enroll-a-read-only-graph-inspection-route).
 Source/fake-provider qualification is distinct from runtime adoption and live gateway proof.

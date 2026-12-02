@@ -1043,14 +1043,21 @@ worker configuration outside the checkout with:
 
 These are additive fields on an otherwise complete worker configuration. Omit
 `fleetCredentials`, `fleetWorkspace`, `fleetClaude` and `fleetManagerTriage` on this
-route. Install and qualify the existing Morpheus Context runtime for the same
-execution account. The worker verifies the admitted Git root and head, rejects
+route. Each enrolled revision must contain a regular `morpheus.json` at its root.
+Install the Morpheus CLI and its pinned Tantivy runtime for the same execution
+account. Qualify them on the staging executor through a pinned MCP search that
+returns a Tantivy citation, a cited read, and a Context coverage check for each
+Evo and Morpheus checkout. The worker verifies the admitted Git root and head, rejects
 out-of-tree tracked symlinks and local extras, builds a private per-admission
 graph, and verifies its indexed SHA before starting the model. The graph commands
 and native `scout` MCP share an owner-only `CBM_RUNTIME_DIR` under `/private/tmp`
-with a path short enough for macOS Unix sockets. Codex starts in scratch with
+with a path short enough for macOS Unix sockets. During preparation, Fleet owns
+the foreground Codebase Memory daemon. Cancellation stops the active preparation
+command, reaps that daemon, and removes the private runtime before the executor
+returns a prelaunch failure. Codex starts in scratch with
 shell, external apps, plugins, hooks and web search disabled. Both MCP servers
-are configured for the admitted checkout.
+are required and pinned to the admitted checkout. A missing or failed MCP server
+blocks the inspection turn.
 
 Before enabling a user-facing service, send a synthetic Git fixture through
 each project and check the exact revision, a positive graph finding, pinned

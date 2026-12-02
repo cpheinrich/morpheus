@@ -900,13 +900,16 @@ exec /usr/bin/git "$@"
   assert.deepEqual(await readdir(join(f.state, "unattended", ambiguous)), []);
 });
 
-async function exchange(f, job, protectedConfig = true, environment = {}) {
+async function exchange(f, job, protectedConfig = true, environment = {}, afterSend) {
   const child = spawn(process.execPath, [...(protectedConfig ? ["--import", f.preload] : []), executorScript, f.configPath, "app"], {
     env: { ...process.env, PATH: `${f.bin}:${process.env.PATH}`, FACTORY_HOME: f.state, FIXTURE_GATEWAY_KEY: "synthetic-key", ...environment }, stdio: ["pipe", "pipe", "inherit"],
   });
   child.stdin.write(JSON.stringify(job) + "\n");
   let stdout = ""; child.stdout.on("data", chunk => { stdout += chunk; });
-  assert.equal((await once(child, "close"))[0], 0);
+  const finished = once(child, "close");
+  try { await afterSend?.(child); }
+  catch (error) { child.stdin.end(); await finished; throw error; }
+  assert.equal((await finished)[0], 0);
   return JSON.parse(stdout).outcome;
 }
 
@@ -932,23 +935,57 @@ test("protected Fleet inspection runs Codex in scratch and reaps the runtime on 
     const checkout = { attemptId, mirror, ...comparison };
     assert.deepEqual(await exchange(f, { op: "prepare", source, checkout }), { prepared: true });
     const request = invocation(f, source, attemptId, { checkout });
-    const run = (job, env) => exchange(f, job, true, { HOME: home, ...env });
+    const run = (job, env, afterSend) => exchange(f, job, true, { HOME: home, ...env }, afterSend);
     const missing = await run(request);
     assert.equal(missing.terminationVerified, true);
     assert.equal(missing.invocation.launch, "never-launched");
     assert.match(missing.result.summary, /0\.10\.8 is missing/);
     const runtimeFile = join(f.root, "inspection-runtime");
+    const indexingFile = join(f.root, "inspection-indexing");
     const runtimePath = () => readFile(runtimeFile, "utf8");
     await writeFile(binary, `#!${process.execPath}
 const args = process.argv.slice(2).join(" ");
+const fs = require("node:fs");
+const pidFile = process.env.CBM_RUNTIME_DIR + "/pid";
 if (process.env.OPENAI_API_KEY || process.env.FIXTURE_GATEWAY_KEY || process.env.CBM_ALLOWED_ROOT !== process.cwd()) process.exit(9);
 if (args === "--version") {
-  require("node:fs").writeFileSync(${JSON.stringify(runtimeFile)}, process.env.CBM_RUNTIME_DIR);
+  fs.writeFileSync(${JSON.stringify(runtimeFile)}, process.env.CBM_RUNTIME_DIR);
   console.log("codebase-memory-mcp 0.10.8");
+}
+if (args === "--cbm-daemon-internal --cbm-daemon-permanent") {
+  fs.writeFileSync(pidFile + ".tmp", String(process.pid));
+  fs.renameSync(pidFile + ".tmp", pidFile);
+  setInterval(() => {}, 1000);
+}
+if (args === "daemon status") {
+  if (!fs.existsSync(pidFile)) process.exit(1);
+  console.log("  pid: " + fs.readFileSync(pidFile, "utf8"));
 }
 if (args.startsWith("cli --json list_projects")) console.log(JSON.stringify({structuredContent: {projects: [{name: "fixture", root_path: process.cwd()}]}}));
 if (args.startsWith("cli --json index_status")) console.log(JSON.stringify({structuredContent: {status: "ready", git: {head_sha: "${source.revision}"}}}));
+if (args.startsWith("cli --json index_repository") && !fs.existsSync(${JSON.stringify(indexingFile)})) {
+  fs.writeFileSync(${JSON.stringify(indexingFile)}, JSON.stringify([process.pid, Number(fs.readFileSync(pidFile))]));
+  process.on("SIGTERM", () => {});
+  setTimeout(() => process.exit(99), 5000);
+}
 `, { mode: 0o700 });
+    let canceledPids;
+    const cancelRequest = { ...request, admissionId: randomUUID() };
+    const canceled = await run(cancelRequest, {}, async child => {
+      for (let i = 0; i < 250; i++) {
+        const pending = await readFile(indexingFile, "utf8").catch(() => "");
+        if (pending.endsWith("]")) { canceledPids = JSON.parse(pending); break; }
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.equal(canceledPids?.length, 2);
+      child.stdin.end();
+    });
+    assert.equal(canceled.terminationVerified, true);
+    assert.equal(canceled.invocation.launch, "never-launched");
+    assert.equal(canceled.result.summary, "Worker canceled before guardian launch.");
+    for (const pid of canceledPids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    await assert.rejects(readdir(await runtimePath()), { code: "ENOENT" });
+    await assert.rejects(readFile(join(f.state, "unattended", cancelRequest.admissionId, "job.json")), { code: "ENOENT" });
     const prelaunch = await run({ ...request, admissionId: randomUUID() }, { FIXTURE_GATEWAY_KEY: "" });
     assert.equal(prelaunch.invocation.launch, "never-launched");
     assert.match(prelaunch.result.summary, /Gateway credential resolution failed/);
@@ -963,6 +1000,7 @@ assert.match(process.cwd(), /\\/inspection$/);
 assert.ok(argv.includes('sandbox_mode="read-only"'));
 assert.ok(argv.includes(${JSON.stringify(`mcp_servers.codebase_memory.cwd=${JSON.stringify(root)}`)}));
 assert.ok(argv.includes(${JSON.stringify(`mcp_servers.morpheus_context.cwd=${JSON.stringify(root)}`)}));
+assert.ok(argv.includes('mcp_servers.morpheus_context.required=true'));
 const fs = require("node:fs");
 const runtime = fs.readFileSync(${JSON.stringify(runtimeFile)}, "utf8");
 assert.equal(fs.statSync(runtime).mode & 0o777, 0o700);

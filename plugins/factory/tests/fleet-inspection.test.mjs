@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { codexArgs } from "../src/codex-exec.mjs";
 import { codexPermission } from "../src/config.mjs";
+import { requiredContextMcpArgs } from "../src/context-mcp.mjs";
 import { assertInspectionRoute, createInspectionRuntime, indexInspection, inspectionCodexArgs, inspectionProfile, prepareInspection } from "../src/fleet-inspection.mjs";
 import { enrolledSandbox, readWorkerConfig } from "../src/gateway-worker.mjs";
 
@@ -42,6 +43,13 @@ printf '%s\\n' "$*" >> "$CBM_CACHE_DIR/commands"
   [ "$PWD" = "$CBM_ALLOWED_ROOT" ] && [ -z "${'${OPENAI_API_KEY-}'}${'${CBM_PRIVATE_FIXTURE-}'}" ]
 case "$*" in
   --version) echo 'codebase-memory-mcp 0.10.8' ;;
+  '--cbm-daemon-internal --cbm-daemon-permanent')
+    echo "$$" > "$CBM_RUNTIME_DIR/pid.tmp"
+    mv "$CBM_RUNTIME_DIR/pid.tmp" "$CBM_RUNTIME_DIR/pid"
+    exec /bin/sleep 60 ;;
+  'daemon status')
+    [ -s "$CBM_RUNTIME_DIR/pid" ]
+    printf '  pid: %s\\n' "$(cat "$CBM_RUNTIME_DIR/pid")" ;;
   'cli --json list_projects --limit 2') printf '{"structuredContent":{"projects":[{"name":"fixture","root_path":"%s"}]}}\\n' "$PWD" ;;
   'cli --json index_status --project fixture --verbose') echo '{"structuredContent":{"status":"ready","git":{"head_sha":"${sha}"}}}' ;;
 esac
@@ -80,16 +88,31 @@ test("binds CBM CLI and scout to the same private runtime and cache in a sanitiz
   assert.equal(config.required, true);
   assert.deepEqual(config.enabled_tools, ["list_projects", "index_status", "check_index_coverage", "search_graph",
     "trace_path", "get_code_snippet", "get_architecture"]);
-  const calls = (await readFile(join(cache, "commands"), "utf8")).trim().split("\n");
+  const calls = (await readFile(join(cache, "commands"), "utf8")).trim().split("\n")
+    .filter(command => command !== "daemon status" && !command.startsWith("--cbm-daemon-internal"));
   assert.deepEqual(calls, ["--version", "config set auto_watch false", `cli --json index_repository --repo-path ${f.root} --mode full`,
     "cli --json list_projects --limit 2", "cli --json index_status --project fixture --verbose"]);
   await assert.rejects(indexInspection(f.binary, f.root, f.sha, f.directory, f.runtime, {}), { code: "EEXIST" });
-  const argv = codexArgs(null, { inspectionArgs: [...args, ...inspectionCodexArgs()] },
+  const argv = codexArgs(null, { inspectionArgs: [...requiredContextMcpArgs(f.root), ...args, ...inspectionCodexArgs()] },
     codexPermission("plan"), null, f.root);
   assert.ok(argv.includes(`mcp_servers.morpheus_context.cwd=${JSON.stringify(f.root)}`));
   assert.ok(argv.includes('mcp_servers.morpheus_context.env.MORPHEUS_CONTEXT_WORKTREE_PIN="1"'));
+  assert.ok(argv.includes("mcp_servers.morpheus_context.required=true"));
+  assert.equal(codexArgs(null, {}, codexPermission("plan"), null, f.root)
+    .includes("mcp_servers.morpheus_context.required=true"), false);
   for (const flag of ["--ignore-user-config", 'sandbox_mode="read-only"', 'approval_policy="never"', "shell_tool", "unified_exec", "hooks"])
     assert.ok(argv.includes(flag), flag);
+});
+
+test("inspection requires a regular manifest at the exact root", async t => {
+  const f = await cloneFixture(t);
+  const manifest = join(f.root, "morpheus.json");
+  await rm(manifest);
+  assert.throws(() => requiredContextMcpArgs(f.root), /requires a regular morpheus.json/);
+  await symlink("fixture.ts", manifest);
+  assert.throws(() => requiredContextMcpArgs(f.root), /requires a regular morpheus.json/);
+  const regular = codexArgs(null, {}, codexPermission("plan"), null, f.root);
+  assert.equal(regular.some(arg => arg.startsWith("mcp_servers.morpheus_context.")), false);
 });
 
 test("rejects stale Git, aliased roots, outside symlinks, ignored extras and stale graph metadata", async t => {
@@ -168,7 +191,8 @@ test("authentic 0.10.8 MCP returns only the admitted graph and refuses mutation 
   await toolError("search_graph", { project: "unrelated-project", name_pattern: "localInspectionMarker", format: "json" });
 });
 
-test("Codex advertises only inspection tools to a synthetic gateway", { skip: !native || !codex, timeout: 90_000 }, async t => {
+test("Codex advertises only inspection tools and refuses an unavailable required Context server",
+  { skip: !native || !codex, timeout: 90_000 }, async t => {
   const f = await cloneFixture(t);
   const args = await indexInspection(native, f.root, f.sha, f.directory, f.runtime, {});
   const scratch = join(f.directory, "scratch");
@@ -188,11 +212,16 @@ readline.createInterface({input: process.stdin}).on("line", line => {
   console.log(JSON.stringify({jsonrpc: "2.0", id, result}));
 });
 `, { mode: 0o700 });
+  const requests = [];
   const observed = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    if (req.url === "/v1/responses") observed.resolve(JSON.parse(Buffer.concat(chunks)));
+    if (req.url === "/v1/responses") {
+      const request = JSON.parse(Buffer.concat(chunks));
+      requests.push(request);
+      observed.resolve(request);
+    }
     res.writeHead(400, { "content-type": "application/json" }).end('{"error":{"message":"synthetic end of probe"}}');
   });
   server.listen(0, "127.0.0.1");
@@ -200,21 +229,30 @@ readline.createInterface({input: process.stdin}).on("line", line => {
   await once(server, "listening");
   const gateway = { baseUrl: `http://127.0.0.1:${server.address().port}` };
   const [, ...argv] = codexArgs(null, { model: "gpt-5.4", effort: "low",
-    inspectionArgs: [...args, ...inspectionCodexArgs()] }, codexPermission("plan"), gateway, f.root);
-  const child = spawn(codex, argv, { cwd: scratch, stdio: ["pipe", "pipe", "pipe"],
-    env: { HOME: scratch, CODEX_HOME: scratch, PATH: `${bin}:/usr/bin:/bin`, OPENAI_API_KEY: "synthetic-token" } });
-  t.after(() => { child.kill("SIGKILL"); });
-  child.stdin.end("Inspect the synthetic checkout.");
-  let errors = "";
-  child.stdout.resume();
-  child.stderr.on("data", chunk => { errors += chunk; });
-  const exit = once(child, "close");
-  const request = await Promise.race([observed.promise, exit.then(() => assert.fail(errors))]);
+    inspectionArgs: [...requiredContextMcpArgs(f.root), ...args, ...inspectionCodexArgs()] }, codexPermission("plan"), gateway, f.root);
+  const launch = () => {
+    const child = spawn(codex, argv, { cwd: scratch, stdio: ["pipe", "pipe", "pipe"],
+      env: { HOME: scratch, CODEX_HOME: scratch, PATH: `${bin}:/usr/bin:/bin`, OPENAI_API_KEY: "synthetic-token" } });
+    t.after(() => { child.kill("SIGKILL"); });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { output += chunk; });
+    child.stdin.end("Inspect the synthetic checkout.");
+    return { child, exit: once(child, "close").then(([code]) => ({ code, output })) };
+  };
+  const ready = launch();
+  const request = await Promise.race([observed.promise, ready.exit.then(({ output }) => assert.fail(output))]);
   const names = tools => tools.flatMap(tool => [tool.name ?? tool.type, ...names(tool.tools ?? [])]);
   const advertised = names(request.tools);
   assert.ok(advertised.some(name => name.endsWith("search_graph")), JSON.stringify(request.tools));
   assert.ok(advertised.some(name => name.endsWith("get_context_overview")), JSON.stringify(advertised));
   assert.deepEqual(advertised.filter(name => /shell|exec|apply_patch|web_search|spawn|browser|image|create_goal|update_goal/i.test(name)), []);
-  child.kill("SIGKILL");
-  await exit;
+  ready.child.kill("SIGKILL");
+  await ready.exit;
+  const before = requests.length;
+  await rm(join(bin, "morpheus"));
+  const failed = await launch().exit;
+  assert.equal(failed.code, 1, failed.output);
+  assert.match(failed.output, /morpheus_context/);
+  assert.equal(requests.length, before);
 });

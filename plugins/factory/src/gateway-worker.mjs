@@ -229,7 +229,7 @@ async function enrolledCredentials(config, fleet, resume) {
 }
 
 // Every step before the guardian spawn; `step.summary` names the phase a failure is reported as.
-async function prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone }, step) {
+async function prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone, signal }, step) {
   let sessionId = null;
   let sessionBinding = binding;
   let speed = config.speed;
@@ -248,7 +248,7 @@ async function prepareJob({ config, prompt, resume, admissionId, root, directory
   if (await enrolledCredentials(config, binding.fleet, Boolean(resume)))
     prompt += '\n\nUse the enrolled local companion only as needed for this project. Use `morpheus credentials list`, `morpheus credentials doctor`, or `morpheus credentials run -- <trusted-command>`. Never read secret files or print, copy, or record credential values.';
   const inspectionArgs = config.fleetInspection && [
-    ...await prepareInspection(config, binding.fleet.source, directory, step), ...inspectionCodexArgs(),
+    ...await prepareInspection(config, binding.fleet.source, directory, step, signal), ...inspectionCodexArgs(),
   ];
   const isolated = await gatewayEnv(config, root, sessionBinding, step);
   if (config.fleetInspection) {
@@ -379,10 +379,10 @@ export async function gatewayWorker(configPath, prompt, resume = null, admission
   try {
     let isolated;
     try {
-      isolated = await prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone }, step);
+      isolated = await prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone, signal }, step);
     } catch {
       // No guardian spawn has been attempted. Never persist raw resolver/OS errors.
-      return neverLaunched('preparation', step.summary);
+      return neverLaunched('preparation', signal?.aborted ? 'Worker canceled before guardian launch.' : step.summary);
     }
     if (signal?.aborted) return neverLaunched('preparation', 'Worker canceled before guardian launch.');
     guardianMayBeLive = true;

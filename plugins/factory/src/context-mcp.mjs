@@ -30,8 +30,17 @@ export function contextMcpArgs(cwd, worker) {
   if (worker === "claude") {
     return ["--mcp-config", JSON.stringify({ mcpServers: { [name]: server } })];
   }
+  return codexContextMcpArgs(root);
+}
+
+export function requiredContextMcpArgs(root) {
+  if (!hasManifest(root)) throw new Error("Inspection checkout requires a regular morpheus.json");
+  return codexContextMcpArgs(root, { required: true });
+}
+
+function codexContextMcpArgs(root, options) {
   const { command, args } = server;
-  return codexMcpArgs(name, { command, args, [`env.${pin}`]: server.env[pin], cwd: root });
+  return codexMcpArgs(name, { command, args, [`env.${pin}`]: server.env[pin], cwd: root, ...options });
 }
 
 export function codexMcpArgs(serverName, config) {
