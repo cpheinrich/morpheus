@@ -1,0 +1,260 @@
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+
+@testable import MorpheusScreenQA
+
+@MainActor
+@Suite struct ScreenQALiveTests {
+    private enum FixtureError: Error { case offline }
+
+    private func dashboard(count: Int, width: CGFloat = 390) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Projects").font(.largeTitle.bold())
+            Divider()
+            Label("Upcoming tasks", systemImage: "calendar").font(.headline)
+            HStack {
+                Text("New requests")
+                Spacer()
+                Text("\(count)").monospacedDigit()
+            }
+            HStack {
+                Text("Ready for review")
+                Spacer()
+                Text("12").monospacedDigit()
+            }
+            Spacer()
+            Label("Overview", systemImage: "square.grid.2x2").font(.footnote)
+        }
+        .padding(24)
+        .frame(width: width, height: 420, alignment: .topLeading)
+        .foregroundStyle(Color.black)
+        .background(.white)
+    }
+
+    private func canvas(_ count: Int) throws -> CGImage {
+        let renderer = ImageRenderer(content: dashboard(count: count))
+        renderer.scale = 2
+        renderer.isOpaque = true
+        return try #require(renderer.cgImage)
+    }
+
+    private func render(_ session: ScreenQALiveSession, name: String, width: CGFloat = 390) throws {
+        let renderer = ImageRenderer(content: VStack(spacing: 0) {
+            ScreenCommentToolbar(
+                theme: .standard, session: makeSession(), topInset: 0, isPlacing: false,
+                onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {}, live: session)
+            dashboard(count: 7, width: width)
+        }.frame(width: width).environment(\.colorScheme, .light))
+        renderer.scale = 2
+        Attachment.record(try #require(renderer.uiImage?.pngData()), named: "LiveQA-\(name).png")
+    }
+
+    private func waitFor(_ predicate: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !predicate(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        try #require(predicate(), sourceLocation: sourceLocation)
+    }
+
+    private var context: ScreenQALiveSession.CaptureContext {
+        .init(screenName: "Projects", size: CGSize(width: 390, height: 420), policy: .allow)
+    }
+
+    @Test func suppressesDuplicateButDetectsSmallTextChange() async throws {
+        let original = try canvas(7)
+        let repeated = try canvas(7)
+        let changed = try canvas(8)
+        let first = await ScreenQALiveImage.prepare(original, after: nil)
+        let prior = try #require(first)
+        #expect(await ScreenQALiveImage.prepare(repeated, after: prior.comparison) == nil)
+        let updated = await ScreenQALiveImage.prepare(changed, after: prior.comparison)
+        let jpeg = try #require(updated).jpeg
+        let image = try #require(UIImage(data: jpeg)?.cgImage)
+        #expect(CGSize(width: image.width, height: image.height) == CGSize(width: 780, height: 840))
+        #expect(jpeg.count <= ScreenQALiveImage.maximumBytes)
+    }
+
+    @Test func captureMasksBeforeEncodingAndRejectsInvalidRegions() async throws {
+        let fixture = UIImage(cgImage: try canvas(7))
+        let size = CGSize(width: 390, height: 844)
+        let fullWindow = CGRect(origin: .zero, size: size)
+        var draws = 0
+        func render(_ policy: ScreenQALiveCapture) -> CGImage? {
+            ScreenCommentCapture.renderLiveScreen(size: size, scale: 3, policy: policy) { rect in
+                draws += 1
+                fixture.draw(in: rect)
+                return true
+            }
+        }
+        #expect(render(.exclude) == nil)
+        #expect(render(.mask([fullWindow.insetBy(dx: -1, dy: -1)])) == nil)
+        #expect(draws == 0)
+        let masked = try #require(render(.mask([fullWindow])))
+        let unmasked = try #require(render(.allow))
+        #expect(max(masked.width, masked.height) == ScreenQALiveImage.maximumEdge)
+        let prepared = try #require(await ScreenQALiveImage.prepare(masked, after: nil))
+        #expect(prepared.jpeg.count <= ScreenQALiveImage.maximumBytes)
+        let decoded = try #require(UIImage(data: prepared.jpeg)?.cgImage)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let black = UIGraphicsImageRenderer(size: CGSize(width: decoded.width, height: decoded.height),
+                                            format: format).image { context in
+            context.cgContext.setFillColor(UIColor.black.cgColor)
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: decoded.width, height: decoded.height))
+        }
+        let blackImage = try #require(black.cgImage)
+        let expected = try #require(ScreenQALiveImage.Comparison(blackImage))
+        let redacted = try #require(ScreenQALiveImage.Comparison(decoded))
+        #expect(!redacted.differs(from: expected))
+        #expect(try #require(ScreenQALiveImage.Comparison(unmasked)).differs(from: expected))
+    }
+
+    @Test func keepsLatestFrameAndAcceptedBaselineAcrossUploadFailure() async throws {
+        let session = ScreenQALiveSession()
+        var image = try canvas(7)
+        let intermediate = try canvas(8)
+        let latest = try canvas(9)
+        let acceptedImage = image
+        var attempts: [ScreenQALiveFrame] = []
+        var sampleCount = 0
+        var releaseUpload: CheckedContinuation<Void, Never>?
+        var ended = false
+        let configuration = ScreenQALiveSessionConfiguration { _ in
+            ScreenQALiveTransport(send: { frame in
+                attempts.append(frame)
+                if attempts.count == 2 {
+                    await withCheckedContinuation { releaseUpload = $0 }
+                    throw FixtureError.offline
+                }
+            }, setMuted: { _, _ in }, end: { _ in ended = true })
+        }
+        session.start(accountID: "fixture", configuration: configuration,
+                      eligible: { true }, context: { context }, capture: { _ in sampleCount += 1; return image })
+        defer {
+            releaseUpload?.resume()
+            session.stop()
+        }
+        try await waitFor { attempts.count == 1 }
+        #expect(attempts.first?.event.sequence == 2)
+        image = intermediate
+        try await waitFor { releaseUpload != nil }
+
+        image = latest
+        let previousSampleCount = sampleCount
+        try await waitFor { sampleCount >= previousSampleCount + 2 }
+        image = acceptedImage
+        let changedSampleCount = sampleCount
+        try await waitFor { sampleCount == changedSampleCount + 1 }
+        releaseUpload?.resume()
+        releaseUpload = nil
+        try await waitFor { session.state == .reconnecting }
+        try await waitFor { sampleCount >= changedSampleCount + 3 }
+        #expect(attempts.count == 2, "a stale pending frame or a reset baseline would send a third frame")
+
+        image = latest
+        try await waitFor { attempts.count == 3 }
+        let expected = try #require(await ScreenQALiveImage.prepare(latest, after: nil)).jpeg
+        #expect(attempts.last?.jpeg == expected)
+        #expect(attempts[2].event.sequence > attempts[1].event.sequence)
+        #expect(attempts[1].event.elapsedMilliseconds >= attempts[0].event.elapsedMilliseconds + 990)
+        #expect(session.state == .live)
+        session.stop()
+        try await waitFor { ended && session.state == .ready }
+    }
+
+    @Test func connectionAndMuteFollowHostAndLosingEligibilityEndsOnce() async throws {
+        let session = ScreenQALiveSession()
+        let image = try canvas(7)
+        let (connection, updates) = AsyncStream<ScreenQALiveConnection>.makeStream()
+        var eligible = true
+        var start: ScreenQALiveStart?
+        var muted: [(Bool, ScreenQALiveEvent)] = []
+        var end: [ScreenQALiveEvent] = []
+        var frames: [ScreenQALiveFrame] = []
+        let configuration = ScreenQALiveSessionConfiguration { request in
+            start = request
+            return ScreenQALiveTransport(
+                connection: connection, send: { frames.append($0) },
+                setMuted: { muted.append(($0, $1)) }, end: { end.append($0) })
+        }
+        defer { session.stop(); updates.finish() }
+        try render(session, name: "ready")
+        session.start(accountID: "fixture", configuration: configuration, eligible: { eligible }, context: { context }) {
+            _ in image
+        }
+        #expect(session.state == .connecting)
+        try render(session, name: "connecting")
+        try await waitFor { session.state == .live && frames.count == 1 }
+        try render(session, name: "live", width: 320)
+        #expect(start?.accountID == "fixture")
+        #expect(start?.event.sequence == 1)
+        #expect(frames[0].event.sequence == 2)
+        let started = try #require(start).event.capturedAt
+        #expect(frames[0].event.capturedAt >= started)
+        session.toggleMute()
+        try await waitFor { session.isMuted }
+        #expect(muted.map(\.0) == [true])
+        updates.yield(.reconnecting)
+        try await waitFor { session.state == .reconnecting }
+        try render(session, name: "reconnecting", width: 320)
+        updates.yield(.live)
+        try await waitFor { session.state == .live }
+        eligible = false
+        try await waitFor { session.state == .ready }
+        session.stop()
+        #expect(end.count == 1)
+        #expect(end[0].sequence > muted[0].1.sequence)
+        #expect(frames.count == 1)
+        #expect(!session.isMuted)
+    }
+
+    @Test func lateStartEndsOnCancellationAndFailedStartCanRetry() async throws {
+        let session = ScreenQALiveSession()
+        var resume: CheckedContinuation<Void, Never>?
+        var starts = 0
+        var ends = 0
+        var captures = 0
+        let configuration = ScreenQALiveSessionConfiguration { _ in
+            starts += 1
+            if starts == 1 { throw FixtureError.offline }
+            await withCheckedContinuation { resume = $0 }
+            return ScreenQALiveTransport(send: { _ in }, setMuted: { _, _ in }, end: { _ in ends += 1 })
+        }
+        defer { resume?.resume(); session.stop() }
+        let capture: (ScreenQALiveSession.CaptureContext) -> CGImage? = { _ in captures += 1; return nil }
+        session.start(accountID: "fixture", configuration: configuration,
+                      eligible: { true }, context: { context }, capture: capture)
+        try await waitFor { session.state == .error }
+        try render(session, name: "error")
+        session.start(accountID: "fixture", configuration: configuration,
+                      eligible: { true }, context: { context }, capture: capture)
+        try await waitFor { resume != nil }
+        session.stop()
+        #expect(session.state == .stopping)
+        try render(session, name: "stopping")
+        resume?.resume()
+        resume = nil
+        try await waitFor { session.state == .ready }
+        #expect(starts == 2)
+        #expect(ends == 1)
+        #expect(captures == 0)
+    }
+
+    @Test func defaultConfigurationKeepsLiveQAOptIn() {
+        let configuration = ScreenQAConfiguration(
+            appName: "Fixture", accountID: "fixture", isAvailable: true, isForeground: true,
+            showsLauncher: true, screenName: "Projects", accessExplanation: "Unavailable",
+            send: { _, _, _, _, _, _ in })
+        let controller = ScreenQAController(session: makeSession())
+        controller.configuration = configuration
+        controller.session.useAccount("fixture")
+        controller.session.activate()
+        controller.startLive()
+        #expect(configuration.liveSession == nil)
+        #expect(controller.session.isActive)
+        #expect(controller.live.state == .ready)
+    }
+}

@@ -113,6 +113,65 @@ resolve dependencies with the app's toolchain, and commit the resulting `Package
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
 
+### Live Screen QA
+
+Pass `liveSession: ScreenQALiveSessionConfiguration(...)` to `ScreenQAConfiguration` to offer a
+phone button in the active QA toolbar. `liveSession` defaults to `nil`. Set `isAvailable` on the
+live configuration from current host eligibility. Rebuild `ScreenQAConfiguration` as the account,
+route, foreground, or eligibility changes. Keep `ScreenQAHost` mounted above the navigation stack
+so the call can continue across screens. Existing pin, Review, and Send All actions remain in the
+toolbar. Screen sampling pauses while placing a pin or showing the QA editor, Review, or exit prompt.
+
+```swift
+let liveQA = ScreenQALiveSessionConfiguration(
+    isAvailable: mayStartLiveQA,
+    capture: { screenName, _ in screenName == "Account" ? .exclude : .allow },
+    start: { request in
+        let call = try await service.connect(id: request.id, accountID: request.accountID, event: request.event)
+        return ScreenQALiveTransport(
+            connection: call.connectionUpdates,
+            send: { frame in try await call.send(frame) },
+            setMuted: { muted, event in try await call.setMuted(muted, event: event) },
+            end: { event in await call.end(event: event) })
+    })
+```
+
+`service` and `call` in this example belong to the host. The shared package handles the UI,
+capture, and lifecycle. The host handles authorization, permissions, audio, diagnostics, transport,
+and storage. Scene deactivation cancels a connecting call or ends an active call, including when
+iOS presents a microphone permission or authentication prompt. Ask for microphone permission and
+complete any authentication prompts before `start`. Keep `isAvailable` false until microphone
+permission is granted and the host is ready to connect without a prompt. `start` receives a
+package-generated UUID and the active account ID. Return a transport
+when the call is ready, initially unmuted, or throw. A throwing start cleans up any resources it
+opened. If cancellation races with a successful start, the package ends the returned transport
+without starting capture. An optional connection stream reports `.reconnecting` while the host
+reconnects, `.live` on recovery, and `.failed` for a terminal failure. An absent stream or a stream
+that simply finishes leaves the last connection state in effect.
+
+`setMuted` returns when the microphone is in the requested state. An error ends the call and offers
+retry. `end` is called once per returned transport on user stop, QA mode exit, account change,
+loss of eligibility, scene deactivation, removal of the host, or terminal failure. The host should
+stop audio and fence late sends or mute completions at the start of `end`. These operations can
+overlap during cancellation, and an account switch can happen before cleanup completes.
+
+The capture policy runs on the main actor with the current `screenName` and window size in points.
+`.exclude` skips capture for that route, `.mask([CGRect])` fills those top-left-origin window
+rectangles with opaque black before comparison or encoding, and `.allow` captures the window.
+Invalid masks skip the frame. Include every sensitive region or exclude the route. The source is
+the foreground host window, with QA chrome housed in a separate window. It samples at 2 Hz and
+offers the first successful render immediately. Subsequent material changes begin uploads at least
+one second apart. One in-flight upload and one latest pending frame bound backpressure. Throw from
+`send` when the receiver has not accepted the frame. The next eligible sample compares against the
+last successful frame, and a later successful send restores the Live status.
+
+`ScreenQALiveFrame` contains JPEG bytes, pixel width and height, and a `ScreenQALiveEvent`. The JPEG
+has a 1,024-pixel longest-edge limit and a 350,000-byte limit. Start, frames, mute, and end carry
+the same event fields. Serialize `capturedAt` (`Date`) as a UTC instant, for example ISO 8601 with
+`Z`. `elapsedMilliseconds` is monotonic from the start request. `sequence` starts at 1 and records
+event creation order per session. Suppressed or replaced captures can leave gaps, and async mute
+and frame delivery can arrive out of sequence. Use the session UUID and sequence as the event key.
+
 A behavior change that more than one app would share is made here, not in the app: claim a
 Morpheus roadmap item and open a pull request, or, without write access, file a sanitized issue and
 link it from the app's item. The app updates its pin after a tagged release contains the change.

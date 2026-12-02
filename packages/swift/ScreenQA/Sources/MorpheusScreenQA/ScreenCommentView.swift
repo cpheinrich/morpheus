@@ -13,12 +13,55 @@ public enum ScreenCommentCapture {
     }
 
     @MainActor public static var appWindow: UIWindow? {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
+        appWindow(in: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene })
+    }
+
+    @MainActor static func appWindow(in scene: UIWindowScene) -> UIWindow? { appWindow(in: [scene]) }
+
+    @MainActor private static func appWindow(in scenes: [UIWindowScene]) -> UIWindow? {
+        let windows = scenes
             .filter { $0.activationState == .foregroundActive }
             .flatMap(\.windows)
             .filter { !($0 is ScreenCommentHeaderWindow) && !$0.isHidden && $0.windowLevel == .normal }
         return windows.first(where: \.isKeyWindow) ?? windows.first
+    }
+
+    @MainActor static func liveScreen(in window: UIWindow, policy: ScreenQALiveCapture) -> CGImage? {
+        renderLiveScreen(size: window.bounds.size, scale: window.screen.scale, policy: policy) { canvas in
+            window.drawHierarchy(in: canvas, afterScreenUpdates: false)
+        }
+    }
+
+    @MainActor static func renderLiveScreen(
+        size: CGSize, scale: CGFloat, policy: ScreenQALiveCapture, draw: (CGRect) -> Bool
+    ) -> CGImage? {
+        let longest = max(size.width, size.height)
+        guard policy != .exclude, size.width >= 1, size.height >= 1, longest.isFinite else { return nil }
+        let canvas = CGRect(origin: .zero, size: size)
+        let masks: [CGRect]
+        if case .mask(let regions) = policy {
+            guard regions.allSatisfy({ !$0.isNull && !$0.isInfinite && !$0.isEmpty && canvas.contains($0) })
+            else { return nil }
+            masks = regions
+        } else {
+            masks = []
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.preferredRange = .standard
+        format.scale = min(scale, CGFloat(ScreenQALiveImage.maximumEdge) / longest)
+        var rendered = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            rendered = draw(canvas)
+            context.cgContext.setFillColor(UIColor.black.cgColor)
+            let scale = format.scale
+            for region in masks {
+                let pixels = region.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+                context.cgContext.fill(pixels.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)))
+            }
+        }.cgImage
+        guard rendered, let image, max(image.width, image.height) <= ScreenQALiveImage.maximumEdge else { return nil }
+        return image
     }
 
     @MainActor public static func currentScreen() -> UIImage? {
@@ -85,35 +128,56 @@ struct ScreenCommentToolbar: View {
     let onReview: () -> Void
     let onSend: () -> Void
     let onExit: () -> Void
+    var live: ScreenQALiveSession? = nil
+    var onStartLive: () -> Void = {}
+
+    private var layout: (
+        spacing: CGFloat, inset: CGFloat, reviewWidth: CGFloat?, sendWidth: CGFloat?, exitWidth: CGFloat?,
+        lineLimit: Int?, minimumScale: CGFloat
+    ) {
+        live == nil ? (7.5, 10.5, nil, nil, nil, nil, 1) : (5, 7, 56, 45, 28, 1, 0.7)
+    }
+
+    private var reviewButton: some View {
+        Button(action: onReview) {
+            HStack(spacing: 5) {
+                Text("Review \(session.records.count)")
+                if live == nil && session.hasUnansweredQuestion { questionIndicator }
+            }
+        }
+        .frame(minWidth: layout.reviewWidth, maxWidth: .infinity, minHeight: 31.5)
+        .foregroundStyle(Color(uiColor: Self.pillForeground))
+        .background(Color(uiColor: Self.pillBackground), in: Capsule())
+        .overlay(alignment: .topTrailing) {
+            if live != nil && session.hasUnansweredQuestion {
+                questionIndicator.padding(3).allowsHitTesting(false)
+            }
+        }
+        .accessibilityIdentifier("reviewScreenComments")
+    }
+
+    private var questionIndicator: some View { Circle().fill(Color.orange).frame(width: 7, height: 7) }
 
     var body: some View {
-        HStack(spacing: 7.5) {
-            Button(action: onReview) {
-                HStack(spacing: 5) {
-                    Text("Review \(session.records.count)")
-                    if session.hasUnansweredQuestion {
-                        Circle().fill(Color.orange).frame(width: 7, height: 7)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 31.5)
-            .foregroundStyle(Color(uiColor: Self.pillForeground))
-            .background(Color(uiColor: Self.pillBackground), in: Capsule())
-            .accessibilityIdentifier("reviewScreenComments")
+        HStack(spacing: layout.spacing) {
+            reviewButton
             Button("Send All", action: onSend)
                 .fontWeight(.semibold)
-                .frame(maxWidth: .infinity, minHeight: 31.5)
+                .frame(minWidth: layout.sendWidth, maxWidth: .infinity, minHeight: 31.5)
                 .foregroundStyle(theme.onPrimary)
                 .background(theme.primary, in: Capsule())
                 .disabled(session.records.isEmpty || session.isUploading)
                 .opacity(session.records.isEmpty ? 0.55 : 1)
                 .accessibilityIdentifier("sendScreenCommentsFromHeader")
             Button("Exit", action: onExit)
-                .frame(maxWidth: .infinity, minHeight: 31.5)
+                .frame(minWidth: layout.exitWidth, maxWidth: .infinity, minHeight: 31.5)
                 .foregroundStyle(Color(uiColor: Self.pillForeground))
                 .background(Color(uiColor: Self.pillBackground), in: Capsule())
                 .disabled(session.isUploading)
                 .accessibilityIdentifier("closeScreenComments")
+            if let live {
+                ScreenQALiveControls(session: live, onStart: onStartLive)
+            }
             Button(action: isPlacing ? onCancelPlacement : onAdd) {
                 Image(systemName: isPlacing ? "xmark" : "plus")
                     .font(.system(size: 16.5, weight: .heavy))
@@ -127,8 +191,10 @@ struct ScreenCommentToolbar: View {
             .accessibilityIdentifier(isPlacing ? "cancelScreenCommentPlacement" : "addScreenComment")
         }
         .font(.caption.weight(.semibold))
+        .lineLimit(layout.lineLimit)
+        .minimumScaleFactor(layout.minimumScale)
         .foregroundStyle(theme.primary)
-        .padding(.horizontal, 10.5)
+        .padding(.horizontal, layout.inset)
         .padding(.top, topInset)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity)
@@ -208,6 +274,8 @@ struct ScreenCommentLauncherOverlay: View {
 
 struct ScreenCommentOverlay: View {
     let configuration: ScreenQAConfiguration
+    var live: ScreenQALiveSession? = nil
+    var onStartLive: () -> Void = {}
     @ObservedObject var session: ScreenCommentSession
     let tab: String
     let topInset: CGFloat
@@ -241,7 +309,7 @@ struct ScreenCommentOverlay: View {
                 ScreenCommentToolbar(
                     theme: configuration.theme, session: session, topInset: topInset, isPlacing: isPlacing,
                     onAdd: onAdd, onCancelPlacement: onCancelPlacement,
-                    onReview: onReview, onSend: onSend, onExit: onExit)
+                    onReview: onReview, onSend: onSend, onExit: onExit, live: live, onStartLive: onStartLive)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
