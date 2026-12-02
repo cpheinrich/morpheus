@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { managerProfile } from "./fleet-manager-triage.mjs";
+import { inspectionProfile } from "./fleet-inspection.mjs";
 
 export const fleetDiagnostic = z.enum(["source_fetch_failed", "checkout_failed", "executor_invocation_failed", "workspace_policy_mismatch", "deadline_reached"]);
 
@@ -16,7 +17,7 @@ export const invocationReceipt = z.discriminatedUnion("launch", [
   z.object({
     launch: z.literal("session"), admissionId: z.uuid(), sessionId: z.uuid(),
     timing: timing.optional(),
-    profile: z.literal(managerProfile).optional(),
+    profile: z.enum([managerProfile, inspectionProfile]).optional(),
   }),
   z.object({ launch: z.literal("never-launched"), admissionId: z.uuid().nullable(), sessionId: z.null() }),
   z.object({ launch: z.literal("unknown"), admissionId: z.uuid(), sessionId: z.null() }),

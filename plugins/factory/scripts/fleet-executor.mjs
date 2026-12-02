@@ -13,6 +13,7 @@ import { invocationFromWorker, notLaunched } from "../src/fleet-receipt.mjs";
 import { gitEnv } from "../src/workspace.mjs";
 import { inputManifest, maxInputTotal } from "../src/fleet-inputs.mjs";
 import { managerDecision, managerProfile } from "../src/fleet-manager-triage.mjs";
+import { assertInspectionRoute, inspectionProfile } from "../src/fleet-inspection.mjs";
 
 const [configPath, project] = process.argv.slice(2);
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -33,6 +34,7 @@ async function prepare({ task, admissionId, resume, prompt, gatewayBaseUrl, chec
   const { gateway } = fleetWorkerRoute(config, task.selection);
   const claude = gateway.provider === "claude";
   assertManagerRoute(config, task.source, gateway.provider, resume, inputs);
+  assertInspectionRoute(config, task.source, gateway.provider, resume, inputs);
   if (task.source.project !== project || gatewayBaseUrl?.replace(/\/+$/, "") !== gateway.baseUrl ||
       (claude && !checkout) ||
       !uuid.test(admissionId) || !await enrolledSandbox(config, task.source))
@@ -45,6 +47,12 @@ async function prepare({ task, admissionId, resume, prompt, gatewayBaseUrl, chec
       (!resume && Object.values(paths ?? { primary: cwd }).some(path => git(path, "status", "--porcelain"))))
     throw new Error("Studio checkout does not match this admission");
   if (config.fleetManagerTriage) return { handoff: prompt, checkout: cwd, claudeGateway: gateway.baseUrl };
+  if (config.fleetInspection) return { checkout: cwd, inspection: true,
+    handoff: `${prompt}\n\nInspect the exact admitted Git SHA ${task.source.revision} using the read-only Codebase Memory and pinned Morpheus Context tools. Report relevant paths and coverage gaps in the structured summary. Return findings as text.` };
+  return prepareArtifacts(config, { cwd, paths, checkout, prompt, admissionId, claude, gateway });
+}
+
+async function prepareArtifacts(config, { cwd, paths, checkout, prompt, admissionId, claude, gateway }) {
   const outputDir = join(cwd, `.factory-artifacts-${admissionId}`);
   await mkdir(outputDir, { mode: 0o700 });
   const handoff = `${prompt}${paths ? `\n\nAuthorized workspace checkouts: ${JSON.stringify(paths)}. Comparison refs are pinned in each checkout. Use morpheus credentials run -- <trusted-command> only for declared companions; keep all repositories on their normal review, CI and release path.` : ""}\n\nFor output artifacts, write files directly in ${outputDir}. Include each file in the final evidence array as artifact:<filename>. Use flat filenames and select at most ${maxOutputArtifacts} files, including the primary deliverable and any required handoff. Use any remaining slots for optional evidence. Each file must be at most 8 MiB. Before a long operation, atomically write checkpoint.json there as a JSON array of at most ${maxOutputArtifacts} completed artifact filenames to return if the invocation reaches its deadline. The checkpoint manifest itself does not belong in that array.`;
@@ -78,7 +86,7 @@ async function execute(job) {
       (job.checkout && job.binding?.attemptId !== job.checkout.attemptId))
     return { terminationVerified: true, invocation: notLaunched(admissionId), diagnosticCode: "workspace_policy_mismatch", result: { outcome: "failed" } };
   const binding = { ...job.binding,
-    ...(prepared.claudeGateway || prepared.credentialEnrollment ? { source: job.task.source } : {}),
+    ...(prepared.claudeGateway || prepared.credentialEnrollment || prepared.inspection ? { source: job.task.source } : {}),
     ...(prepared.claudeGateway ? { gatewayBaseUrl: prepared.claudeGateway } : {}),
     ...(prepared.credentialEnrollment ? { credentialEnrollment: prepared.credentialEnrollment } : {}) };
   const inputs = job.inputs;
@@ -96,7 +104,10 @@ async function publishInvocation(outputDir, outcome) {
   if (outcome.binding?.profile === managerProfile) return scopedResult(outcome, invocation);
   const deadline = outcome.diagnosticCode === "deadline_reached";
   const result = deadline ? { outcome: "failed" } : outcome.result;
-  const artifactError = outcome.terminationVerified ? await emitArtifacts(outputDir, result, deadline) : null;
+  if (outcome.binding?.profile === inspectionProfile && !deadline && result)
+    return { terminationVerified: outcome.terminationVerified, sessionId: outcome.sessionId, invocation,
+      result: { ...result, evidence: [] } };
+  const artifactError = outcome.terminationVerified && outputDir ? await emitArtifacts(outputDir, result, deadline) : null;
   if (!deadline && artifactError)
     return { terminationVerified: true, invocation, ...artifactFailure(artifactError) };
   return { terminationVerified: outcome.terminationVerified, sessionId: outcome.sessionId, invocation, result,
@@ -145,13 +156,18 @@ async function recoverCompleted(job, observed, proof) {
   const fleet = observed.binding.fleet;
   const admitted = fleet?.source;
   if (admitted && (source.project !== admitted.project || source.revision !== admitted.revision ||
-      source.checkout !== admitted.checkout || JSON.stringify(source.workspace) !== JSON.stringify(admitted.workspace))) return proof;
+      source.checkout !== admitted.checkout || source.profile !== admitted.profile ||
+      JSON.stringify(source.workspace) !== JSON.stringify(admitted.workspace))) return proof;
   const config = await readWorkerConfig(configPath);
   if (credentialEnrollment(config) !== fleet?.credentialEnrollment) return proof;
   if (observed.binding?.profile === managerProfile)
     return config.fleetManagerTriage ? { ...proof, ...scopedResult(observed, proof.invocation) } : proof;
   const { cwd } = await executionCheckout(config, source, checkout);
   if (observed.binding.cwd !== cwd) return proof;
+  if (observed.binding.profile === inspectionProfile) {
+    assertInspectionRoute(config, source, "codex");
+    return { ...proof, result: { ...observed.result, evidence: [] } };
+  }
   if (config.fleetCredentials) await checkoutSingleProjectCredentials(cwd, source, config.fleetCredentials, true);
   const artifactError = await emitArtifacts(join(cwd, `.factory-artifacts-${job.admissionId}`), observed.result, false);
   if (artifactError === artifactCountFailure) return { ...proof, ...artifactFailure(artifactError) };
@@ -165,6 +181,7 @@ async function dispatch(value) {
     if (job.source?.project !== project || job.source?.checkout !== "git") return { prepared: false };
     const config = await readWorkerConfig(configPath);
     assertManagerRoute(config, job.source, "claude");
+    assertInspectionRoute(config, job.source, "codex");
     if (job.source.workspace)
       await checkoutWorkspace(config.cwd, config.fleetWorkspace, job.source.workspace, job.checkout?.attemptId, config.sandbox);
     else {

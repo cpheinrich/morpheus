@@ -3687,6 +3687,14 @@ that depend on host services unavailable inside the Codex sandbox. The worker st
 runs as its dedicated non-root OS account with a private home. Fleet accepts this
 mode only from a root-managed config that the worker cannot replace or edit.
 Its working checkout, resource admission and downstream review stay separate.
+Fleet also offers a dedicated, operator-enrolled read-only Codex inspection
+profile for one Git repository per task. Its exclusive controller and slot
+admit text-only findings, and its protected worker pins Codebase Memory to the
+exact canonical checkout and verified Git revision in a private admission cache.
+Codex uses the native scout tool profile and pinned Morpheus Context from a
+private scratch directory. The inspection enrollment cannot attach project
+credentials or substitute for a write-enabled implementation route.
+See the [inspection enrollment contract](plugins/factory/README.md#enroll-a-read-only-graph-inspection-route).
 Source/fake-provider qualification is distinct from runtime adoption and live gateway proof.
 The guardian retains UTC invocation bounds and monotonic duration through owned cleanup.
 Verified terminal results with a native session expose that optional runner timing through

@@ -21,6 +21,7 @@ import { projectRun, dispatchFleet } from "../scripts/fleet-delegate.mjs";
 import { checkoutWorkspace } from "../src/fleet-workspace-checkout.mjs";
 import { fetchStudioRevision, fetchWorkspaceRevision } from "../src/fleet-source.mjs";
 import { managerProfile, managerProject } from "../src/fleet-manager-triage.mjs";
+import { inspectionProfile } from "../src/fleet-inspection.mjs";
 import { observeFactory } from "../src/host/reporting/factory.mjs";
 
 const git = (cwd, ...args) => execFileSync("/usr/bin/git", ["-C", cwd, ...args], {
@@ -28,7 +29,7 @@ const git = (cwd, ...args) => execFileSync("/usr/bin/git", ["-C", cwd, ...args],
 }).trim();
 const executorScript = fileURLToPath(new URL("../scripts/fleet-executor.mjs", import.meta.url));
 
-async function fixture(t) {
+async function fixture(t, { contextManifest = false } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "factory-workspace-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const mirrors = {}, revisions = {}, repositories = [];
@@ -45,6 +46,7 @@ async function fixture(t) {
     if (project === "app") {
       await mkdir(join(upstream, ".morpheus"));
       await writeFile(join(upstream, ".morpheus", "credentials.json"), pointer);
+      if (contextManifest) await writeFile(join(upstream, "morpheus.json"), "{}");
     }
     git(upstream, "add", "."); git(upstream, "commit", "-qm", "Published");
     revisions[project] = git(upstream, "rev-parse", "HEAD");
@@ -80,7 +82,7 @@ import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, relative } from 'node:path';
 const config=${JSON.stringify(configPath)}, wrapper=${JSON.stringify(join(companion, "bin", "credentials"))};
-const protectedPath = path => [config, wrapper, ${JSON.stringify(join(companion, ".git"))}].some(file => { const rel=relative(path,file); return rel==='' || (!rel.startsWith('..') && !rel.startsWith('/')); });
+const protectedPath = path => [config, wrapper, ${JSON.stringify(join(operator, "cbm"))}, ${JSON.stringify(join(companion, ".git"))}].some(file => { const rel=relative(path,file); return rel==='' || (!rel.startsWith('..') && !rel.startsWith('/')); });
 const { stat, access }=fs;
 fs.stat=async(path,...args)=>{const info=await stat(path,...args);if(typeof path==='string'&&protectedPath(path)){info.uid=0;info.mode &= ~0o022; if(path===config)info.mode=(info.mode&~0o777)|0o640;}return info;};
 fs.access=async(path,mode)=>{if(mode===2&&path===wrapper&&process.env.WRAPPER_WRITABLE==='1')return;if(mode===2&&typeof path==='string'&&protectedPath(path))throw Object.assign(new Error('fixture denied'),{code:'EACCES'});return access(path,mode);};
@@ -207,6 +209,44 @@ test("scoped controllers can use their own projects and cannot read or cancel an
   assert.equal((await api.call("cancel", input, "library-owner")).status, 404);
   assert.equal((await api.call("get", { ...input, rootId: "another-root" }, "app-owner")).status, 404);
   assert.equal((await api.call("get", input, "app-owner")).value.task.state, "TASK_STATE_SUBMITTED");
+});
+
+test("inspection admits only its dedicated controller and slot and settles only a scout text result", async t => {
+  const f = await fixture(t), api = await service(t, f, {}, true);
+  const project = "app-inspection";
+  api.config.projects[project] = { ...api.config.projects.app, workspace: undefined,
+    workspaceKey: project, eligibleSlots: ["inspect-slot"], inspectionController: "inspector" };
+  api.config.users.inspector = { role: "controller", projects: [project] };
+  api.config.users.runner = { role: "worker", hostId: "inspect-host", slotId: "inspect-slot" };
+  api.config.users.controller.projects.push(project);
+  api.db.docs.set("factorySlots/inspect-slot", { hostId: "inspect-host", capacity: 1, available: true, observedAt: 100 });
+  const request = { project, provider: "codex", revision: f.revisions.app, messageId: "fixture-inspection", text: "fixture" };
+  assert.equal((await api.call("submit", request)).status, 403);
+  assert.equal((await api.call("submit", { ...request, provider: "claude" }, "inspector")).status, 403);
+  api.config.users.inspector.projects.push("app");
+  assert.equal((await api.call("submit", request, "inspector")).status, 403);
+  api.config.users.inspector.projects.pop();
+  api.config.projects.app.eligibleSlots = ["inspect-slot"];
+  assert.equal((await api.call("submit", request, "inspector")).status, 403);
+  api.config.projects.app.eligibleSlots = ["slot"];
+  const submitted = await api.call("submit", request, "inspector");
+  assert.equal(submitted.status, 200);
+  assert.deepEqual(submitted.value.task.source, { project, revision: f.revisions.app, checkout: "git", profile: inspectionProfile });
+  const taskId = submitted.value.task.id;
+  const attemptId = randomUUID();
+  const attempt = { taskId, attemptId };
+  assert.equal((await api.call("claim", attempt, "runner")).value.attempt.id, attemptId);
+  assert.equal((await api.call("upload", { ...attempt, name: "fixture.txt", type: "text/plain", bytes: "Zml4dHVyZQ==" }, "runner")).status, 403);
+  const admissionId = randomUUID();
+  const invocation = { launch: "session", admissionId, sessionId: randomUUID() };
+  const finish = { ...attempt, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId,
+    result: { summary: "fixture graph result" } };
+  assert.equal((await api.call("finish", { ...finish, invocation }, "runner")).status, 400);
+  const completed = await api.call("finish", { ...finish, invocation: { ...invocation, profile: inspectionProfile } }, "runner");
+  assert.deepEqual(completed.value, { settled: true });
+  const snapshot = await api.call("get", { taskId }, "inspector");
+  assert.equal(snapshot.value.task.result.summary, "fixture graph result");
+  assert.equal(snapshot.value.receipt.profile, inspectionProfile);
 });
 
 test("Manager controller replays one dedicated task and reads its scoped receipt and exact stored artifact", async t => {
@@ -875,6 +915,59 @@ function invocation(f, source, attemptId, extra = {}) {
     binding: { taskId: randomUUID(), attemptId, workspace: source.workspace }, checkout: { attemptId },
     gatewayBaseUrl: f.config.gateway.baseUrl, admissionId: randomUUID(), prompt: "Synthetic qualification", ...extra };
 }
+
+test("protected Fleet inspection invokes Codex in scratch and proves a missing graph binary never launched",
+  { skip: process.platform !== "darwin" || process.getuid() === 0 }, async t => {
+    const f = await fixture(t, { contextManifest: true });
+    const binary = join(dirname(f.configPath), "cbm");
+    const home = join(f.root, "isolated-home");
+    await mkdir(home, { mode: 0o700 });
+    const config = { ...f.config, sandbox: "read-only", fleetInspection: { project: "app", binary } };
+    delete config.fleetWorkspace;
+    await writeFile(f.configPath, JSON.stringify(config));
+    const source = { project: "app", checkout: "git", revision: f.revisions.app, profile: inspectionProfile };
+    const mirror = f.mirrors.app;
+    const comparison = await fetchStudioRevision(mirror, source.revision);
+    const attemptId = randomUUID();
+    const checkout = { attemptId, mirror, ...comparison };
+    assert.deepEqual(await exchange(f, { op: "prepare", source, checkout }), { prepared: true });
+    const request = invocation(f, source, attemptId, { checkout });
+    const run = job => exchange(f, job, true, { HOME: home });
+    const missing = await run(request);
+    assert.equal(missing.terminationVerified, true);
+    assert.equal(missing.invocation.launch, "never-launched");
+    assert.match(missing.result.summary, /0\.10\.8 is missing/);
+    await writeFile(binary, `#!${process.execPath}
+const args = process.argv.slice(2).join(" ");
+if (process.env.OPENAI_API_KEY || process.env.FIXTURE_GATEWAY_KEY || process.env.CBM_ALLOWED_ROOT !== process.cwd()) process.exit(9);
+if (args === "--version") console.log("codebase-memory-mcp 0.10.8");
+if (args.startsWith("cli --json list_projects")) console.log(JSON.stringify({structuredContent: {projects: [{name: "fixture", root_path: process.cwd()}]}}));
+if (args.startsWith("cli --json index_status")) console.log(JSON.stringify({structuredContent: {status: "ready", git: {head_sha: "${source.revision}"}}}));
+`, { mode: 0o700 });
+    const root = join(f.cwd, attemptId);
+    await writeFile(join(f.bin, "codex"), `#!${process.execPath}
+const assert = require("node:assert/strict");
+const argv = process.argv.slice(2);
+assert.match(process.cwd(), /\\/inspection$/);
+assert.ok(argv.includes('sandbox_mode="read-only"'));
+assert.ok(argv.includes(${JSON.stringify(`mcp_servers.codebase_memory.cwd=${JSON.stringify(root)}`)}));
+assert.ok(argv.includes(${JSON.stringify(`mcp_servers.morpheus_context.cwd=${JSON.stringify(root)}`)}));
+process.stdin.resume();
+process.stdin.on("end", () => {
+  console.log(JSON.stringify({type: "thread.started", thread_id: "${f.session}"}));
+  console.log(JSON.stringify({type: "item.completed", item: {type: "agent_message", text: JSON.stringify({outcome: "completed", summary: "fixture graph", evidence: ["artifact:ignored"], question: ""})}}));
+  console.log(JSON.stringify({type: "turn.completed"}));
+});
+`, { mode: 0o700 });
+    const retry = { ...request, admissionId: randomUUID() };
+    const complete = await run(retry);
+    assert.equal(complete.invocation?.profile, inspectionProfile, JSON.stringify(complete));
+    assert.deepEqual(complete.result, { outcome: "completed", summary: "fixture graph", evidence: [], question: "" });
+    const replay = await run({ op: "recover", admissionId: retry.admissionId, binding: retry.binding, recovery: { source, checkout } });
+    assert.deepEqual(replay.result, complete.result);
+    assert.equal(replay.invocation.sessionId, f.session);
+    assert.deepEqual(git(root, "status", "--porcelain"), "");
+  });
 
 async function singleProjectFixture(t) {
   const f = await fixture(t);

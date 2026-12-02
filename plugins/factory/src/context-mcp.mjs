@@ -31,7 +31,11 @@ export function contextMcpArgs(cwd, worker) {
     return ["--mcp-config", JSON.stringify({ mcpServers: { [name]: server } })];
   }
   const { command, args } = server;
-  return Object.entries({ command, args, [`env.${pin}`]: server.env[pin], cwd: root }).flatMap(([key, value]) => [
-    "-c", `mcp_servers.${name}.${key}=${JSON.stringify(value)}`,
+  return codexMcpArgs(name, { command, args, [`env.${pin}`]: server.env[pin], cwd: root });
+}
+
+export function codexMcpArgs(serverName, config) {
+  return Object.entries(config).flatMap(([key, value]) => [
+    "-c", `mcp_servers.${serverName}.${key}=${JSON.stringify(value)}`,
   ]);
 }
