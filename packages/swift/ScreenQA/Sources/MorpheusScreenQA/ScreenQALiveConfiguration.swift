@@ -1,0 +1,69 @@
+import CoreGraphics
+import Foundation
+
+/// A wall-clock instant (serialize in UTC), together with time and order within this session.
+public nonisolated struct ScreenQALiveEvent: Sendable {
+    public let capturedAt: Date
+    public let elapsedMilliseconds: Int64
+    public let sequence: UInt64
+}
+
+public nonisolated struct ScreenQALiveStart: Sendable {
+    public let id: UUID
+    public let accountID: String
+    public let event: ScreenQALiveEvent
+}
+
+public nonisolated struct ScreenQALiveFrame: Sendable {
+    public let event: ScreenQALiveEvent
+    public let jpeg: Data
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+}
+
+public nonisolated enum ScreenQALiveConnection: Sendable {
+    case live, reconnecting, failed
+}
+
+public nonisolated enum ScreenQALiveCapture: Sendable, Equatable {
+    case allow
+    case exclude
+    /// Opaque black masks in window points, with the origin at the top left of the window bounds.
+    case mask([CGRect])
+}
+
+/// The operations for one connected session. The host owns audio, storage and reconnection.
+public struct ScreenQALiveTransport {
+    public var connection: AsyncStream<ScreenQALiveConnection>?
+    public var send: @MainActor (ScreenQALiveFrame) async throws -> Void
+    public var setMuted: @MainActor (Bool, ScreenQALiveEvent) async throws -> Void
+    public var end: @MainActor (ScreenQALiveEvent) async -> Void
+
+    public init(
+        connection: AsyncStream<ScreenQALiveConnection>? = nil,
+        send: @escaping @MainActor (ScreenQALiveFrame) async throws -> Void,
+        setMuted: @escaping @MainActor (Bool, ScreenQALiveEvent) async throws -> Void,
+        end: @escaping @MainActor (ScreenQALiveEvent) async -> Void
+    ) {
+        self.connection = connection
+        self.send = send
+        self.setMuted = setMuted
+        self.end = end
+    }
+}
+
+public struct ScreenQALiveSessionConfiguration {
+    public var isAvailable: Bool
+    public var capture: @MainActor (_ screenName: String, _ windowSize: CGSize) -> ScreenQALiveCapture
+    public var start: @MainActor (ScreenQALiveStart) async throws -> ScreenQALiveTransport
+
+    public init(
+        isAvailable: Bool = true,
+        capture: @escaping @MainActor (String, CGSize) -> ScreenQALiveCapture = { _, _ in .allow },
+        start: @escaping @MainActor (ScreenQALiveStart) async throws -> ScreenQALiveTransport
+    ) {
+        self.isAvailable = isAvailable
+        self.capture = capture
+        self.start = start
+    }
+}
