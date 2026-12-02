@@ -1046,10 +1046,11 @@ These are additive fields on an otherwise complete worker configuration. Omit
 route. Install and qualify the existing Morpheus Context runtime for the same
 execution account. The worker verifies the admitted Git root and head, rejects
 out-of-tree tracked symlinks and local extras, builds a private per-admission
-graph, and verifies its indexed SHA before starting the model. Codebase Memory
-starts with its native `scout` profile and the same exact root. Codex starts in
-scratch with shell, external apps, plugins, hooks and web search disabled. Both
-MCP servers are configured for the admitted checkout.
+graph, and verifies its indexed SHA before starting the model. The graph commands
+and native `scout` MCP share an owner-only `CBM_RUNTIME_DIR` under `/private/tmp`
+with a path short enough for macOS Unix sockets. Codex starts in scratch with
+shell, external apps, plugins, hooks and web search disabled. Both MCP servers
+are configured for the admitted checkout.
 
 Before enabling a user-facing service, send a synthetic Git fixture through
 each project and check the exact revision, a positive graph finding, pinned
@@ -1057,8 +1058,10 @@ Context coverage and a terminal `codebase-memory-scout-v1` receipt. Probe a wron
 controller, an unavailable executable and a mismatched revision. Verify no
 artifact upload, native fallback or alternate slot. To withdraw the route,
 stop new submissions, drain the exclusive slot and remove only its inspection
-enrollment and worker configuration. Reap the private attempt data with the
-operator's usual verified-termination retention process.
+enrollment and worker configuration. Fleet removes the runtime directory after a
+prelaunch failure or verified worker termination. If a crash interrupts cleanup,
+reap the owner-only `/private/tmp/fleet-cbm-<first 13 characters of admission ID>-*`
+directory after verifying termination, along with the retained attempt data.
 
 Each invocation inspects one committed repository and returns a text summary.
 For separate Evo and Morpheus enrollments, submit each exact revision to its

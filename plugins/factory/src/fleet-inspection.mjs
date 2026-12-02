@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { access, lstat, mkdir, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { access, lstat, mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { codexMcpArgs } from "./context-mcp.mjs";
@@ -55,21 +55,31 @@ function result(stdout) {
   return value.structuredContent ?? JSON.parse(value.content[0].text);
 }
 
+export function createInspectionRuntime(admissionId) {
+  // CBM appends its UID directory and socket name to this parent (104 bytes on macOS).
+  const parent = process.platform === "darwin" ? "/private/tmp" : "/tmp";
+  return mkdtemp(join(parent, `fleet-cbm-${admissionId.slice(0, 13)}-`));
+}
+
 export async function prepareInspection(config, source, directory, step) {
   const { binary } = config.fleetInspection;
   step.summary = "Codebase Memory 0.10.8 is missing or is not an operator-protected executable.";
   if (await realpath(binary) !== binary || !(await lstat(binary)).isFile() || !await operatorControls(binary))
     throw new Error("Unsafe Codebase Memory executable");
   await access(binary, constants.R_OK | constants.X_OK);
-  return indexInspection(binary, config.cwd, source.revision, directory, step);
+  step.summary = "Codebase Memory could not create a private inspection runtime.";
+  step.runtime = await createInspectionRuntime(basename(directory));
+  return indexInspection(binary, config.cwd, source.revision, directory, step.runtime, step);
 }
 
-export async function indexInspection(binary, root, sha, directory, step) {
+export async function indexInspection(binary, root, sha, directory, runtime, step) {
   const cache = join(directory, "graph");
   if (await realpath(directory) !== directory || within(cache, root) || within(root, dirname(directory)))
     throw new Error("Unsafe inspection cache location");
   await mkdir(cache, { mode: 0o700 });
-  const env = { PATH: "/usr/bin:/bin", HOME: cache, TMPDIR: cache, CBM_CACHE_DIR: cache, CBM_ALLOWED_ROOT: root };
+  const env = { PATH: "/usr/bin:/bin", HOME: cache, TMPDIR: cache, CBM_CACHE_DIR: cache,
+    CBM_RUNTIME_DIR: runtime, CBM_ALLOWED_ROOT: root };
+  step.summary = "Codebase Memory executable does not match the 0.10.8 pin.";
   const run = async (args, timeout = 10_000) => (await exec(binary, args, {
     cwd: root, env, timeout, maxBuffer: 4 * 1024 * 1024,
   })).stdout.trim();

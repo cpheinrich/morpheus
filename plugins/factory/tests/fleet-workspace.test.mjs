@@ -916,7 +916,7 @@ function invocation(f, source, attemptId, extra = {}) {
     gatewayBaseUrl: f.config.gateway.baseUrl, admissionId: randomUUID(), prompt: "Synthetic qualification", ...extra };
 }
 
-test("protected Fleet inspection invokes Codex in scratch and proves a missing graph binary never launched",
+test("protected Fleet inspection runs Codex in scratch and reaps the runtime on failure or verified exit",
   { skip: process.platform !== "darwin" || process.getuid() === 0 }, async t => {
     const f = await fixture(t, { contextManifest: true });
     const binary = join(dirname(f.configPath), "cbm");
@@ -932,18 +932,29 @@ test("protected Fleet inspection invokes Codex in scratch and proves a missing g
     const checkout = { attemptId, mirror, ...comparison };
     assert.deepEqual(await exchange(f, { op: "prepare", source, checkout }), { prepared: true });
     const request = invocation(f, source, attemptId, { checkout });
-    const run = job => exchange(f, job, true, { HOME: home });
+    const run = (job, env) => exchange(f, job, true, { HOME: home, ...env });
     const missing = await run(request);
     assert.equal(missing.terminationVerified, true);
     assert.equal(missing.invocation.launch, "never-launched");
     assert.match(missing.result.summary, /0\.10\.8 is missing/);
+    const runtimeFile = join(f.root, "inspection-runtime");
+    const runtimePath = () => readFile(runtimeFile, "utf8");
     await writeFile(binary, `#!${process.execPath}
 const args = process.argv.slice(2).join(" ");
 if (process.env.OPENAI_API_KEY || process.env.FIXTURE_GATEWAY_KEY || process.env.CBM_ALLOWED_ROOT !== process.cwd()) process.exit(9);
-if (args === "--version") console.log("codebase-memory-mcp 0.10.8");
+if (args === "--version") {
+  require("node:fs").writeFileSync(${JSON.stringify(runtimeFile)}, process.env.CBM_RUNTIME_DIR);
+  console.log("codebase-memory-mcp 0.10.8");
+}
 if (args.startsWith("cli --json list_projects")) console.log(JSON.stringify({structuredContent: {projects: [{name: "fixture", root_path: process.cwd()}]}}));
 if (args.startsWith("cli --json index_status")) console.log(JSON.stringify({structuredContent: {status: "ready", git: {head_sha: "${source.revision}"}}}));
 `, { mode: 0o700 });
+    const prelaunch = await run({ ...request, admissionId: randomUUID() }, { FIXTURE_GATEWAY_KEY: "" });
+    assert.equal(prelaunch.invocation.launch, "never-launched");
+    assert.match(prelaunch.result.summary, /Gateway credential resolution failed/);
+    const failedRuntime = await runtimePath();
+    assert.match(failedRuntime, /^\/private\/tmp\/fleet-cbm-/);
+    await assert.rejects(readdir(failedRuntime), { code: "ENOENT" });
     const root = join(f.cwd, attemptId);
     await writeFile(join(f.bin, "codex"), `#!${process.execPath}
 const assert = require("node:assert/strict");
@@ -952,6 +963,10 @@ assert.match(process.cwd(), /\\/inspection$/);
 assert.ok(argv.includes('sandbox_mode="read-only"'));
 assert.ok(argv.includes(${JSON.stringify(`mcp_servers.codebase_memory.cwd=${JSON.stringify(root)}`)}));
 assert.ok(argv.includes(${JSON.stringify(`mcp_servers.morpheus_context.cwd=${JSON.stringify(root)}`)}));
+const fs = require("node:fs");
+const runtime = fs.readFileSync(${JSON.stringify(runtimeFile)}, "utf8");
+assert.equal(fs.statSync(runtime).mode & 0o777, 0o700);
+assert.ok(argv.some(arg => arg.startsWith("mcp_servers.codebase_memory.args=") && arg.includes("CBM_RUNTIME_DIR=" + runtime)));
 process.stdin.resume();
 process.stdin.on("end", () => {
   console.log(JSON.stringify({type: "thread.started", thread_id: "${f.session}"}));
@@ -963,6 +978,9 @@ process.stdin.on("end", () => {
     const complete = await run(retry);
     assert.equal(complete.invocation?.profile, inspectionProfile, JSON.stringify(complete));
     assert.deepEqual(complete.result, { outcome: "completed", summary: "fixture graph", evidence: [], question: "" });
+    const completedRuntime = await runtimePath();
+    assert.notEqual(completedRuntime, failedRuntime);
+    await assert.rejects(readdir(completedRuntime), { code: "ENOENT" });
     const replay = await run({ op: "recover", admissionId: retry.admissionId, binding: retry.binding, recovery: { source, checkout } });
     assert.deepEqual(replay.result, complete.result);
     assert.equal(replay.invocation.sessionId, f.session);

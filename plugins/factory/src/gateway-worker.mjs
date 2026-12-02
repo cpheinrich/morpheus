@@ -375,17 +375,27 @@ export async function gatewayWorker(configPath, prompt, resume = null, admission
   };
   const step = { summary: 'Worker preparation failed; no launch.' };
   const standalone = !fleet && selection === undefined;
-  let isolated;
+  let guardianMayBeLive = false;
   try {
-    isolated = await prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone }, step);
-  } catch {
-    // No guardian spawn has been attempted. Never persist raw resolver/OS errors.
-    return neverLaunched('preparation', step.summary);
+    let isolated;
+    try {
+      isolated = await prepareJob({ config, prompt, resume, admissionId, root, directory, binding, record, inputs, standalone }, step);
+    } catch {
+      // No guardian spawn has been attempted. Never persist raw resolver/OS errors.
+      return neverLaunched('preparation', step.summary);
+    }
+    if (signal?.aborted) return neverLaunched('preparation', 'Worker canceled before guardian launch.');
+    guardianMayBeLive = true;
+    if (await runGuardian(directory, isolated, signal)) {
+      guardianMayBeLive = false;
+      return neverLaunched('guardian-spawn', 'Guardian executable unavailable; no launch.');
+    }
+    const result = await workerResult(admissionId);
+    guardianMayBeLive = !result.terminationVerified;
+    return result;
+  } finally {
+    if (step.runtime && !guardianMayBeLive) await rm(step.runtime, { recursive: true, force: true });
   }
-  if (signal?.aborted) return neverLaunched('preparation', 'Worker canceled before guardian launch.');
-  if (await runGuardian(directory, isolated, signal))
-    return neverLaunched('guardian-spawn', 'Guardian executable unavailable; no launch.');
-  return workerResult(admissionId);
 }
 const terminationProof = fileURLToPath(new URL('./termination_proof.py', import.meta.url));
 // The guardian's admission gate uses the same Python check, so status and resume agree.

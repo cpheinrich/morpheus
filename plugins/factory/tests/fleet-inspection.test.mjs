@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { codexArgs } from "../src/codex-exec.mjs";
 import { codexPermission } from "../src/config.mjs";
-import { assertInspectionRoute, indexInspection, inspectionCodexArgs, inspectionProfile, prepareInspection } from "../src/fleet-inspection.mjs";
+import { assertInspectionRoute, createInspectionRuntime, indexInspection, inspectionCodexArgs, inspectionProfile, prepareInspection } from "../src/fleet-inspection.mjs";
 import { enrolledSandbox, readWorkerConfig } from "../src/gateway-worker.mjs";
 
 const native = process.env.FACTORY_TEST_CBM_BINARY;
@@ -38,6 +38,7 @@ async function cloneFixture(t) {
 set -eu
 printf '%s\\n' "$*" >> "$CBM_CACHE_DIR/commands"
 [ "$HOME" = "$CBM_CACHE_DIR" ] && [ "$TMPDIR" = "$CBM_CACHE_DIR" ] &&
+  [ -d "$CBM_RUNTIME_DIR" ] && [ "$CBM_RUNTIME_DIR" != "$CBM_CACHE_DIR" ] &&
   [ "$PWD" = "$CBM_ALLOWED_ROOT" ] && [ -z "${'${OPENAI_API_KEY-}'}${'${CBM_PRIVATE_FIXTURE-}'}" ]
 case "$*" in
   --version) echo 'codebase-memory-mcp 0.10.8' ;;
@@ -45,7 +46,9 @@ case "$*" in
   'cli --json index_status --project fixture --verbose') echo '{"structuredContent":{"status":"ready","git":{"head_sha":"${sha}"}}}' ;;
 esac
 `, { mode: 0o700 });
-  return { base, directory, root, sha, binary };
+  const runtime = await createInspectionRuntime("11111111-1111-4111-8111-111111111111");
+  t.after(() => rm(runtime, { recursive: true, force: true }));
+  return { base, directory, root, sha, binary, runtime };
 }
 
 function mcpConfig(args) {
@@ -55,16 +58,24 @@ function mcpConfig(args) {
   }));
 }
 
-test("binds the native scout and pinned Context to a fresh owner-only cache and sanitized environment", async t => {
+test("binds CBM CLI and scout to the same private runtime and cache in a sanitized environment", async t => {
   const f = await cloneFixture(t);
+  // The real worker's admission state can exceed a Unix socket path limit by itself.
+  f.directory = join(f.directory, "nested-admission-".repeat(8));
+  await mkdir(f.directory, { mode: 0o700 });
+  const anotherRuntime = await createInspectionRuntime("11111111-1111-4111-8111-111111111111");
+  t.after(() => rm(anotherRuntime, { recursive: true, force: true }));
+  assert.notEqual(anotherRuntime, f.runtime);
+  assert.equal((await stat(f.runtime)).mode & 0o777, 0o700);
+  assert.ok(Buffer.byteLength(join(f.runtime, "cbm-daemon-4294967295", "cbm-0123456789abcdef.sock")) < 104);
   const previous = process.env.CBM_PRIVATE_FIXTURE;
   process.env.CBM_PRIVATE_FIXTURE = "synthetic-secret";
   t.after(() => previous === undefined ? delete process.env.CBM_PRIVATE_FIXTURE : process.env.CBM_PRIVATE_FIXTURE = previous);
-  const args = await indexInspection(f.binary, f.root, f.sha, f.directory, {});
+  const args = await indexInspection(f.binary, f.root, f.sha, f.directory, f.runtime, {});
   const cache = join(f.directory, "graph");
   const config = mcpConfig(args);
   assert.deepEqual(config.args, ["-i", "PATH=/usr/bin:/bin", `HOME=${cache}`, `TMPDIR=${cache}`,
-    `CBM_CACHE_DIR=${cache}`, `CBM_ALLOWED_ROOT=${f.root}`, f.binary, "--tool-profile=scout"]);
+    `CBM_CACHE_DIR=${cache}`, `CBM_RUNTIME_DIR=${f.runtime}`, `CBM_ALLOWED_ROOT=${f.root}`, f.binary, "--tool-profile=scout"]);
   assert.equal(config.cwd, f.root);
   assert.equal(config.required, true);
   assert.deepEqual(config.enabled_tools, ["list_projects", "index_status", "check_index_coverage", "search_graph",
@@ -72,7 +83,7 @@ test("binds the native scout and pinned Context to a fresh owner-only cache and 
   const calls = (await readFile(join(cache, "commands"), "utf8")).trim().split("\n");
   assert.deepEqual(calls, ["--version", "config set auto_watch false", `cli --json index_repository --repo-path ${f.root} --mode full`,
     "cli --json list_projects --limit 2", "cli --json index_status --project fixture --verbose"]);
-  await assert.rejects(indexInspection(f.binary, f.root, f.sha, f.directory, {}), { code: "EEXIST" });
+  await assert.rejects(indexInspection(f.binary, f.root, f.sha, f.directory, f.runtime, {}), { code: "EEXIST" });
   const argv = codexArgs(null, { inspectionArgs: [...args, ...inspectionCodexArgs()] },
     codexPermission("plan"), null, f.root);
   assert.ok(argv.includes(`mcp_servers.morpheus_context.cwd=${JSON.stringify(f.root)}`));
@@ -86,7 +97,7 @@ test("rejects stale Git, aliased roots, outside symlinks, ignored extras and sta
   const fresh = async (name, root = f.root, sha = f.sha) => {
     const directory = join(f.base, "state", name);
     await mkdir(directory, { mode: 0o700 });
-    return indexInspection(f.binary, root, sha, directory, {});
+    return indexInspection(f.binary, root, sha, directory, f.runtime, {});
   };
   await assert.rejects(fresh("wrong-head", f.root, "0".repeat(40)), /checkout changed/);
   const alias = join(f.base, "alias");
@@ -134,7 +145,7 @@ test("inspection requires an explicit dedicated Codex route and refuses missing 
 
 test("authentic 0.10.8 MCP returns only the admitted graph and refuses mutation or another project", { skip: !native }, async t => {
   const f = await cloneFixture(t);
-  const config = mcpConfig(await indexInspection(native, f.root, f.sha, f.directory, {}));
+  const config = mcpConfig(await indexInspection(native, f.root, f.sha, f.directory, f.runtime, {}));
   const transport = new StdioClientTransport({ command: config.command, args: config.args, cwd: config.cwd, stderr: "ignore" });
   const client = new Client({ name: "factory-inspection-test", version: "1" });
   t.after(() => client.close());
@@ -159,7 +170,7 @@ test("authentic 0.10.8 MCP returns only the admitted graph and refuses mutation 
 
 test("Codex advertises only inspection tools to a synthetic gateway", { skip: !native || !codex, timeout: 90_000 }, async t => {
   const f = await cloneFixture(t);
-  const args = await indexInspection(native, f.root, f.sha, f.directory, {});
+  const args = await indexInspection(native, f.root, f.sha, f.directory, f.runtime, {});
   const scratch = join(f.directory, "scratch");
   const bin = join(f.base, "bin");
   await mkdir(scratch);
