@@ -549,6 +549,10 @@ needed.
   files. A test compares the registry with both canonical skill directories, so adding a canonical
   skill without declaring it project-facing or Morpheus-only fails CI instead of disappearing from
   older projects.
+- The shared Sentry bug-triage skill is a pointer for both providers and every project kind. Its
+  canonical guide directs app bug investigations to relevant Sentry events and requires nonfatal
+  capture for important handled iOS errors. Missing Sentry MCP access or iOS SDK integration is
+  surfaced to the human rather than treated as an empty error feed.
 - **`agentic-cto`** is how an agent runs an outcome delegated with authority and a budget: a
   written mandate, design before building, parallel delegation, a reserved spend ledger, evidence
   before claims, and the gates a mandate never opens. Its canonical files live only in Morpheus's

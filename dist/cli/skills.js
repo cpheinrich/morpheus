@@ -2,12 +2,14 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { VISUAL_DESIGN_SKILL } from "../design/visual-design.js";
 import { SWIFT_PACKAGES_SKILL } from "../swift-packages/skill.js";
+import { SENTRY_BUG_TRIAGE_SKILL } from "../sentry/skill.js";
 import { projectSkillCatalog, syncProjectSkills, } from "../project-skills.js";
 const providerName = (provider) => provider === "agents" ? "Codex/Grok" : "Claude";
 /** Canonical skills whose installed pointers defer to `morpheus skills guide <name>`. */
 const GUIDES = {
     "visual-design": VISUAL_DESIGN_SKILL,
     "morpheus-swift-packages": SWIFT_PACKAGES_SKILL,
+    "sentry-bug-triage": SENTRY_BUG_TRIAGE_SKILL,
 };
 export function showProjectSkillGuide(name) {
     // Own keys only: "constructor" or "toString" is not a guide.
