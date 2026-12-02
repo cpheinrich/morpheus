@@ -69,9 +69,6 @@ function mcpConfig(args, server = "codebase_memory") {
 
 test("binds CBM CLI and scout to the same private runtime and cache in a sanitized environment", async t => {
   const f = await cloneFixture(t);
-  // The real worker's admission state can exceed a Unix socket path limit by itself.
-  f.directory = join(f.directory, "nested-admission-".repeat(8));
-  await mkdir(f.directory, { mode: 0o700 });
   const anotherRuntime = await createInspectionRuntime("11111111-1111-4111-8111-111111111111");
   t.after(() => rm(anotherRuntime, { recursive: true, force: true }));
   assert.notEqual(anotherRuntime, f.runtime);
@@ -80,8 +77,8 @@ test("binds CBM CLI and scout to the same private runtime and cache in a sanitiz
   const previous = process.env.CBM_PRIVATE_FIXTURE;
   process.env.CBM_PRIVATE_FIXTURE = "synthetic-secret";
   t.after(() => previous === undefined ? delete process.env.CBM_PRIVATE_FIXTURE : process.env.CBM_PRIVATE_FIXTURE = previous);
-  const args = await indexInspection(f.binary, f.root, f.sha, f.directory, f.runtime, {});
-  const cache = join(f.directory, "graph");
+  const args = await indexInspection(f.binary, f.root, f.sha, f.runtime, {});
+  const cache = join(f.runtime, "graph");
   const config = mcpConfig(args);
   assert.deepEqual(config.args, ["-i", "PATH=/usr/bin:/bin", `HOME=${cache}`, `TMPDIR=${cache}`,
     `CBM_CACHE_DIR=${cache}`, `CBM_RUNTIME_DIR=${f.runtime}`, `CBM_ALLOWED_ROOT=${f.root}`, f.binary, "--tool-profile=scout"]);
@@ -95,7 +92,7 @@ test("binds CBM CLI and scout to the same private runtime and cache in a sanitiz
     .filter(command => command !== "daemon status" && !command.startsWith("--cbm-daemon-internal"));
   assert.deepEqual(calls, ["--version", "config set auto_watch false", `cli --json index_repository --repo-path ${f.root} --mode full`,
     "cli --json list_projects --limit 2", "cli --json index_status --project fixture --verbose"]);
-  await assert.rejects(indexInspection(f.binary, f.root, f.sha, f.directory, f.runtime, {}), { code: "EEXIST" });
+  await assert.rejects(indexInspection(f.binary, f.root, f.sha, f.runtime, {}), { code: "EEXIST" });
   const argv = codexArgs(null, { inspectionArgs: [...requiredContextMcpArgs(f.root), ...args, ...inspectionCodexArgs()] },
     codexPermission("plan"), null, f.root);
   assert.ok(argv.includes(`mcp_servers.morpheus_context.cwd=${JSON.stringify(f.root)}`));
@@ -121,28 +118,28 @@ test("inspection requires a regular manifest at the exact root", async t => {
 
 test("rejects stale Git, aliased roots, outside symlinks, ignored extras and stale graph metadata", async t => {
   const f = await cloneFixture(t);
-  const fresh = async (name, root = f.root, sha = f.sha) => {
-    const directory = join(f.base, "state", name);
-    await mkdir(directory, { mode: 0o700 });
-    return indexInspection(f.binary, root, sha, directory, f.runtime, {});
+  const fresh = async (root = f.root, sha = f.sha) => {
+    const runtime = await createInspectionRuntime("11111111-1111-4111-8111-111111111111");
+    t.after(() => rm(runtime, { recursive: true, force: true }));
+    return indexInspection(f.binary, root, sha, runtime, {});
   };
-  await assert.rejects(fresh("wrong-head", f.root, "0".repeat(40)), /checkout changed/);
+  await assert.rejects(fresh(f.root, "0".repeat(40)), /checkout changed/);
   const alias = join(f.base, "alias");
   await symlink(f.root, alias);
-  await assert.rejects(fresh("alias", alias), /checkout changed/);
+  await assert.rejects(fresh(alias), /checkout changed/);
   const outside = join(f.base, "outside.private");
   await writeFile(outside, "synthetic outside");
   await writeFile(join(f.root, "ignored.private"), "synthetic ignored");
-  await assert.rejects(fresh("ignored"), /checkout changed/);
+  await assert.rejects(fresh(), /checkout changed/);
   await rm(join(f.root, "ignored.private"));
   await symlink(outside, join(f.root, "outside.ts"));
   git(f.root, "add", "outside.ts");
   git(f.root, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "outside link");
-  await assert.rejects(fresh("link", f.root, git(f.root, "rev-parse", "HEAD")), /out-of-scope symlink/);
+  await assert.rejects(fresh(f.root, git(f.root, "rev-parse", "HEAD")), /out-of-scope symlink/);
   await rm(join(f.root, "outside.ts"));
   git(f.root, "add", "-u");
   git(f.root, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "new revision");
-  await assert.rejects(fresh("stale-graph", f.root, git(f.root, "rev-parse", "HEAD")), /Graph revision differs/);
+  await assert.rejects(fresh(f.root, git(f.root, "rev-parse", "HEAD")), /Graph revision differs/);
 });
 
 test("inspection requires an explicit dedicated Codex route and refuses missing executables", async t => {
@@ -172,7 +169,7 @@ test("inspection requires an explicit dedicated Codex route and refuses missing 
 
 test("authentic 0.10.8 MCP returns only the admitted graph and refuses mutation or another project", { skip: !native }, async t => {
   const f = await cloneFixture(t);
-  const config = mcpConfig(await indexInspection(native, f.root, f.sha, f.directory, f.runtime, {}));
+  const config = mcpConfig(await indexInspection(native, f.root, f.sha, f.runtime, {}));
   const transport = new StdioClientTransport({ command: config.command, args: config.args, cwd: config.cwd, stderr: "ignore" });
   const client = new Client({ name: "factory-inspection-test", version: "1" });
   t.after(() => client.close());
@@ -217,7 +214,7 @@ function listedProjects(output) {
 test("Codex executes the approved graph search and refuses an unavailable required Context server",
   { skip: !native || !codex, timeout: 90_000 }, async t => {
   const f = await cloneFixture(t);
-  const args = await indexInspection(native, f.root, f.sha, f.directory, f.runtime, {});
+  const args = await indexInspection(native, f.root, f.sha, f.runtime, {});
   const listId = "call_scout_list";
   const searchId = "call_scout_search";
   const scratch = join(f.directory, "scratch");

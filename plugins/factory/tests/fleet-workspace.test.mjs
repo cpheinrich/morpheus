@@ -964,27 +964,45 @@ if (args === "daemon status") {
 if (args.startsWith("cli --json list_projects")) console.log(JSON.stringify({structuredContent: {projects: [{name: "fixture", root_path: process.cwd()}]}}));
 if (args.startsWith("cli --json index_status")) console.log(JSON.stringify({structuredContent: {status: "ready", git: {head_sha: "${source.revision}"}}}));
 if (args.startsWith("cli --json index_repository") && !fs.existsSync(${JSON.stringify(indexingFile)})) {
-  fs.writeFileSync(${JSON.stringify(indexingFile)}, JSON.stringify([process.pid, Number(fs.readFileSync(pidFile))]));
   process.on("SIGTERM", () => {});
-  setTimeout(() => process.exit(99), 5000);
+  const cache = process.env.CBM_CACHE_DIR;
+  fs.writeFileSync(cache + "/active", "synthetic cache");
+  fs.writeFileSync(${JSON.stringify(indexingFile)}, JSON.stringify({ cache, pids: [process.pid, Number(fs.readFileSync(pidFile))] }));
+  setInterval(() => {}, 1000);
 }
 `, { mode: 0o700 });
-    let canceledPids;
+    let indexing;
+    let cancelStarted, watchdog;
+    let watchdogFired = false;
     const cancelRequest = { ...request, admissionId: randomUUID() };
     const canceled = await run(cancelRequest, {}, async child => {
       for (let i = 0; i < 250; i++) {
         const pending = await readFile(indexingFile, "utf8").catch(() => "");
-        if (pending.endsWith("]")) { canceledPids = JSON.parse(pending); break; }
+        if (pending.endsWith("}")) { indexing = JSON.parse(pending); break; }
         await new Promise(resolve => setTimeout(resolve, 10));
       }
-      assert.equal(canceledPids?.length, 2);
+      assert.equal(indexing?.pids.length, 2);
+      // Bound a regression without letting the synthetic indexer exit on its own.
+      watchdog = setTimeout(() => {
+        watchdogFired = true;
+        try { process.kill(indexing.pids[0], "SIGKILL"); }
+        catch (error) { if (error.code !== "ESRCH") throw error; }
+      }, 8000);
+      cancelStarted = performance.now();
       child.stdin.end();
-    });
+    }).finally(() => clearTimeout(watchdog));
+    const cancelMs = performance.now() - cancelStarted;
+    t.diagnostic(`Canceled inspection returned in ${Math.round(cancelMs)} ms`);
+    assert.equal(watchdogFired, false);
+    assert.ok(cancelMs < 10_000, `Cancellation took ${cancelMs} ms`);
     assert.equal(canceled.terminationVerified, true);
     assert.equal(canceled.invocation.launch, "never-launched");
     assert.equal(canceled.result.summary, "Worker canceled before guardian launch.");
-    for (const pid of canceledPids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-    await assert.rejects(readdir(await runtimePath()), { code: "ENOENT" });
+    for (const pid of indexing.pids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    const canceledRuntime = await runtimePath();
+    assert.equal(indexing.cache, join(canceledRuntime, "graph"));
+    await assert.rejects(readdir(indexing.cache), { code: "ENOENT" });
+    await assert.rejects(readdir(canceledRuntime), { code: "ENOENT" });
     await assert.rejects(readFile(join(f.state, "unattended", cancelRequest.admissionId, "job.json")), { code: "ENOENT" });
     const prelaunch = await run({ ...request, admissionId: randomUUID() }, { FIXTURE_GATEWAY_KEY: "" });
     assert.equal(prelaunch.invocation.launch, "never-launched");

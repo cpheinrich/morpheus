@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, realpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -39,8 +39,14 @@ async function runFile(binary, args, options, signal) {
   signal?.throwIfAborted();
   const pending = exec(binary, args, { ...options, signal, killSignal: "SIGKILL" });
   const exited = closed(pending.child);
+  // execFile abort uses SIGTERM even when its timeout uses SIGKILL.
+  const abort = () => pending.child.kill("SIGKILL");
+  signal?.addEventListener("abort", abort, { once: true });
   try { return (await pending).stdout.trimEnd(); }
-  finally { await exited; }
+  finally {
+    signal?.removeEventListener("abort", abort);
+    await exited;
+  }
 }
 
 async function verifyRoot(root, sha, signal) {
@@ -89,7 +95,7 @@ export async function prepareInspection(config, source, directory, step, signal)
   signal?.throwIfAborted();
   step.summary = "Codebase Memory could not create a private inspection runtime.";
   step.runtime = await createInspectionRuntime(basename(directory));
-  return [...contextArgs, ...await indexInspection(binary, config.cwd, source.revision, directory, step.runtime, step, signal)];
+  return [...contextArgs, ...await indexInspection(binary, config.cwd, source.revision, step.runtime, step, signal)];
 }
 
 async function waitForDaemon(run, daemon, signal) {
@@ -130,11 +136,11 @@ async function indexWithDaemon(binary, options, run, root, sha, signal) {
   }
 }
 
-export async function indexInspection(binary, root, sha, directory, runtime, step, signal) {
+export async function indexInspection(binary, root, sha, runtime, step, signal) {
   signal?.throwIfAborted();
-  const cache = join(directory, "graph");
-  if (await realpath(directory) !== directory || within(cache, root) || within(root, dirname(directory)))
+  if (await realpath(runtime) !== runtime || within(runtime, root) || within(root, runtime))
     throw new Error("Unsafe inspection cache location");
+  const cache = join(runtime, "graph");
   await mkdir(cache, { mode: 0o700 });
   const env = { PATH: "/usr/bin:/bin", HOME: cache, TMPDIR: cache, CBM_CACHE_DIR: cache,
     CBM_RUNTIME_DIR: runtime, CBM_ALLOWED_ROOT: root };
