@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import matter from "@11ty/gray-matter";
 import {
+  appTweakAsoSkill,
   agenticCtoPointerSkill,
   brandReviewSkill,
   chiefProductOfficerPointerSkill,
@@ -52,6 +53,14 @@ export interface ProjectSkillDefinition {
  * the loader's routing text as the one source of truth.
  */
 export const PROJECT_SKILLS: readonly ProjectSkillDefinition[] = [
+  {
+    name: "apptweak-aso",
+    providers: ["agents", "claude"],
+    kinds: ALL_KINDS,
+    distribution: "copy",
+    canonical: true,
+    render: appTweakAsoSkill,
+  },
   {
     name: "visual-design",
     providers: ["agents", "claude"],

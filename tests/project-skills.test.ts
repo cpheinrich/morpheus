@@ -87,6 +87,7 @@ describe("the reusable project-skill registry", () => {
   it("derives a complete machine-readable catalog from rendered SKILL.md frontmatter", () => {
     const catalog = projectSkillCatalog();
     expect(catalog.map((skill) => skill.name)).toEqual([
+      "apptweak-aso",
       "visual-design",
       "motion-design-exploration",
       "comment-qa",
@@ -125,6 +126,15 @@ describe("the reusable project-skill registry", () => {
     const skill = PROJECT_SKILLS.find(({ name }) => name === "ios-capture-refresh");
     const path = projectSkillPath("agents", "ios-capture-refresh");
     expect(skill?.render()).toBe(await readFile(join(REPO, path), "utf8"));
+  });
+
+  it("distributes the exact AppTweak ASO instructions to both providers", async () => {
+    const skill = PROJECT_SKILLS.find(({ name }) => name === "apptweak-aso");
+    for (const provider of ["agents", "claude"] as const) {
+      expect(skill?.render()).toBe(
+        await readFile(join(REPO, projectSkillPath(provider, "apptweak-aso")), "utf8"),
+      );
+    }
   });
 
   it.each(["company", "personal", "internal"] as const)(
@@ -244,7 +254,7 @@ describe("project-skill synchronization", () => {
       await writeFile(join(root, "morpheus.json"), '{"kind":"internal"}\n');
       expect(await syncProjectSkillEntrypoints(root, false)).toBe(0);
       expect(error).not.toHaveBeenCalled();
-      expect(log.mock.calls.flat().join(" ")).toContain("Created 22 Morpheus project skill");
+      expect(log.mock.calls.flat().join(" ")).toContain("Created 24 Morpheus project skill");
     } finally {
       error.mockRestore();
       log.mockRestore();
@@ -264,7 +274,7 @@ describe("morpheus skills list", () => {
 
     const defaultCommand = await cli("skills");
     expect(defaultCommand.code).toBe(0);
-    expect(defaultCommand.out).toContain("Morpheus project skills (14)");
+    expect(defaultCommand.out).toContain("Morpheus project skills (15)");
     expect(defaultCommand.out).toContain("morpheus skills sync");
   });
 
