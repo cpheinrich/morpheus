@@ -126,3 +126,57 @@ ownership conflicts in existing Claude and Codex hook configuration; the
 current main graph and source files were checked for the unchanged HQ search
 implementation. The benchmark used TinySearch's published code and binaries,
 not a fork with custom fuzzy ranking or input-memory repair.
+
+## Independent review
+
+Independent review reproduced the reported recall, compressed sizes and per-query WASM memory growth. The reviewer conditionally cleared one missing initialization comparison; the worklog now includes the measured local component times and their browser-startup limits. No runtime search change was made.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "bef8e30e0f17614d223b5069a1cecfa76d4ce335",
+  "reviewed": "829cdb1a2385f6d2e16975b7e5be6388caf233d1",
+  "covered": "9ecd9f9d682db1cab206f52b3d50b2cbc7fbbc90",
+  "authorSession": "01a23afa-8b19-70e1-b164-014d65c9c891",
+  "reviewerSession": "/root/tinysearch_research_review",
+  "risk": "small",
+  "elapsedMinutes": 3.3666666666666667,
+  "timing": {
+    "source": "clock",
+    "durationMs": 202000,
+    "evidence": "Observed UTC clock readings around reviewer invocation: 2026-12-03 09:56:46 to 10:00:08."
+  },
+  "outcome": "complete",
+  "summary": "Independent review reproduced the reported recall, compressed sizes and per-query WASM memory growth. The reviewer conditionally cleared one missing initialization comparison; the worklog now includes the measured local component times and their browser-startup limits. No runtime search change was made.",
+  "contextRead": [
+    "AGENTS.md",
+    "docs/runbooks/independent-review.md",
+    "docs/runbooks/pm-workflow.md",
+    "docs/runbooks/test-quality.md",
+    "architecture.md",
+    ".agent/decisions.md",
+    ".agent/worklog/2026-12-03-evaluate-orama-hq-search.md",
+    ".agent/worklog/2026-12-03-evaluate-tinysearch-hq.md",
+    "hq/product/roadmap/MO-26-12-03-01.50.21-evaluate-tinysearch-hq.md"
+  ],
+  "findings": [
+    {
+      "id": "RIN",
+      "severity": "substantive",
+      "description": "The ticket requires an initialization comparison, but the worklog originally reported only query timing; readers could not assess this dimension.",
+      "paths": [
+        ".agent/worklog/2026-12-03-evaluate-tinysearch-hq.md"
+      ],
+      "disposition": "fixed",
+      "response": "Added measured MiniSearch payload reload and TinySearch WASM instantiation times for both corpora, with limits, in commit 9ecd9f9d682db1cab206f52b3d50b2cbc7fbbc90.",
+      "condition": {
+        "paths": [
+          ".agent/worklog/2026-12-03-evaluate-tinysearch-hq.md"
+        ],
+        "evidence": "Check the initialization figures against /tmp/tinysearch-hq-eval/bench/results.jsonl and run git diff --check; state that WASM instantiation excludes sidecar parsing and network transfer."
+      },
+      "conditionMet": "Asserted both rounded table rows against results.jsonl (Darwin 86.20/0.69/0.57 ms; Lakina 243.09/0.84/0.72 ms), documented that WASM timing excludes sidecar parse and network, and git diff --check passed. Only the conditioned worklog changed."
+    }
+  ]
+}
+```
