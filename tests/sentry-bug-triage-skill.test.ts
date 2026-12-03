@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import matter from "@11ty/gray-matter";
@@ -81,6 +81,14 @@ Run morpheus skills guide sentry-bug-triage while investigating an app bug. Chec
       expect(result.issues).toEqual([]);
       expect(await readFile(join(root, PATHS[0]!), "utf8")).toBe(sentryBugTriagePointerSkill());
       expect(await readFile(join(root, PATHS[1]!), "utf8")).toBe(`${legacy}\nProject-specific note.\n`);
+
+      const shared = join(root, "shared-sentry-skill.md");
+      await writeFile(shared, legacy);
+      await rm(join(root, PATHS[0]!));
+      await symlink(shared, join(root, PATHS[0]!));
+      expect((await syncProjectSkills(root, "company", false)).issues).toEqual([]);
+      expect((await lstat(join(root, PATHS[0]!))).isSymbolicLink()).toBe(true);
+      expect(await readFile(shared, "utf8")).toBe(legacy);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

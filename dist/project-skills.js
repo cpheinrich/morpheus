@@ -1,4 +1,4 @@
-import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import matter from "@11ty/gray-matter";
@@ -232,13 +232,30 @@ async function validateOrUpgradeExisting(absolute, path, definition, content, ch
         result.present.push(path);
         return;
     }
-    if (check) {
-        result.issues.push(`${path}: outdated Morpheus Sentry pointer (run morpheus skills sync)`);
-        return;
-    }
     try {
-        await writeFile(absolute, definition.render(), "utf8");
-        result.present.push(path);
+        const original = await lstat(absolute);
+        if (!original.isFile()) {
+            result.present.push(path); // A symlink or other project-owned path is never replaced.
+            return;
+        }
+        if (check) {
+            result.issues.push(`${path}: outdated Morpheus Sentry pointer (run morpheus skills sync)`);
+            return;
+        }
+        const temporary = join(dirname(absolute), `.${basename(absolute)}.${randomUUID()}.morpheus-skill-tmp`);
+        await writeFile(temporary, definition.render(), { encoding: "utf8", flag: "wx" });
+        try {
+            const latest = await lstat(absolute);
+            if (!latest.isFile() || latest.ino !== original.ino || await readFile(absolute, "utf8") !== LEGACY_SENTRY_POINTER) {
+                result.issues.push(`${path}: changed during Sentry pointer update; retry sync`);
+                return;
+            }
+            await rename(temporary, absolute);
+            result.present.push(path);
+        }
+        finally {
+            await rm(temporary, { force: true });
+        }
     }
     catch (writeError) {
         result.issues.push(`${path}: could not update Sentry pointer (${writeError instanceof Error ? writeError.message : String(writeError)})`);
