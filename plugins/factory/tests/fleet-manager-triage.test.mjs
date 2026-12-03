@@ -10,12 +10,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertManagerRoute, readWorkerConfig, workerResult } from "../src/gateway-worker.mjs";
-import { managerClaudeArgs, managerDecision, managerInferenceOnly, managerPacket, managerProfile, managerProject, managerSandbox } from "../src/fleet-manager-triage.mjs";
+import { managerClaudeArgs, managerDecision, managerInferenceOnly, managerPacket, managerProfile, managerProject, managerRequest, managerSandbox } from "../src/fleet-manager-triage.mjs";
 import { invocationFromWorker } from "../src/fleet-receipt.mjs";
+import { assertManagerMirror, fetchStudioRevision } from "../src/fleet-source.mjs";
 
 const darwin = process.platform === "darwin";
 const head = "b".repeat(40);
 const source = { project: managerProject, revision: head, checkout: "git" };
+const enrollment = { project: "example-manager", repo: "example/morpheus", ownerId: 11, base: "main" };
+const enrolledSource = { ...source, ...enrollment, profile: managerProfile, pr: 17 };
 const decision = { version: 1, pr: 17, head, action: "wait", summary: "The draft needs more evidence.", reasoning: "A diff alone does not show acceptance." };
 const decisionJson = JSON.stringify(decision);
 const decisionBlock = "```json\n" + JSON.stringify(decision, null, 2) + "\n```";
@@ -65,10 +68,43 @@ test("the executor supplies only exact committed Git data and rejects an oversiz
   const data = JSON.parse(packet.split("\n").at(-1));
   assert.deepEqual({ ...data, diff: data.diff.split("\n").at(-2) }, { pr: 17, head: checkout, comparison, diff: "+synthetic repository instructions" });
   assert.equal(packet.includes("synthetic untracked host data"), false);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  const enrolledBrief = JSON.stringify({ repo: enrollment.repo, project: enrollment.project, ownerId: enrollment.ownerId,
+    pr: 17, head: checkout, base: "main", route: "triage" });
+  const exact = { ...enrolledSource, revision: checkout };
+  assert.equal(await managerPacket(cwd, exact, enrolledBrief, enrollment), packet);
+  assert.throws(() => managerRequest(enrolledBrief, { ...exact, pr: 18 }, enrollment), /source mismatch/);
+  assert.throws(() => managerRequest(enrolledBrief, exact, { ...enrollment, ownerId: 12 }), /source mismatch/);
+  assert.throws(() => managerRequest(enrolledBrief + " ", exact, enrollment), /source mismatch/);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release");
+  await assert.rejects(managerPacket(cwd, exact, enrolledBrief, enrollment), /compare to main/);
   await assert.rejects(managerPacket(cwd, source, brief(head)), /checkout mismatch/);
   await writeFile(join(cwd, "large.txt"), "a".repeat(52 * 1024));
   const large = commit("oversized");
   await assert.rejects(managerPacket(cwd, { ...source, revision: large }, brief(large)), { code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
+});
+
+test("enrolled workers require the exact marked source and cannot run under a legacy or ordinary config", () => {
+  const config = { fleetManagerTriage: { enrollment } };
+  assert.equal(assertManagerRoute(config, enrolledSource, "claude"), undefined);
+  for (const [worker, fields] of [[{}, {}], [{ fleetManagerTriage: {} }, {}], [config, { profile: undefined }],
+    [config, { ownerId: 12 }], [config, { repo: "another/morpheus" }], [config, { project: "another-project" }],
+    [config, { base: "release" }], [config, { pr: undefined }]])
+    assert.throws(() => assertManagerRoute(worker, { ...enrolledSource, ...fields }, "claude"), /protected packet route/);
+});
+
+test("rejects a canonical wrong upstream before fetching even when the mirror contains the exact SHA", async t => {
+  const mirror = await fixture(t);
+  const git = (...args) => execFileSync("/usr/bin/git", ["-C", mirror, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "--template=");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Exact object", "--allow-empty");
+  const revision = git("rev-parse", "HEAD");
+  git("remote", "add", "origin", "https://github.com/another/morpheus.git");
+  await assert.rejects(fetchStudioRevision(mirror, revision, enrollment), /mirror does not match enrolled/);
+  git("remote", "set-url", "origin", "git@github.com:example/morpheus.git");
+  await assertManagerMirror(mirror, enrollment.repo);
+  git("config", "url.https://github.com/another/.insteadOf", "git@github.com:example/");
+  await assert.rejects(fetchStudioRevision(mirror, revision, enrollment), /mirror does not match enrolled/);
 });
 
 test("the macOS process can read scratch data and refuses an adjacent placeholder", { skip: !darwin }, async t => {
@@ -116,6 +152,8 @@ test("packet relay accepts plain inference fields and rejects provider tool decl
 });
 
 test("the decision parser accepts bare JSON and the observed fenced result", () => {
+  assert.equal(managerDecision(decisionJson, head, 17), decisionJson);
+  assert.equal(managerDecision(decisionJson, head, 18), undefined);
   assert.equal(managerDecision(` \t${decisionJson}\r\n`, head), decisionJson);
   assert.equal(managerDecision(decisionBlock, head), decisionJson);
   assert.equal(managerDecision(observedResult, head), decisionJson);

@@ -6,7 +6,6 @@ import { type PullRequestFacts, type Routed, TRIAGE_REASON } from "./sweep.js";
 
 const REPO = "cpheinrich/morpheus";
 const PROJECT = "morpheus-manager-triage";
-const ROOT = PROJECT;
 const PROFILE = "manager-triage-packet-v1";
 export const FLEET_DECISION = "decision.json";
 const artifactLimit = 16 * 1024;
@@ -15,22 +14,46 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const positive = z.number().int().positive();
+const repository = z.string().max(150).regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/);
+
+export function fleetArtifactTarget(repo: string): string {
+  return repo === REPO ? "morpheus" : `~${repo.replace("/", "~")}~`;
+}
 
 const Target = z.strictObject({
-  repo: z.literal(REPO), project: z.literal(PROJECT), ownerId: positive, pr: positive,
+  repo: repository, project: id, ownerId: positive, pr: positive,
   head: sha, base: z.literal("main"), route: z.literal(TRIAGE_REASON),
-});
+}).refine(value => validProject(value.repo, value.project));
 export type FleetTarget = z.infer<typeof Target>;
-type Pilot = { ownerId: number; pr: number };
+type Pilot = Pick<FleetTarget, "repo" | "project" | "ownerId" | "pr">;
 
-export function fleetPilot(repo: string, config: { enabled?: string; owner?: string; pr?: string }): Pilot | undefined {
+function validProject(repo: string, project: string): boolean {
+  return project === PROJECT ? repo === REPO : repo.toLowerCase() !== REPO;
+}
+
+export function fleetPilot(repo: string, config: { enabled?: string; project?: string; owner?: string; pr?: string }): Pilot | undefined {
   if (config.enabled !== "true") return undefined;
   const parseId = (value: string | undefined) => /^[1-9][0-9]*$/.test(value ?? "") ? positive.safeParse(Number(value)).data : undefined;
   const ownerId = parseId(config.owner);
   const pr = parseId(config.pr);
-  if (repo !== REPO || !ownerId || !pr)
-    throw new Error("Manager Fleet pilot requires cpheinrich/morpheus, a numeric GitHub owner ID and one PR number");
-  return { ownerId, pr };
+  const project = config.project || (repo === REPO ? PROJECT : "");
+  if (!repository.safeParse(repo).success || !id.safeParse(project).success ||
+      !validProject(repo, project) || !ownerId || !pr)
+    throw new Error("Manager Fleet triage requires an enrolled repository and Fleet project, a numeric GitHub owner ID and one PR number");
+  return { repo, project, ownerId, pr };
+}
+
+export function configuredFleetPilot(repo: string, env: NodeJS.ProcessEnv): Pilot | undefined {
+  return fleetPilot(repo, {
+    enabled: env["GH_MANAGER_FLEET_PILOT"], project: env["GH_MANAGER_FLEET_PROJECT"],
+    owner: env["GH_MANAGER_FLEET_OWNER_ID"], pr: env["GH_MANAGER_FLEET_PR"],
+  });
+}
+
+export function configuredFleetTarget(value: unknown, pilot: Pilot | undefined): FleetTarget | undefined {
+  const target = Target.safeParse(value).data;
+  if (target && pilot && target.repo === pilot.repo && target.project === pilot.project &&
+      target.ownerId === pilot.ownerId && target.pr === pilot.pr) return target;
 }
 
 export function matchesFleetTarget(target: FleetTarget, facts: PullRequestFacts, route: Routed): boolean {
@@ -51,7 +74,7 @@ export function routeFleetPilot(prs: PullRequestFacts[], routes: Routed[], pilot
       throw new Error("GitHub did not report an authenticated author ID for a Manager session");
     if (facts.authorId !== pilot.ownerId) return route;
     const candidate = Target.safeParse({
-      repo: REPO, project: PROJECT, ownerId: pilot.ownerId, pr: pilot.pr,
+      ...pilot,
       head: route.headSha, base: "main", route: TRIAGE_REASON,
     }).data;
     if (!candidate || !matchesFleetTarget(candidate, facts, route)) return { ...route, fleet: "hold" as const };
@@ -65,15 +88,29 @@ export function fleetSubmission(value: unknown) {
   const target = Target.parse(value);
   const messageId = hash(JSON.stringify(target));
   const display = {
-    title: `Triage Morpheus PR #${target.pr}`,
+    title: `Triage ${target.repo === REPO ? "Morpheus" : "scheduled"} PR #${target.pr}`,
     summary: "Classify the scheduled draft from its exact Git revision.",
     pullRequests: [target.pr],
   };
-  return { rootId: ROOT, messageId, text: JSON.stringify(target), display,
-    project: PROJECT, revision: target.head, provider: "claude", speed: "standard" };
+  return { rootId: target.project, messageId, text: JSON.stringify(target), display,
+    project: target.project, revision: target.head, provider: "claude", speed: "standard" };
 }
 
-const Source = z.strictObject({ project: z.literal(PROJECT), revision: sha, checkout: z.literal("git") });
+export function fleetSubmitOperation(target: FleetTarget): "submit" | "submit_manager_triage" {
+  return target.project === PROJECT ? "submit" : "submit_manager_triage";
+}
+
+const GitSource = z.strictObject({ project: id, revision: sha, checkout: z.literal("git") });
+const Source = z.union([GitSource, GitSource.extend({
+  profile: z.literal(PROFILE), repo: repository, ownerId: positive, base: z.literal("main"), pr: positive,
+})]);
+
+function expectedSource(target: FleetTarget) {
+  const source = { project: target.project, revision: target.head, checkout: "git" };
+  return target.project === PROJECT ? source : {
+    ...source, profile: PROFILE, repo: target.repo, ownerId: target.ownerId, base: target.base, pr: target.pr,
+  };
+}
 const Selection = z.strictObject({
   provider: z.literal("claude"), gateway: id, model: z.string().min(1).max(128), speed: z.literal("standard").optional(),
 });
@@ -104,9 +141,9 @@ const TriageDecision = Decision.pick({
   version: true, pr: true, head: true, summary: true, reasoning: true, missing: true, remainingChecks: true,
 }).extend({ action: z.enum(["incomplete", "dormant", "wait"]) });
 
-function matchesFleetSubmission(value: unknown, request: ReturnType<typeof fleetSubmission>) {
+function matchesFleetSubmission(value: unknown, target: FleetTarget, request: ReturnType<typeof fleetSubmission>) {
   const task = Task.safeParse(value).data;
-  return task && task.source.revision === request.revision && task.brief.messageId === request.messageId
+  return task && isDeepStrictEqual(task.source, expectedSource(target)) && task.brief.messageId === request.messageId
     && task.brief.text === request.text ? task : undefined;
 }
 
@@ -116,7 +153,7 @@ function fleetResultBinding(value: unknown, target: FleetTarget) {
   const { task, receipt } = result;
   const artifact = task.result.artifacts[0];
   const last = task.lastAttempt;
-  if (!matchesFleetSubmission(task, fleetSubmission(target))) return undefined;
+  if (!matchesFleetSubmission(task, target, fleetSubmission(target))) return undefined;
   if (receipt.taskId !== task.id || receipt.attemptId !== last.id || receipt.hostId !== last.hostId
       || task.eligibleSlots[0] !== last.slotId
       || receipt.slotId !== last.slotId || !isDeepStrictEqual(receipt.source, task.source)
@@ -148,12 +185,12 @@ interface FleetTriageClient {
 export async function requestManagerTriage(target: FleetTarget, client: FleetTriageClient) {
   const request = fleetSubmission(target);
   const submitted = await client.submit(request);
-  const original = matchesFleetSubmission(submitted.task, request);
+  const original = matchesFleetSubmission(submitted.task, target, request);
   if (!original) return { status: "submission-mismatch" };
 
   const scope = { rootId: request.rootId, taskId: original.id };
   const snapshot = await client.wait(scope);
-  const task = matchesFleetSubmission(snapshot.task, request);
+  const task = matchesFleetSubmission(snapshot.task, target, request);
   if (snapshot.pending) return { status: "pending" };
   if (!task || task.id !== original.id || task.contextId !== original.contextId
       || !isDeepStrictEqual(task.selection, original.selection)

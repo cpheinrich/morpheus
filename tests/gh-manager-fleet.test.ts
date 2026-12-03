@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ghManagerApply, ghManagerPrompt, ghManagerSweep } from "../src/cli/gh-manager.js";
-import { fleetPilot, fleetSubmission, readFleetDecision, requestManagerTriage, routeFleetPilot, type FleetTarget } from "../src/gh-manager/fleet-pilot.js";
+import { fleetPilot, fleetSubmission, fleetSubmitOperation, readFleetDecision, requestManagerTriage, routeFleetPilot, type FleetTarget } from "../src/gh-manager/fleet-pilot.js";
 import { execute, fetchLiveState, fetchMarker, fetchOpenPullRequests, fetchPolicy } from "../src/gh-manager/github.js";
 import { GhManagerPolicy } from "../src/gh-manager/policy.js";
 import { parseMarker, sweep, type PullRequestFacts } from "../src/gh-manager/sweep.js";
@@ -20,6 +20,7 @@ const taskId = "11111111-1111-4111-8111-111111111111";
 const attemptId = "22222222-2222-4222-8222-222222222222";
 const policy = GhManagerPolicy.parse({ version: 1 });
 const target: FleetTarget = { repo, project: "morpheus-manager-triage", ownerId: 101, pr: 17, head, base: "main", route: "triage" };
+const second = { ...target, repo: "example/morpheus", project: "example-manager", ownerId: 303 };
 const now = new Date("2026-12-01T00:00:00Z");
 
 function pr(overrides: Partial<PullRequestFacts> = {}): PullRequestFacts {
@@ -31,7 +32,7 @@ function pr(overrides: Partial<PullRequestFacts> = {}): PullRequestFacts {
   };
 }
 
-function completion(overrides: Record<string, unknown> = {}) {
+function completion(overrides: Record<string, unknown> = {}, selected = target) {
   const text = JSON.stringify({
     version: 1, pr: 17, head, action: "incomplete", summary: "The draft is incomplete.",
     reasoning: "The roadmap still requires an export.", missing: "Add the report export.", ...overrides,
@@ -41,10 +42,11 @@ function completion(overrides: Record<string, unknown> = {}) {
     objectName: `factory/${taskId}/${attemptId}/decision.json`, generation: "12345678901234567890",
     sha256: createHash("sha256").update(text).digest("hex"),
   };
-  const source = { project: target.project, revision: head, checkout: "git" };
+  const source = { project: selected.project, revision: head, checkout: "git",
+    ...(selected === target ? {} : { profile: "manager-triage-packet-v1", repo: selected.repo, ownerId: selected.ownerId, base: selected.base, pr: selected.pr }) };
   const selection = { provider: "claude", model: "claude-test-model", gateway: "fixture-gateway" };
   const worker = { hostId: "fixture-host", slotId: "fixture-slot" };
-  const request = fleetSubmission(target);
+  const request = fleetSubmission(selected);
   return {
     task: {
       id: taskId, contextId: "c".repeat(64), brief: { messageId: request.messageId, text: request.text, role: "ROLE_USER" },
@@ -98,7 +100,8 @@ describe("Fleet pilot admission", () => {
   });
 
   it("refuses invalid trusted configuration or absent authenticated identity", () => {
-    expect(() => fleetPilot("other/morpheus", config)).toThrow("requires cpheinrich/morpheus");
+    expect(() => fleetPilot("other/morpheus", config)).toThrow("enrolled repository and Fleet project");
+    expect(() => fleetPilot("other/morpheus", { ...config, project: target.project })).toThrow("enrolled repository and Fleet project");
     expect(() => fleetPilot(repo, { ...config, owner: "0" })).toThrow("numeric GitHub owner ID");
     expect(() => fleetPilot(repo, { ...config, pr: "1.5" })).toThrow("one PR number");
     const prs = [pr({ authorId: undefined })];
@@ -119,6 +122,25 @@ describe("Fleet pilot admission", () => {
 });
 
 describe("Fleet result binding", () => {
+  it("preserves the legacy canonical bytes and SHA-256 even when input fields are reordered", () => {
+    const request = fleetSubmission({ head, ...Object.fromEntries(Object.entries(target).filter(([key]) => key !== "head")) });
+    expect(request).toMatchObject({
+      rootId: "morpheus-manager-triage",
+      text: '{"repo":"cpheinrich/morpheus","project":"morpheus-manager-triage","ownerId":101,"pr":17,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","base":"main","route":"triage"}',
+      messageId: "aee3e8aea6d42f67db43b84e569fc016b176b9f466160bd198436d031bd666a7",
+    });
+    expect(fleetSubmitOperation(target)).toBe("submit");
+  });
+
+  it("requires the profiled source for the second repository", () => {
+    const result = completion({}, second);
+    expect(fleetSubmitOperation(second)).toBe("submit_manager_triage");
+    expect(readFleetDecision(result, second)?.action).toBe("incomplete");
+    for (const fields of [{ profile: undefined }, { repo }, { project: target.project }, { ownerId: 101 }, { pr: 18 }]) {
+      const source = { ...result.task.source, ...fields };
+      expect(readFleetDecision({ ...result, task: { ...result.task, source }, receipt: { ...result.receipt, source } }, second)).toBeUndefined();
+    }
+  });
   it("submits identical bytes and key across ticks and scopes reads to the original task", async () => {
     const result = completion();
     const submit = vi.fn().mockResolvedValue({ task: result.task });
@@ -222,6 +244,7 @@ describe("Fleet pilot CLI boundaries", () => {
     vi.stubEnv("GH_MANAGER_FLEET_OWNER_ID", "101");
     vi.stubEnv("GH_MANAGER_FLEET_PR", "17");
     vi.stubEnv("GH_MANAGER_FLEET_RESULT", envelope);
+    vi.stubEnv("GITHUB_EVENT_NAME", "schedule");
     vi.stubEnv("GH_MANAGER_CHECKOUT", directory);
     vi.mocked(fetchPolicy).mockReturnValue(policy);
     vi.mocked(fetchOpenPullRequests).mockReturnValue([pr(), pr({ number: 20, authorId: 202 })]);
@@ -264,6 +287,54 @@ describe("Fleet pilot CLI boundaries", () => {
     expect(output).toContain("sessions=[17,20]");
     expect(output).toContain("apply-sessions=[17,20]");
     expect(output.some(line => line.startsWith("fleet-request="))).toBe(false);
+  });
+
+  it("uses the second repository's trusted caller configuration and live identity at apply", () => {
+    const facts = { headRepository: second.repo, baseRepository: second.repo, authorId: second.ownerId };
+    vi.stubEnv("GH_MANAGER_FLEET_PROJECT", second.project);
+    vi.stubEnv("GH_MANAGER_FLEET_OWNER_ID", String(second.ownerId));
+    vi.mocked(fetchOpenPullRequests).mockReturnValue([pr(facts), pr({ ...facts, number: 20, authorId: 202 })]);
+    ghManagerSweep(second.repo, sweepFile);
+    expect(readFileSync(outputs, "utf8")).toContain("artifact-target=~example~morpheus~");
+    expect(readFileSync(outputs, "utf8")).toContain("artifact-target=morpheus");
+    const file = JSON.parse(readFileSync(sweepFile, "utf8"));
+    expect(file.fleetTarget).toEqual(second);
+    expect(file.routed.map((route: { fleet?: string }) => route.fleet)).toEqual(["triage", undefined]);
+    writeFileSync(envelope, JSON.stringify(completion({}, second)));
+    vi.mocked(fetchLiveState).mockReturnValue(live(facts));
+    const applySecond = (dryRun = false) => {
+      ghManagerApply(second.repo, "17", sweepFile, undefined, outcome, dryRun);
+      return JSON.parse(readFileSync(outcome, "utf8"));
+    };
+    for (const field of [{ repo }, { project: "wrong-project" }, { ownerId: 202 }, { pr: 20 }]) {
+      writeFileSync(sweepFile, JSON.stringify({ ...file, fleetTarget: { ...second, ...field } }));
+      expect(applySecond().did).toEqual([]);
+    }
+    writeFileSync(sweepFile, JSON.stringify(file));
+    expect(applySecond(true).did).toEqual([]);
+    vi.stubEnv("GITHUB_EVENT_NAME", "workflow_dispatch");
+    expect(applySecond().did).toEqual([]);
+    vi.stubEnv("GITHUB_EVENT_NAME", "schedule");
+    vi.mocked(fetchLiveState).mockReturnValue(live({ ...facts, headSha: moved }));
+    expect(applySecond().did).toEqual([]);
+    vi.mocked(fetchLiveState).mockReturnValue(live({ ...facts, authorId: 202 }));
+    expect(applySecond().did).toEqual([]);
+    expect(execute).not.toHaveBeenCalled();
+    vi.mocked(fetchLiveState).mockReturnValue(live(facts));
+    expect(applySecond().did).toEqual(["comment", "add-label manager:incomplete"]);
+    expect(fetchLiveState).toHaveBeenLastCalledWith(second.repo, 17);
+    expect(sessionPushed).toHaveBeenLastCalledWith(directory, head, head, "origin/main");
+
+    vi.mocked(execute).mockClear();
+    delete file.routed[0].fleet;
+    writeFileSync(sweepFile, JSON.stringify(file));
+    expect(applySecond().did).toEqual([]);
+    expect(execute).not.toHaveBeenCalled();
+    const decision = join(directory, "decision-20.json");
+    writeFileSync(decision, Buffer.from(completion({ pr: 20 }).bytes, "base64"));
+    vi.mocked(fetchLiveState).mockReturnValue(live({ ...facts, number: 20, authorId: 202 }));
+    ghManagerApply(second.repo, "20", sweepFile, decision, outcome, false);
+    expect(JSON.parse(readFileSync(outcome, "utf8")).did).toEqual(["comment", "add-label manager:incomplete"]);
   });
 
   it("applies a verified result once through the existing triage plan", () => {

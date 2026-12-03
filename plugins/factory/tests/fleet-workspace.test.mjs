@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import childProcess, { execFileSync, spawn } from "node:child_process";
 import { once, EventEmitter } from "node:events";
 import { PassThrough, Readable } from "node:stream";
@@ -249,31 +249,56 @@ test("inspection admits only its dedicated controller and slot and settles only 
   assert.equal(snapshot.value.receipt.profile, inspectionProfile);
 });
 
-test("Manager controller replays one dedicated task and reads its scoped receipt and exact stored artifact", async t => {
+for (const legacy of [true, false]) test(`Manager controller replays and settles the ${legacy ? "legacy" : "enrolled"} packet`, async t => {
   const f = await fixture(t), objects = privateInputStore(false), api = await service(t, f, objects, true);
+  const projectId = legacy ? managerProject : "example-manager";
+  const repo = legacy ? "cpheinrich/morpheus" : "example/morpheus";
+  const enrollment = { project: projectId, repo, ownerId: 101, base: "main" };
+  const operation = legacy ? "submit" : "submit_manager_triage";
   const project = { ...api.config.projects.app, workspace: undefined, workspaceKey: "manager-lock", eligibleSlots: ["manager-slot"] };
-  api.config.projects[managerProject] = project;
-  api.config.users.manager = { role: "controller", projects: [managerProject] };
+  api.config.projects[projectId] = project;
+  api.config.users.manager = { role: "controller", projects: [projectId] };
   api.config.users.runner = { role: "worker", hostId: "manager-host", slotId: "manager-slot" };
   api.config.claudeSelection = { provider: "claude", gateway: "fixture-claude", model: "claude-sonnet-4-6" };
-  const request = { project: managerProject, rootId: managerProject, provider: "claude", speed: "standard",
-    revision: f.revisions.app, messageId: "fixture-id", text: "fixture intent",
+  const brief = { repo, project: projectId, ownerId: 101, pr: 17, head: f.revisions.app, base: "main", route: "triage" };
+  const text = JSON.stringify(brief);
+  const hash = value => createHash("sha256").update(value).digest("hex");
+  const request = { project: projectId, rootId: projectId, provider: "claude", speed: "standard",
+    revision: f.revisions.app, messageId: hash(text), text,
     display: { title: "Triage Morpheus PR #17", summary: "Classify the selected draft.", pullRequests: [17] } };
-  assert.equal((await api.call("submit", request)).status, 403);
-  assert.equal((await api.call("submit", { ...request, display: undefined }, "manager")).status, 403);
+  if (!legacy) {
+    assert.equal((await api.call(operation, request, "manager")).status, 403, "missing protected project configuration");
+    project.managerTriage = { ...enrollment, controllerUid: "manager" };
+    api.config.users.other = { role: "controller", projects: [projectId] };
+    assert.equal((await api.call(operation, request, "other")).status, 403);
+    api.config.users.manager.projects.push("app");
+    assert.equal((await api.call(operation, request, "manager")).status, 403, "controller has an additional grant");
+    api.config.users.manager.projects.pop();
+    assert.equal((await api.call("submit", request, "manager")).status, 403, "ordinary submission cannot use this enrollment");
+    for (const fields of [{ repo: "another/morpheus" }, { project: "app" }, { ownerId: 102 },
+      { head: f.revisions.library }, { base: "release" }, { pr: 18 }, { unrelated: true }]) {
+      const altered = JSON.stringify({ ...brief, ...fields });
+      assert.equal((await api.call(operation, { ...request, text: altered, messageId: hash(altered) }, "manager")).status, 403);
+    }
+    for (const fields of [{ rootId: "wrong-root" }, { speed: "fast" }, { messageId: "wrong-message" }])
+      assert.equal((await api.call(operation, { ...request, ...fields }, "manager")).status, 403);
+  }
+  assert.equal((await api.call(operation, request)).status, 403);
+  assert.equal((await api.call(operation, { ...request, display: undefined }, "manager")).status, 403);
   api.config.projects.app = { ...api.config.projects.app, eligibleSlots: ["manager-slot"] };
-  assert.equal((await api.call("submit", request, "manager")).status, 403);
+  assert.equal((await api.call(operation, request, "manager")).status, 403);
   api.config.projects.app.eligibleSlots = ["slot"];
-  const submitted = await api.call("submit", request, "manager");
+  const submitted = await api.call(operation, request, "manager");
   assert.equal(submitted.status, 200);
   const { task } = submitted.value;
   assert.deepEqual(submitted.value, { task, replay: false });
-  assert.deepEqual(task.source, { project: managerProject, revision: f.revisions.app, checkout: "git" });
+  assert.deepEqual(task.source, { project: projectId, revision: f.revisions.app, checkout: "git",
+    ...(legacy ? {} : { profile: managerProfile, repo, ownerId: 101, base: "main", pr: 17 }) });
   assert.deepEqual(task.brief, { text: request.text, messageId: request.messageId, role: "ROLE_USER", createdAt: 100 });
   assert.deepEqual(task.display, request.display);
-  assert.deepEqual((await api.call("submit", request, "manager")).value, { task, replay: true });
+  assert.deepEqual((await api.call(operation, request, "manager")).value, { task, replay: true });
   const { id: taskId } = task;
-  const scope = { rootId: managerProject, taskId };
+  const scope = { rootId: projectId, taskId };
   const attempt = { taskId, attemptId: randomUUID() };
   const invocation = { launch: "session", admissionId: randomUUID(), sessionId: randomUUID(), profile: managerProfile };
   const { hostId, slotId } = api.config.users.runner;
@@ -294,6 +319,7 @@ test("Manager controller replays one dedicated task and reads its scoped receipt
   const finish = { ...attempt, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId: invocation.admissionId,
     result: { summary: "fixture decision", artifacts: [file.name] } };
   assert.equal((await api.call("finish", { ...finish, invocation: { ...invocation, profile: undefined } }, "runner")).status, 400);
+  assert.equal((await api.call("finish", { ...finish, invocation, result: { summary: "fixture without artifact" } }, "runner")).status, 400);
   assert.deepEqual(await api.call("finish", { ...finish, invocation }, "runner"), { status: 200, value: { settled: true } });
   const terminal = (await api.call("get", scope, "manager")).value;
   assert.deepEqual(terminal.receipt, { ...invocation, ...attempt, hostId, slotId, source: task.source, selection: task.selection,
@@ -900,7 +926,7 @@ exec /usr/bin/git "$@"
   assert.deepEqual(await readdir(join(f.state, "unattended", ambiguous)), []);
 });
 
-async function exchange(f, job, protectedConfig = true, environment = {}, afterSend) {
+async function exchangeOutput(f, job, protectedConfig = true, environment = {}, afterSend) {
   const child = spawn(process.execPath, [...(protectedConfig ? ["--import", f.preload] : []), executorScript, f.configPath, "app"], {
     env: { ...process.env, PATH: `${f.bin}:${process.env.PATH}`, FACTORY_HOME: f.state, FIXTURE_GATEWAY_KEY: "synthetic-key", ...environment }, stdio: ["pipe", "pipe", "inherit"],
   });
@@ -910,14 +936,78 @@ async function exchange(f, job, protectedConfig = true, environment = {}, afterS
   try { await afterSend?.(child); }
   catch (error) { child.stdin.end(); await finished; throw error; }
   assert.equal((await finished)[0], 0);
-  return JSON.parse(stdout).outcome;
+  return stdout.trim().split("\n").map(line => JSON.parse(line));
 }
+
+const exchange = async (...args) => (await exchangeOutput(...args)).at(-1).outcome;
 
 function invocation(f, source, attemptId, extra = {}) {
   return { task: { source, selection: { provider: "codex", gateway: "fixture", model: f.config.model } },
     binding: { taskId: randomUUID(), attemptId, workspace: source.workspace }, checkout: { attemptId },
     gatewayBaseUrl: f.config.gateway.baseUrl, admissionId: randomUUID(), prompt: "Synthetic qualification", ...extra };
 }
+
+test("the enrolled executor only republishes a recovery decision under its current protected binding", async t => {
+  const f = await fixture(t);
+  const mirror = f.mirrors.app;
+  const repository = "example/morpheus";
+  git(mirror, "fetch", "--unshallow", "origin");
+  git(mirror, "remote", "set-url", "origin", `https://github.com/${repository}.git`);
+  const binary = join(dirname(f.configPath), "cbm");
+  await writeFile(binary, "unused fixture executable", { mode: 0o700 });
+  const enrollment = { project: "app", repo: repository, ownerId: 101, base: "main", sourceMirror: mirror };
+  const config = { ...f.config, sandbox: "read-only", fleetClaude: {
+    gateway: { ...f.config.gateway, provider: "claude" }, model: "claude-sonnet-4-6",
+  }, fleetManagerTriage: { claudeBinary: binary, enrollment } };
+  delete config.fleetWorkspace;
+  const setEnrollment = async current => writeFile(f.configPath, JSON.stringify({ ...config,
+    fleetManagerTriage: current && { claudeBinary: binary, enrollment: current } }));
+  await setEnrollment(enrollment);
+
+  const source = { project: "app", repo: repository, ownerId: 101, base: "main", pr: 17, revision: f.revisions.app, checkout: "git", profile: managerProfile };
+  const attemptId = randomUUID(), admissionId = randomUUID(), sessionId = randomUUID();
+  const checkout = { ...f.policy.repositories[0], mirror, attemptId };
+  assert.deepEqual(await exchange(f, { op: "prepare", source, checkout }), { prepared: true });
+  const binding = { taskId: randomUUID(), attemptId };
+  const dir = join(f.state, "unattended", admissionId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "admission.json"), JSON.stringify({ admissionId, sessionId: null,
+    binding: { profile: managerProfile, managerPr: source.pr, gateway: { provider: "claude" }, fleet: { ...binding, source } } }));
+  await writeFile(join(dir, "process.json"), JSON.stringify({ runId: admissionId, state: "exited", cleanupVerified: true, exitCode: 0 }));
+  const decision = { version: 1, pr: source.pr, head: source.revision, action: "wait",
+    summary: "Insufficient evidence to classify.", reasoning: "The exact diff does not establish the acceptance criteria." };
+  const events = pr => [
+    { type: "system", subtype: "init", session_id: sessionId, tools: [], mcp_servers: [] },
+    { type: "result", subtype: "success", session_id: sessionId, is_error: false, num_turns: 1, result: JSON.stringify({ ...decision, pr }) },
+  ].map(event => JSON.stringify(event)).join("\n");
+  await writeFile(join(dir, "events.jsonl"), events(17));
+  const request = { op: "recover", admissionId, binding, recovery: { source, checkout } };
+  const [artifact, response] = await exchangeOutput(f, request);
+  assert.deepEqual(artifact.artifact, { name: "decision.json", type: "application/json",
+    bytes: Buffer.from(JSON.stringify(decision)).toString("base64") });
+  assert.equal(response.outcome.result.outcome, "completed");
+
+  const refuses = async (input = request, protectedConfig = true) => {
+    const rows = await exchangeOutput(f, input, protectedConfig);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].outcome.terminationVerified, true);
+    assert.notEqual(rows[0].outcome.result?.outcome, "completed");
+  };
+  await refuses(request, false);
+  await refuses({ ...request, recovery: { source: { ...source, profile: undefined }, checkout } });
+  await setEnrollment(undefined);
+  await refuses();
+  for (const fields of [{ repo: "another/morpheus" }, { ownerId: 102 }, { project: "other" }]) {
+    await setEnrollment({ ...enrollment, ...fields });
+    await refuses();
+  }
+  await setEnrollment(enrollment);
+  git(mirror, "remote", "set-url", "origin", "https://github.com/another/morpheus.git");
+  await refuses();
+  git(mirror, "remote", "set-url", "origin", `https://github.com/${repository}.git`);
+  await writeFile(join(dir, "events.jsonl"), events(18));
+  await refuses();
+});
 
 test("protected Fleet inspection runs Codex in scratch and reaps the runtime on failure or verified exit",
   { skip: process.platform !== "darwin" || process.getuid() === 0 }, async t => {

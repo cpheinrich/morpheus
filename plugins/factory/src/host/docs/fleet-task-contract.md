@@ -26,11 +26,14 @@ uncertain invocation evidence never becomes never-launched proof. Projects witho
 policy retain the original `project`/`revision` submission. An opted-in project requires exact
 workspace intent from every consumer; there is no downgrade to the single-repository contract.
 
-The dedicated `morpheus-manager-triage` enrollment uses one exclusive slot and a
-controller scoped to that project. Its terminal completion receipt requires the
-`manager-triage-packet-v1` profile and a single `decision.json` artifact. The
-profile comes from protected worker configuration and verified native turn evidence.
-The [Manager runbook](../../../../../docs/runbooks/gh-manager.md#scheduled-morpheus-fleet-pilot)
+Scheduled Manager triage uses one exclusive slot and a controller scoped to that
+project. New enrollments submit through `submit_manager_triage` and bind the repository,
+numeric owner, base, PR and packet profile to the exact Git revision in the admitted source.
+The legacy `morpheus-manager-triage` project keeps its original submission and Git source.
+Both require the `manager-triage-packet-v1` invocation profile and a single
+`decision.json` completion artifact. The invocation profile comes from protected worker
+configuration and verified native turn evidence.
+The [Manager runbook](../../../../../docs/runbooks/gh-manager.md#scheduled-fleet-triage)
 defines qualification and activation.
 
 Claims, capacity, attempt identity, checkout ownership, approval policy, and the provider

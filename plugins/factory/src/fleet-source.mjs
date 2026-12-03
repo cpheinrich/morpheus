@@ -11,14 +11,26 @@ const git = async (args) => (await exec("/usr/bin/git", args, {
   timeout: 120_000, maxBuffer: 64 * 1024,
 })).stdout.trim();
 
+// Inspect the supervisor's real upstream before any network operation. The
+// attempt checkout has a synthetic local origin and cannot establish identity.
+export async function assertManagerMirror(mirror, repo) {
+  if (!isAbsolute(mirror) || await realpath(mirror) !== mirror) throw new Error("Invalid Manager source mirror");
+  const upstream = await git(["-c", `safe.directory=${mirror}`, "-C", mirror, "remote", "get-url", "--all", "origin"]);
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9-]+\/[A-Za-z0-9._-]+?)(?:\.git)?$/.exec(upstream);
+  if (!match || match[1].toLowerCase() !== repo?.toLowerCase())
+    throw new Error("Manager source mirror does not match enrolled GitHub repository");
+}
+
 // The supervisor owns this bare repository and its credential. The executor
 // can read Git objects via the shared directory, with no access to that credential.
-export async function fetchStudioRevision(mirror, revision) {
+export async function fetchStudioRevision(mirror, revision, manager) {
   if (!isAbsolute(mirror) || !sha.test(revision)) throw new Error("Invalid Studio source");
+  if (manager) await assertManagerMirror(mirror, manager.repo);
   const head = await git(["-C", mirror, "ls-remote", "--symref", "--exit-code", "origin", "HEAD"]);
   const symbolic = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(head);
   const comparison = /^([0-9a-f]{40})\tHEAD$/m.exec(head);
   if (!symbolic || !comparison) throw new Error("Studio origin has no Git default branch");
+  if (manager && symbolic[1] !== manager.base) throw new Error("Manager origin default branch differs from enrollment");
   await git(["check-ref-format", `refs/heads/${symbolic[1]}`]);
   const snapshot = { comparisonRef: `refs/remotes/origin/${symbolic[1]}`, comparisonRevision: comparison[1] };
   await fetchRevisions(mirror, revision, snapshot.comparisonRevision);

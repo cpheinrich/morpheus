@@ -7,6 +7,7 @@ import { once } from "node:events";
 import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { downloadTaskInputs } from "./fleet-inputs.mjs";
+import { managerProfile } from "./fleet-manager-triage.mjs";
 
 const maxLine = 12 * 1024 * 1024;
 const noLaunch = (admissionId) => ({ terminationVerified: true, invocation: notLaunched(admissionId), result: { outcome: "failed", summary: "Studio did not start the worker." } });
@@ -125,7 +126,8 @@ export function createStudioExecutor(config, call, checkQuota) {
         } else {
           if (config.fleetWorkspace) throw new Error("Workspace binding required");
           checkout = sourceBinding(config, task);
-          Object.assign(checkout, await fetchStudioRevision(checkout.mirror, task.source.revision));
+          const manager = task.source.profile === managerProfile ? task.source : undefined;
+          Object.assign(checkout, await fetchStudioRevision(checkout.mirror, task.source.revision, manager));
         }
       } catch { return { prepared: false, diagnosticCode: "source_fetch_failed" }; }
       // The journal remains in preparation during this quota check and local

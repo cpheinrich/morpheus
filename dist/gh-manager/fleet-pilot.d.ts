@@ -2,9 +2,10 @@ import { z } from "zod";
 import { Decision } from "./decision.js";
 import { type PullRequestFacts, type Routed } from "./sweep.js";
 export declare const FLEET_DECISION = "decision.json";
+export declare function fleetArtifactTarget(repo: string): string;
 declare const Target: z.ZodObject<{
-    repo: z.ZodLiteral<"cpheinrich/morpheus">;
-    project: z.ZodLiteral<"morpheus-manager-triage">;
+    repo: z.ZodString;
+    project: z.ZodString;
     ownerId: z.ZodNumber;
     pr: z.ZodNumber;
     head: z.ZodString;
@@ -12,15 +13,15 @@ declare const Target: z.ZodObject<{
     route: z.ZodLiteral<"triage">;
 }, z.core.$strict>;
 export type FleetTarget = z.infer<typeof Target>;
-type Pilot = {
-    ownerId: number;
-    pr: number;
-};
+type Pilot = Pick<FleetTarget, "repo" | "project" | "ownerId" | "pr">;
 export declare function fleetPilot(repo: string, config: {
     enabled?: string;
+    project?: string;
     owner?: string;
     pr?: string;
 }): Pilot | undefined;
+export declare function configuredFleetPilot(repo: string, env: NodeJS.ProcessEnv): Pilot | undefined;
+export declare function configuredFleetTarget(value: unknown, pilot: Pilot | undefined): FleetTarget | undefined;
 export declare function matchesFleetTarget(target: FleetTarget, facts: PullRequestFacts, route: Routed): boolean;
 export declare function routeFleetPilot(prs: PullRequestFacts[], routes: Routed[], pilot?: Pilot): {
     routed: Routed[];
@@ -40,6 +41,7 @@ export declare function fleetSubmission(value: unknown): {
     provider: string;
     speed: string;
 };
+export declare function fleetSubmitOperation(target: FleetTarget): "submit" | "submit_manager_triage";
 export declare function readFleetDecision(value: unknown, target: FleetTarget): Decision | undefined;
 type Scope = {
     rootId: string;
@@ -71,9 +73,18 @@ export declare function requestManagerTriage(target: FleetTarget, client: FleetT
             id: string;
             contextId: string;
             source: {
-                project: "morpheus-manager-triage";
+                project: string;
                 revision: string;
                 checkout: "git";
+            } | {
+                project: string;
+                revision: string;
+                checkout: "git";
+                profile: "manager-triage-packet-v1";
+                repo: string;
+                ownerId: number;
+                base: "main";
+                pr: number;
             };
             brief: {
                 messageId: string;
@@ -117,9 +128,18 @@ export declare function requestManagerTriage(target: FleetTarget, client: FleetT
             terminationVerified: true;
             profile: "manager-triage-packet-v1";
             source: {
-                project: "morpheus-manager-triage";
+                project: string;
                 revision: string;
                 checkout: "git";
+            } | {
+                project: string;
+                revision: string;
+                checkout: "git";
+                profile: "manager-triage-packet-v1";
+                repo: string;
+                ownerId: number;
+                base: "main";
+                pr: number;
             };
             selection: {
                 provider: "claude";

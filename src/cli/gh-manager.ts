@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { Decision, type LiveState, type Plan, planDecision, planNoDecision, planRoute, planTriage, planTriageNoDecision } from "../gh-manager/decision.js";
 import { type Outcome, renderDigest } from "../gh-manager/digest.js";
 import { applyEvidence, evidenceUrl } from "../gh-manager/evidence.js";
-import { fleetPilot, matchesFleetTarget, readFleetDecision, routeFleetPilot, type FleetTarget } from "../gh-manager/fleet-pilot.js";
+import { configuredFleetPilot, configuredFleetTarget, fleetArtifactTarget, matchesFleetTarget, readFleetDecision, routeFleetPilot, type FleetTarget } from "../gh-manager/fleet-pilot.js";
 import { assertRepository, execute, publishEvidence, fetchLiveState, fetchMarker, fetchPreviewSources, fetchOpenPullRequests, fetchPolicy, postDigest } from "../gh-manager/github.js";
 import { GH_MANAGER_POLICY_PATH, GhManagerPolicy } from "../gh-manager/policy.js";
 import { resolvePreview } from "../gh-manager/preview.js";
@@ -99,11 +99,7 @@ function carryOut(repo: string, number: number, plan: Plan, dryRun: boolean): Ou
 
 export function ghManagerSweep(repoArg: string | undefined, out: string | undefined): number {
   const repo = assertRepository(repoArg ?? "");
-  const pilot = fleetPilot(repo, {
-    enabled: process.env["GH_MANAGER_FLEET_PILOT"],
-    owner: process.env["GH_MANAGER_FLEET_OWNER_ID"],
-    pr: process.env["GH_MANAGER_FLEET_PR"],
-  });
+  const pilot = configuredFleetPilot(repo, process.env);
   const policy = fetchPolicy(repo);
   if (!policy || !policy.enabled) {
     // Not opted in is an answer, and a different one from "nothing to do".
@@ -119,6 +115,7 @@ export function ghManagerSweep(repoArg: string | undefined, out: string | undefi
   write(out, JSON.stringify(file, null, 2));
   for (const r of routed) console.error(`#${r.number} ${r.route}: ${r.reason} — ${r.detail}`);
   output("enabled", "true");
+  output("artifact-target", fleetArtifactTarget(repo));
   const sessions = routed.filter(r => r.route === "session");
   output("sessions", JSON.stringify(sessions.filter(r => !r.fleet).map(r => r.number)));
   output("apply-sessions", JSON.stringify(sessions.map(r => r.number)));
@@ -200,24 +197,19 @@ export function ghManagerApply(repoArg: string | undefined, prArg: string | unde
   const routed = file.routed.find(r => r.number === number);
   if (!routed) throw new Error(`#${prArg} is not in this sweep`);
   const ctx = { policy: file.policy, attempts: routed.attempts, now: new Date(), runUrl: runUrl() };
+  const pilot = configuredFleetPilot(repo, process.env);
   if (routed.fleet) {
-    const plan = fleetApplyPlan(repo, routed, file.fleetTarget, ctx);
+    const target = configuredFleetTarget(file.fleetTarget, pilot);
+    const plan = dryRun || process.env["GITHUB_EVENT_NAME"] !== "schedule"
+      ? fleetWait("Fleet triage requires a live scheduled run") : fleetApplyPlan(repo, routed, target, ctx);
     return reportApply(repo, number, plan, out, dryRun);
   }
 
-  let decision: Decision | undefined;
-  let problem = "";
-  if (!decisionPath || !existsSync(decisionPath)) problem = "no decision file was written";
-  else {
-    try {
-      decision = Decision.parse(JSON.parse(readFileSync(decisionPath, "utf8")));
-      if (decision.pr !== number) { problem = `the decision is for #${decision.pr}`; decision = undefined; }
-    } catch (error) {
-      problem = `the decision file is invalid (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`;
-    }
-  }
-
+  let { decision, problem } = sessionDecision(decisionPath, number);
   const live = fetchLiveState(repo, number, decision?.supersededBy);
+  if (pilot && (!live.facts.authorId || live.facts.authorId === pilot.ownerId)) {
+    return reportApply(repo, number, fleetWait("the live author is outside the native session route"), out, dryRun);
+  }
   const plan: Plan = !live.open
     ? { verdict: "wait", overridden: "the pull request closed or merged during the session", operations: [] }
     : routed.reason === TRIAGE_REASON
@@ -255,6 +247,16 @@ export function ghManagerApply(repoArg: string | undefined, prArg: string | unde
       return decision ? planDecision(decision, live, ctx) : planNoDecision(problem, live, ctx);
     });
   return reportApply(repo, number, plan, out, dryRun);
+}
+
+function sessionDecision(path: string | undefined, number: number): { decision?: Decision; problem: string } {
+  if (!path || !existsSync(path)) return { problem: "no decision file was written" };
+  try {
+    const decision = Decision.parse(JSON.parse(readFileSync(path, "utf8")));
+    return decision.pr === number ? { decision, problem: "" } : { problem: `the decision is for #${decision.pr}` };
+  } catch (error) {
+    return { problem: `the decision file is invalid (${error instanceof Error ? error.message.split("\n")[0] : String(error)})` };
+  }
 }
 
 function reportApply(repo: string, number: number, plan: Plan, out: string | undefined, dryRun: boolean): number {

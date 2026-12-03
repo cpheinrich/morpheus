@@ -205,7 +205,9 @@ The App key, Claude subscription token, and optional Fleet controller configurat
 in the private operations repository.
 Target repositories hold a policy file and nothing else.
 
-### Scheduled Morpheus Fleet pilot
+<a id="scheduled-morpheus-fleet-pilot"></a>
+
+### Scheduled Fleet triage
 
 The private operations caller keeps its existing GitHub Actions schedule. Keep `fleet-pilot`
 disabled through review, required CI and slot qualification.
@@ -234,10 +236,29 @@ disabled through review, required CI and slot qualification.
    matching native init and terminal session IDs, verified cleanup with the protected profile
    receipt, and controller download of the declared artifact. Record the installed Claude
    version and source hashes. Keep the pilot disabled if any proof is missing.
-5. For the `cpheinrich/morpheus` call only, set `fleet-pilot: true`, `fleet-owner-id` to the
-   enrolled GitHub user's numeric account ID, and `fleet-pilot-pr` to one eligible PR number.
-   Supply `fleet_controller_json` in the official Fleet controller file format. Verify the first
-   genuine scheduled outcome before enrolling other projects.
+5. Set `fleet-pilot: true`, `fleet-owner-id` to the enrolled GitHub user's numeric account ID,
+   and `fleet-pilot-pr` to one eligible PR number. Supply `fleet_controller_json` in the official
+   Fleet controller file format. The existing `cpheinrich/morpheus` pilot may omit `fleet-project`
+   and keeps its original controller, root, source shape and replay key.
+
+For each additional target, repeat qualification with a separate controller, project, exclusive
+slot, executor account and mirror. Set the caller's `target-repository` and explicit `fleet-project`.
+Under that project in the protected Fleet service enrollment, add `managerTriage`. In the
+canonical worker file, add `enrollment` inside `fleetManagerTriage` next to `claudeBinary`.
+For a synthetic target, the two values are:
+
+| Protected setting | Example value |
+| --- | --- |
+| Service project `managerTriage` | `{"project":"example-manager","repo":"example/product","ownerId":123,"base":"main","controllerUid":"example-controller"}` |
+| Worker `fleetManagerTriage.enrollment` | `{"project":"example-manager","repo":"example/product","ownerId":123,"base":"main","sourceMirror":"/absolute/path/to/product.git"}` |
+
+The supervisor's `execution.sourceMirror` for that route and the worker's `sourceMirror` must
+identify the same canonical supervisor-controlled mirror. The effective fetch origin must
+resolve to the enrolled GitHub repository and its default branch must be `main`. The worker
+needs read access to the mirror and its Git configuration. The new submission operation
+requires the protected service enrollment, then records the packet profile and exact
+repository, owner, base, PR and revision. The worker checks that source again before launch
+and recovery. Require the matching service, supervisor, worker and tooling revisions before activation.
 
 The ordinary sweep still decides eligibility and spends its ordinary per-run session budget
 before the provider is selected. The pilot matches the configured PR and GitHub's author ID,
@@ -281,14 +302,14 @@ Broader work needs its own authenticated review and artifact contract, independe
 reviewed patch and verification path, and the existing protected apply and CI checks before
 any branch write or merge.
 
-For the first scheduled proof, retain the private Actions run and its `fleet-triage-*`
+For each target's first scheduled proof, retain the private Actions run and its `fleet-triage-*`
 and `outcomes-*` artifacts. Join the exact workflow revision and PR head to the Fleet
 task, host, slot, admission, session, artifact digest, verified cleanup and apply verdict.
 Observe the PR or Manager digest from the target repository. Stop new admission by
 removing the pilot opt-in from the private caller. Reconcile any queued task in Fleet
-before changing controller principals or moving the pilot. Keep other projects outside
-the pilot until the controller qualifies owner-scoped access and repository-specific
-worker permissions on each opted-in device.
+before changing controller principals or moving the pilot. Existing Morpheus artifacts retain
+their names. Other targets use the full repository in their artifact names to keep callers with
+the same repository basename isolated.
 
 ## Audit trail
 

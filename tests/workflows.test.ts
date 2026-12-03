@@ -4286,12 +4286,21 @@ describe("gh-manager.yml", () => {
     const wf = (await read("gh-manager.yml")) as Manager;
     const call = wf.on?.workflow_call;
     expect(call?.inputs?.["fleet-pilot"]?.default).toBe(false);
+    expect(call?.inputs?.["fleet-project"]?.default).toBe("");
     expect(call?.secrets?.fleet_controller_json?.required).toBe(false);
     expect(wf.jobs?.fleet?.if).toBe("github.event_name == 'schedule' && !inputs.dry-run && needs.sweep.outputs.fleet-request != ''");
     expect(tokenStep(wf, "fleet")).toBeUndefined();
     const fleet = wf.jobs?.fleet?.steps ?? [];
     const triage = fleet.find(step => step.id === "triage");
+    const binding = {
+      TARGET: "${{ inputs.target-repository }}",
+      GH_MANAGER_FLEET_PILOT: "${{ inputs.fleet-pilot }}",
+      GH_MANAGER_FLEET_PROJECT: "${{ inputs.fleet-project }}",
+      GH_MANAGER_FLEET_OWNER_ID: "${{ inputs.fleet-owner-id }}",
+      GH_MANAGER_FLEET_PR: "${{ inputs.fleet-pilot-pr }}",
+    };
     expect(triage?.env).toEqual({
+      ...binding,
       GH_MANAGER_FLEET_REQUEST: "${{ needs.sweep.outputs.fleet-request }}",
       FLEET_CONTROLLER_JSON: "${{ secrets.fleet_controller_json }}",
     });
@@ -4300,8 +4309,13 @@ describe("gh-manager.yml", () => {
     expect(triage?.run).toContain("timeout --kill-after=5s 840s node tooling/.github/actions/gh-manager/fleet-controller.mjs");
     for (const job of ["sweep", "session", "apply"]) expect(JSON.stringify(wf.jobs?.[job])).not.toContain("fleet_controller_json");
     const apply = wf.jobs?.apply?.steps?.find(step => step.id === "decisions");
+    expect(wf.jobs?.sweep?.steps?.find(step => step.id === "sweep")?.env).toMatchObject(binding);
+    expect(apply?.env).toMatchObject(binding);
     expect(apply?.env?.SESSIONS).toBe("${{ needs.sweep.outputs.apply-sessions }}");
     expect(apply?.env?.GH_MANAGER_FLEET_RESULT).toBe("${{ github.workspace }}/manager/fleet/manager-fleet-result.json");
+    expect(fleet.find(step => step.id === "upload")?.with?.name).toBe("fleet-triage-${{ needs.sweep.outputs.artifact-target }}");
+    expect(wf.jobs?.apply?.steps?.find(step => step.name === "Read the verified Fleet result")?.with?.name)
+      .toBe("fleet-triage-${{ needs.sweep.outputs.artifact-target }}");
   });
 
   it("applies on a separate runner, after the sessions, even when one failed", async () => {

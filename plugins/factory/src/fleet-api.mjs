@@ -10,7 +10,7 @@ import { readFleetWork } from "./fleet-work.mjs";
 import { fleetReadiness } from "./fleet-readiness.mjs";
 import { hasClaudeHeadroom, quotaObservation } from "./fleet-quota.mjs";
 import { assertInputBytes, inputManifest, inputName, inputUploadFields, uploadInput, validateStoredInputs } from "./fleet-inputs.mjs";
-import { managerProject, managerProfile } from "./fleet-manager-triage.mjs";
+import { managerProject, managerProfile, managerRequest } from "./fleet-manager-triage.mjs";
 import { inspectionProfile } from "./fleet-inspection.mjs";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -44,8 +44,10 @@ const worker = {
     bytes: z.base64().max(bodyLimit - 4096),
   }),
 };
+const submission = z.object({ rootId: id, messageId: id, text: message, project: id, revision, workspace: workspaceIntent.optional(), provider: fleetProvider.optional(), model: fleetModel.optional(), speed: workerSpeed.optional(), display: dashboardMetadata.optional(), inputs: inputManifest.optional() });
 const controller = {
-  submit: z.object({ rootId: id, messageId: id, text: message, project: id, revision, workspace: workspaceIntent.optional(), provider: fleetProvider.optional(), model: fleetModel.optional(), speed: workerSpeed.optional(), display: dashboardMetadata.optional(), inputs: inputManifest.optional() }),
+  submit: submission,
+  submit_manager_triage: submission,
   upload_input: z.object({ rootId: id, messageId: id, project: id, ...inputUploadFields }),
   get: z.object(scope),
   readiness: z.object({ rootId: id, project: id, provider: fleetProvider.optional() }),
@@ -114,27 +116,31 @@ export function validTaskWorkspaceLease({ workspaceLease, revision, workspace })
   return workspaceLease === undefined || (workspaceLease === "task" && revision === "git" && !workspace);
 }
 
-function launchFor(config, principal, uid, input, prior) {
+function launchFor(config, principal, uid, input, prior, managerTriage) {
   const project = enrolledProject(config, principal, input.project);
+  if (managerTriage !== Boolean(project?.managerTriage))
+    throw failure(403, "Manager triage submission requires protected project enrollment");
   const enrolled = projectSelection(config, project, input.provider, input.model, Boolean(prior));
   const fetchSource = project?.revision === "git";
   if (!project || !enrolled || (!fetchSource && project.revision !== input.revision) || (input.model && input.model !== enrolled.model))
     throw failure(403, "Project revision or model is outside the pilot enrollment");
   const selection = selectionSpeed(config, enrolled, input.speed, prior);
   if (input.project === managerProject) assertManagerEnrollment(config, principal, input, project, selection);
+  const manager = project.managerTriage && configuredManagerSource(config, principal, uid, input, project, selection);
   if (project.inspectionController) assertInspectionEnrollment(config, principal, uid, input, project, selection);
   if (!validTaskWorkspaceLease(project)) throw failure(403, taskWorkspaceLeaseError);
   return {
     workspaceKey: project.workspaceKey, workspaceLease: project.workspaceLease, eligibleSlots: project.eligibleSlots,
-    source: launchSource(config, principal, input, project, fetchSource),
+    source: launchSource(config, principal, input, project, fetchSource, manager),
     selection,
   };
 }
 
-function launchSource(config, principal, input, project, fetchSource) {
+function launchSource(config, principal, input, project, fetchSource, manager) {
   const source = { project: input.project, revision: input.revision };
   if (fetchSource) source.checkout = "git";
   if (project.inspectionController) source.profile = inspectionProfile;
+  if (manager) Object.assign(source, manager);
   if (input.workspace || project.workspace) {
     let workspace;
     try { workspace = workspaceLaunch(config, principal, input, project); }
@@ -160,10 +166,29 @@ function assertManagerEnrollment(config, principal, input, project, selection) {
   const [slot] = project.eligibleSlots;
   const workers = Object.values(config.users).filter(user => user.role === "worker" && user.slotId === slot);
   if (principal.projects.length !== 1 || project.eligibleSlots.length !== 1 || project.revision !== "git" ||
-      project.workspace || input.workspace || input.inputs?.length || input.rootId !== managerProject || !input.display ||
+      project.workspace || input.workspace || input.inputs?.length || input.rootId !== input.project || !input.display ||
       selection.provider !== "claude" || workers.length !== 1 || Object.entries(config.projects).some(([name, other]) =>
-        name !== managerProject && other.eligibleSlots.includes(slot)))
+        name !== input.project && other.eligibleSlots.includes(slot)))
     throw failure(403, "Manager triage requires dedicated controller and worker enrollment");
+}
+
+function configuredManagerSource(config, principal, uid, input, project, selection) {
+  const enrollment = project.managerTriage;
+  if (uid !== enrollment.controllerUid || input.project !== enrollment.project || input.provider !== "claude" ||
+      input.speed !== "standard" || project.workspaceLease || project.inspectionController ||
+      input.messageId !== hash(input.text))
+    throw failure(403, "Manager triage request is outside protected enrollment");
+  assertManagerEnrollment(config, principal, input, project, selection);
+  const { repo, ownerId, base } = enrollment;
+  const fields = { profile: managerProfile, repo, ownerId, base };
+  const source = { project: input.project, revision: input.revision, checkout: "git", ...fields };
+  try {
+    const { pr } = managerRequest(input.text, source, enrollment);
+    if (input.display.pullRequests?.length !== 1 || input.display.pullRequests[0] !== pr)
+      throw new Error("Manager display names a different PR");
+    return { ...fields, pr };
+  }
+  catch { throw failure(403, "Manager triage request is outside protected enrollment"); }
 }
 
 async function signal(db, uids, log) {
@@ -189,13 +214,14 @@ async function handleController(op, input, { db, config, principal, uid, objects
     const project = enrolledProject(config, principal, input.project);
     if (!project) throw failure(403, "Project is outside enrollment");
     if (project.inspectionController) throw failure(403, "Inspection does not accept private inputs");
+    if (project.managerTriage) throw failure(403, "Manager triage does not accept private inputs");
     return uploadInput(objects, inputScope, input);
   }
   const notify = (slots) => signal(db, Object.keys(config.users).filter((key) =>
     slots.includes(config.users[key].slotId)), log);
-  if (op === "submit") {
+  if (op === "submit" || op === "submit_manager_triage") {
     const result = await submitTask(db, { ...inputScope, now,
-      resolveLaunch: prior => launchFor(config, principal, uid, input, prior),
+      resolveLaunch: prior => launchFor(config, principal, uid, input, prior, op === "submit_manager_triage"),
       validateInputs: () => validateStoredInputs(objects, inputScope, input.inputs ?? []) });
     await notify(result.task.eligibleSlots);
     return result;
@@ -273,12 +299,17 @@ function attemptOwner(attempt, { attemptId, hostId, slotId, uid }) {
     (!attempt.inputWorkerUid || attempt.inputWorkerUid === uid);
 }
 
+function validManagerCompletion(binding) {
+  const names = binding.result?.artifacts;
+  return binding.invocation?.profile === managerProfile && names?.length === 1 && names[0] === "decision.json";
+}
+
 async function finishAttempt(db, binding, objects) {
   if (binding.outcome === "TASK_STATE_SUBMITTED") return { settled: await requeueUnstartedTask(db, binding) };
   const task = await loadTask(db, binding.taskId, task => attemptOwner(task.attempt, binding) || attemptOwner(task.lastAttempt, binding));
   if (task.lastAttempt && !task.attempt) return { settled: true };
-  if (binding.outcome === "TASK_STATE_COMPLETED" && task.source.project === managerProject &&
-      (binding.invocation?.profile !== managerProfile || binding.result?.artifacts?.length !== 1 || binding.result.artifacts[0] !== "decision.json"))
+  if (binding.outcome === "TASK_STATE_COMPLETED" && (task.source.project === managerProject || task.source.profile === managerProfile) &&
+      !validManagerCompletion(binding))
     throw failure(400, "Manager triage completion requires the packet profile and decision artifact");
   if (binding.outcome === "TASK_STATE_COMPLETED" && task.source.profile === inspectionProfile &&
       (binding.invocation?.profile !== inspectionProfile || binding.result?.artifacts?.length || binding.result?.pullRequests?.length))
