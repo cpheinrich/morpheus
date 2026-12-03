@@ -392,6 +392,15 @@ each group and preserve explicit project callbacks as a full ranking override. T
 small domain-specific correction using the existing MiniSearch dependency, with no second
 index, payload version, search provider or new package.
 
+**Retain MiniSearch for HQ search after the Orama comparison** — 2026-12-03.
+MO-26-12-03-01.16.33. Orama 3.1.18 with stop words and fuzzy-on-miss searched
+faster in memory, but retrieved fewer known targets in the first 12 results on
+both Darwin and Lakina catalogues and required about seven times the compressed
+index transfer. Keep the existing build-time index, lazy browser loading and
+private versioned cache. Reconsider only with better labelled retrieval quality
+and a compact browser-safe payload. The measurements and limits are in the
+[worklog](worklog/2026-12-03-evaluate-orama-hq-search.md).
+
 **Reviews never wait on approval inside five turns, and any fresh reviewer may continue** —
 2026-10-30. MO-26-10-30-14.56.24. Evo's CD staging channel stalled from 2026-10-26 because a
 test-only repair PR (evo#665) had an incomplete initial review: the next turn needed
