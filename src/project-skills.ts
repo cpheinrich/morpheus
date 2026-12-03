@@ -280,6 +280,48 @@ const validateExisting = (path: string, expectedName: string, content: string): 
   }
 };
 
+// An exact old Morpheus pointer is safe to migrate; any project edit keeps ownership.
+const LEGACY_SENTRY_POINTER = `---
+name: sentry-bug-triage
+description: Investigate bugs in Morpheus-managed apps with Sentry error reports, and capture important handled errors as nonfatal events in iOS apps. Use when diagnosing or fixing an app bug.
+---
+
+# Sentry bug triage
+
+Run morpheus skills guide sentry-bug-triage while investigating an app bug. Check relevant Sentry events through the connected MCP. For iOS, verify SDK integration and capture important handled errors as nonfatal events. If the MCP or iOS SDK is absent, tell the human and prompt them to set it up. If the guide is unknown, update Morpheus.
+`;
+
+async function validateOrUpgradeExisting(
+  absolute: string,
+  path: string,
+  definition: ProjectSkillDefinition,
+  content: string,
+  check: boolean,
+  result: ProjectSkillSyncResult,
+): Promise<void> {
+  const issue = validateExisting(path, definition.name, content);
+  if (issue) {
+    result.issues.push(issue);
+    return;
+  }
+  if (definition.name !== "sentry-bug-triage" || content !== LEGACY_SENTRY_POINTER) {
+    result.present.push(path);
+    return;
+  }
+  if (check) {
+    result.issues.push(`${path}: outdated Morpheus Sentry pointer (run morpheus skills sync)`);
+    return;
+  }
+  try {
+    await writeFile(absolute, definition.render(), "utf8");
+    result.present.push(path);
+  } catch (writeError) {
+    result.issues.push(
+      `${path}: could not update Sentry pointer (${writeError instanceof Error ? writeError.message : String(writeError)})`,
+    );
+  }
+}
+
 /**
  * Install only missing loader-native skill entrypoints. Existing project-owned files are never
  * replaced; malformed ones are reported rather than silently treated as a working index.
@@ -334,9 +376,7 @@ export async function syncProjectSkills(
         continue;
       }
 
-      const issue = validateExisting(path, definition.name, content);
-      if (issue) result.issues.push(issue);
-      else result.present.push(path);
+      await validateOrUpgradeExisting(absolute, path, definition, content, check, result);
     }
   }
   return result;
