@@ -21,6 +21,10 @@ describe("Sentry bug-triage skill distribution", () => {
       expect(await readFile(join(REPO, path), "utf8")).toBe(SENTRY_BUG_TRIAGE_SKILL);
     }
     const canonical = matter(SENTRY_BUG_TRIAGE_SKILL).data;
+    expect(canonical.description).toContain("performance");
+    expect(SENTRY_BUG_TRIAGE_SKILL).toContain("Sentry MCP is missing");
+    expect(SENTRY_BUG_TRIAGE_SKILL).toContain("nonfatal Sentry");
+    expect(SENTRY_BUG_TRIAGE_SKILL).toContain("sentry-instrument");
     expect(matter(sentryBugTriagePointerSkill()).data).toEqual(canonical);
     expect(projectSkillCatalog().find((skill) => skill.name === "sentry-bug-triage")).toEqual({
       name: "sentry-bug-triage",

@@ -1978,7 +1978,7 @@ This adds no approval pause or merge gate. If the guide is unknown, run \`morphe
 /** Morpheus owns the guide; installed pointers keep the shared trigger discoverable. */
 export const sentryBugTriagePointerSkill = () => SENTRY_BUG_TRIAGE_SKILL.slice(0, SENTRY_BUG_TRIAGE_SKILL.indexOf("\n---", 4) + 4) +
     "\n\n# Sentry bug triage\n\n" +
-    "Run morpheus skills guide sentry-bug-triage while investigating an app bug. " +
+    "Run morpheus skills guide sentry-bug-triage while investigating an app bug or performance issue. " +
     "Check relevant Sentry events through the connected MCP. For iOS, verify SDK integration " +
     "and capture important handled errors as nonfatal events. If the MCP or iOS SDK is absent, " +
     "tell the human and prompt them to set it up. If the guide is unknown, update Morpheus.\n";
