@@ -1,7 +1,7 @@
 # Host app research in `/hq`
 
 Read when a project publishes a captured app study or App Store signals to its HQ. The project
-captures and publishes; Morpheus supplies the contract, the validator, the Appeeky fetcher and the
+captures and publishes; Morpheus supplies the contract, the validator, the legacy Appeeky fetcher and the
 viewer. Keep real studies and snapshots in the project's private storage, never in a public
 repository.
 
