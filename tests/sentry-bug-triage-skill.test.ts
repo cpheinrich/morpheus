@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import matter from "@11ty/gray-matter";
@@ -21,6 +21,10 @@ describe("Sentry bug-triage skill distribution", () => {
       expect(await readFile(join(REPO, path), "utf8")).toBe(SENTRY_BUG_TRIAGE_SKILL);
     }
     const canonical = matter(SENTRY_BUG_TRIAGE_SKILL).data;
+    expect(canonical.description).toContain("performance");
+    expect(SENTRY_BUG_TRIAGE_SKILL).toContain("Sentry MCP is missing");
+    expect(SENTRY_BUG_TRIAGE_SKILL).toContain("nonfatal Sentry");
+    expect(SENTRY_BUG_TRIAGE_SKILL).toContain("sentry-instrument");
     expect(matter(sentryBugTriagePointerSkill()).data).toEqual(canonical);
     expect(projectSkillCatalog().find((skill) => skill.name === "sentry-bug-triage")).toEqual({
       name: "sentry-bug-triage",
@@ -55,4 +59,38 @@ describe("Sentry bug-triage skill distribution", () => {
       }
     },
   );
+
+  it("upgrades only exact legacy Sentry pointers in an existing project", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sentry-pointer-upgrade-"));
+    const legacy = `---
+name: sentry-bug-triage
+description: Investigate bugs in Morpheus-managed apps with Sentry error reports, and capture important handled errors as nonfatal events in iOS apps. Use when diagnosing or fixing an app bug.
+---
+
+# Sentry bug triage
+
+Run morpheus skills guide sentry-bug-triage while investigating an app bug. Check relevant Sentry events through the connected MCP. For iOS, verify SDK integration and capture important handled errors as nonfatal events. If the MCP or iOS SDK is absent, tell the human and prompt them to set it up. If the guide is unknown, update Morpheus.
+`;
+    try {
+      await scaffold(root, { name: "Acme", prefix: "AC", kind: "company", owner: "example" });
+      await writeFile(join(root, PATHS[0]!), legacy);
+      await writeFile(join(root, PATHS[1]!), `${legacy}\nProject-specific note.\n`);
+      expect((await syncProjectSkills(root, "company", true)).issues)
+        .toContain(`${PATHS[0]}: outdated Morpheus Sentry pointer (run morpheus skills sync)`);
+      const result = await syncProjectSkills(root, "company", false);
+      expect(result.issues).toEqual([]);
+      expect(await readFile(join(root, PATHS[0]!), "utf8")).toBe(sentryBugTriagePointerSkill());
+      expect(await readFile(join(root, PATHS[1]!), "utf8")).toBe(`${legacy}\nProject-specific note.\n`);
+
+      const shared = join(root, "shared-sentry-skill.md");
+      await writeFile(shared, legacy);
+      await rm(join(root, PATHS[0]!));
+      await symlink(shared, join(root, PATHS[0]!));
+      expect((await syncProjectSkills(root, "company", false)).issues).toEqual([]);
+      expect((await lstat(join(root, PATHS[0]!))).isSymbolicLink()).toBe(true);
+      expect(await readFile(shared, "utf8")).toBe(legacy);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
