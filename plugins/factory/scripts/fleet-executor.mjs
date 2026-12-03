@@ -5,10 +5,11 @@ import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { isDeepStrictEqual } from "node:util";
 import { assertManagerRoute, cleanupWorkerInputs, enrolledSandbox, fleetWorkerRoute, gatewayWorker, readWorkerConfig, reconcileWorker, recoverWorkerAdmission } from "../src/gateway-worker.mjs";
 import { ArtifactCountLimitError, artifactCountFailure, maxOutputArtifacts, readArtifactFiles, readCheckpointFiles } from "../src/fleet-artifacts.mjs";
 import { checkoutWorkspace, checkoutSingleProjectCredentials, credentialEnrollment } from "../src/fleet-workspace-checkout.mjs";
-import { studioCheckout } from "../src/fleet-source.mjs";
+import { assertManagerMirror, studioCheckout } from "../src/fleet-source.mjs";
 import { invocationFromWorker, notLaunched } from "../src/fleet-receipt.mjs";
 import { gitEnv } from "../src/workspace.mjs";
 import { inputManifest, maxInputTotal } from "../src/fleet-inputs.mjs";
@@ -21,9 +22,17 @@ const controller = new AbortController();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const lines = input[Symbol.asyncIterator]();
 
+async function checkManagerMirror(config, checkout) {
+  const enrollment = config.fleetManagerTriage?.enrollment;
+  if (!enrollment) return;
+  if (checkout?.mirror !== enrollment.sourceMirror) throw new Error("Manager mirror differs from worker enrollment");
+  await assertManagerMirror(checkout.mirror, enrollment.repo);
+}
+
 async function executionCheckout(config, source, checkout) {
   if (source.workspace) return checkoutWorkspace(config.cwd, config.fleetWorkspace, source.workspace, checkout?.attemptId, config.sandbox, true);
   if (config.fleetWorkspace) throw new Error("Workspace binding required");
+  await checkManagerMirror(config, checkout);
   const cwd = source.checkout === "git"
     ? await studioCheckout(config.cwd, checkout, source.revision, true) : config.cwd;
   return { cwd };
@@ -117,7 +126,8 @@ async function publishInvocation(outputDir, outcome) {
 function scopedResult(outcome, invocation) {
   const proof = { terminationVerified: outcome.terminationVerified, invocation, sessionId: outcome.sessionId };
   const decision = invocation?.launch === "session" && outcome.result?.outcome === "completed" &&
-    !controller.signal.aborted && managerDecision(outcome.result.summary, outcome.binding.fleet.source.revision);
+    !controller.signal.aborted && managerDecision(outcome.result.summary, outcome.binding.fleet.source.revision,
+      outcome.binding.managerPr ?? outcome.binding.fleet.source.pr);
   if (!decision) return { ...proof, result: { outcome: "failed", summary: "Manager triage produced no verified decision." } };
   const name = "decision.json";
   console.log(JSON.stringify({ artifact: { name, type: "application/json", bytes: Buffer.from(decision).toString("base64") } }));
@@ -155,13 +165,16 @@ async function recoverCompleted(job, observed, proof) {
   const { source, checkout } = job.recovery;
   const fleet = observed.binding.fleet;
   const admitted = fleet?.source;
-  if (admitted && (source.project !== admitted.project || source.revision !== admitted.revision ||
-      source.checkout !== admitted.checkout || source.profile !== admitted.profile ||
-      JSON.stringify(source.workspace) !== JSON.stringify(admitted.workspace))) return proof;
+  if (admitted && !isDeepStrictEqual(source, admitted)) return proof;
   const config = await readWorkerConfig(configPath);
   if (credentialEnrollment(config) !== fleet?.credentialEnrollment) return proof;
-  if (observed.binding?.profile === managerProfile)
-    return config.fleetManagerTriage ? { ...proof, ...scopedResult(observed, proof.invocation) } : proof;
+  assertManagerRoute(config, source, observed.binding.gateway?.provider);
+  if (observed.binding?.profile === managerProfile) {
+    if (!config.fleetManagerTriage || (source.profile === managerProfile && observed.binding.managerPr !== source.pr)) return proof;
+    await checkManagerMirror(config, checkout);
+    return { ...proof, ...scopedResult(observed, proof.invocation) };
+  }
+  if (config.fleetManagerTriage) return proof;
   const { cwd } = await executionCheckout(config, source, checkout);
   if (observed.binding.cwd !== cwd) return proof;
   if (observed.binding.profile === inspectionProfile) {
@@ -186,6 +199,9 @@ async function dispatch(value) {
       await checkoutWorkspace(config.cwd, config.fleetWorkspace, job.source.workspace, job.checkout?.attemptId, config.sandbox);
     else {
       if (config.fleetWorkspace) return { prepared: false };
+      await checkManagerMirror(config, job.checkout);
+      if (config.fleetManagerTriage?.enrollment && job.checkout?.comparisonRef !== "refs/remotes/origin/main")
+        return { prepared: false };
       await studioCheckout(config.cwd, job.checkout, job.source.revision);
     }
     return { prepared: true };

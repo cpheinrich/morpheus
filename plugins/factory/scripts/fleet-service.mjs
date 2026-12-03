@@ -10,6 +10,7 @@ import { githubRepository } from "../src/fleet-display.mjs";
 import { fleetObjects } from "../src/fleet-objects.mjs";
 
 import { workspacePolicy } from "../src/fleet-workspace.mjs";
+import { managerEnrollment } from "../src/fleet-manager-triage.mjs";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const schema = z.strictObject({
@@ -31,6 +32,7 @@ const schema = z.strictObject({
     workspaceLease: z.literal("task").optional(),
     workspace: id.optional(),
     inspectionController: id.optional(),
+    managerTriage: managerEnrollment.extend({ controllerUid: id }).optional(),
     eligibleSlots: z.array(id).min(1).max(16),
     selection: z.strictObject({ provider: z.literal("codex"), gateway: id, model: fleetModel }),
   }).refine(validTaskWorkspaceLease, taskWorkspaceLeaseError)),

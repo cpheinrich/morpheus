@@ -98,12 +98,12 @@ export async function connectFleet(config, signIn = signInWithEmailAndPassword) 
 }
 
 // The service resolves a repeated message ID to the same task transactionally.
-export async function submitFleetTask(client, body) {
-  try { return await client.call("submit", body); }
+export async function submitFleetTask(client, body, operation = "submit") {
+  try { return await client.call(operation, body); }
   catch (error) {
     if (error?.retryable !== true) throw error;
   }
-  try { return await client.call("submit", body); }
+  try { return await client.call(operation, body); }
   catch (error) {
     if (error?.retryable !== true) throw error;
     throw new Error(`Factory submission acknowledgement is uncertain. Retry the same message ID: ${body.messageId}.`, { cause: error });

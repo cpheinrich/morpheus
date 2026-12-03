@@ -1659,11 +1659,14 @@ It follows the Morpheus Security shape (§18): a public reviewed engine in this 
 private operations repository holding the App key, the subscription token and the schedule, and a
 target that opts in with a committed policy file. Its review is a narrower record than the
 author's, bounded by path checks and refused outright for normative policy.
-The private scheduled caller can opt one Morpheus PR by a configured GitHub account into
-Fleet triage. The isolated controller uses the ordinary sweep's eligibility and binds the
-task to the selected PR and head. Apply accepts only a verified read-only triage result.
-An unavailable result or unsupported owner session is held. The workflow keeps the existing
-schedule and apply authority.
+The private scheduled caller can opt one PR per enrolled repository into Fleet triage.
+The isolated controller uses the ordinary sweep's eligibility and checks the target repository,
+dedicated Fleet project, numeric GitHub owner and selected PR against caller inputs. The service
+requires an explicit protected enrollment for a new packet route. The supervisor checks the
+upstream of its canonical Git mirror before fetch and the worker verifies its own protected
+enrollment and exact source. Protected apply checks the receipt against the caller configuration
+and live PR. Unavailable results and other owner session work wait. The schedule, collaborator
+session path and original Morpheus submission identity carry forward.
 The separate Morpheus-only Security import review workflow reuses the Manager's private caller
 and model credential, but gives its reviewer a read-only repository token. It accepts only a
 Security App-attested import candidate, records a separate App-owned result for the exact head,

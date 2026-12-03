@@ -1,14 +1,15 @@
 import { writeFile } from "node:fs/promises";
-import { fleetSubmission, requestManagerTriage } from "../../../dist/gh-manager/fleet-pilot.js";
+import { configuredFleetPilot, configuredFleetTarget, fleetSubmitOperation, requestManagerTriage } from "../../../dist/gh-manager/fleet-pilot.js";
 import { connectFleet, readFleetConfig, submitFleetTask, waitForFleetTask } from "../../../plugins/factory/src/fleet-client.mjs";
 
 async function main(configPath, resultPath) {
-  const target = JSON.parse(process.env.GH_MANAGER_FLEET_REQUEST);
-  fleetSubmission(target);
+  const pilot = configuredFleetPilot(process.env.TARGET, process.env);
+  const target = configuredFleetTarget(JSON.parse(process.env.GH_MANAGER_FLEET_REQUEST), pilot);
+  if (!target) throw new Error("Manager Fleet request does not match the trusted caller");
   const client = await connectFleet(await readFleetConfig(configPath));
   try {
     const { status, result } = await requestManagerTriage(target, {
-      submit: request => submitFleetTask(client, request),
+      submit: request => submitFleetTask(client, request, fleetSubmitOperation(target)),
       wait: scope => waitForFleetTask(client, scope, 720, { retryTransient: true }),
       download: scope => client.call("download", scope),
     });
