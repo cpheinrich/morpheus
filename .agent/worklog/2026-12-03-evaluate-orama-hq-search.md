@@ -143,7 +143,7 @@ Independent review cleared the conservative Orama decision. The reviewer found o
   ],
   "findings": [
     {
-      "id": "R1",
+      "id": "R01",
       "severity": "minor",
       "description": "The research roadmap item omitted PR #804 from prs, leaving the completed item without its PR link.",
       "paths": [
