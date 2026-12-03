@@ -193,7 +193,8 @@ export function ghManagerApply(repoArg, prArg, sweepPath, decisionPath, out, dry
             ? fleetWait("Fleet triage requires a live scheduled run") : fleetApplyPlan(repo, routed, target, ctx);
         return reportApply(repo, number, plan, out, dryRun);
     }
-    let { decision, problem } = sessionDecision(decisionPath, number);
+    const { decision: initialDecision, problem } = sessionDecision(decisionPath, number);
+    let decision = initialDecision;
     const live = fetchLiveState(repo, number, decision?.supersededBy);
     if (pilot && (!live.facts.authorId || live.facts.authorId === pilot.ownerId)) {
         return reportApply(repo, number, fleetWait("the live author is outside the native session route"), out, dryRun);

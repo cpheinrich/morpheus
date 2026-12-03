@@ -245,6 +245,9 @@ For each additional target, repeat qualification with a separate controller, pro
 slot, executor account and mirror. Set the caller's `target-repository` and explicit `fleet-project`.
 Under that project in the protected Fleet service enrollment, add `managerTriage`. In the
 canonical worker file, add `enrollment` inside `fleetManagerTriage` next to `claudeBinary`.
+Use GitHub's exact `nameWithOwner` casing in the caller's `target-repository` and both
+protected `repo` fields. Packet and configuration comparisons are case-sensitive, while
+Git mirror origin canonicalization ignores case.
 For a synthetic target, the two values are:
 
 | Protected setting | Example value |
