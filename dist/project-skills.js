@@ -1,4 +1,4 @@
-import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import matter from "@11ty/gray-matter";
@@ -212,6 +212,55 @@ const validateExisting = (path, expectedName, content) => {
         return `${path}: invalid skill frontmatter (${error instanceof Error ? error.message : String(error)})`;
     }
 };
+// An exact old Morpheus pointer is safe to migrate; any project edit keeps ownership.
+const LEGACY_SENTRY_POINTER = `---
+name: sentry-bug-triage
+description: Investigate bugs in Morpheus-managed apps with Sentry error reports, and capture important handled errors as nonfatal events in iOS apps. Use when diagnosing or fixing an app bug.
+---
+
+# Sentry bug triage
+
+Run morpheus skills guide sentry-bug-triage while investigating an app bug. Check relevant Sentry events through the connected MCP. For iOS, verify SDK integration and capture important handled errors as nonfatal events. If the MCP or iOS SDK is absent, tell the human and prompt them to set it up. If the guide is unknown, update Morpheus.
+`;
+async function validateOrUpgradeExisting(absolute, path, definition, content, check, result) {
+    const issue = validateExisting(path, definition.name, content);
+    if (issue) {
+        result.issues.push(issue);
+        return;
+    }
+    if (definition.name !== "sentry-bug-triage" || content !== LEGACY_SENTRY_POINTER) {
+        result.present.push(path);
+        return;
+    }
+    try {
+        const original = await lstat(absolute);
+        if (!original.isFile()) {
+            result.present.push(path); // A symlink or other project-owned path is never replaced.
+            return;
+        }
+        if (check) {
+            result.issues.push(`${path}: outdated Morpheus Sentry pointer (run morpheus skills sync)`);
+            return;
+        }
+        const temporary = join(dirname(absolute), `.${basename(absolute)}.${randomUUID()}.morpheus-skill-tmp`);
+        await writeFile(temporary, definition.render(), { encoding: "utf8", flag: "wx" });
+        try {
+            const latest = await lstat(absolute);
+            if (!latest.isFile() || latest.ino !== original.ino || await readFile(absolute, "utf8") !== LEGACY_SENTRY_POINTER) {
+                result.issues.push(`${path}: changed during Sentry pointer update; retry sync`);
+                return;
+            }
+            await rename(temporary, absolute);
+            result.present.push(path);
+        }
+        finally {
+            await rm(temporary, { force: true });
+        }
+    }
+    catch (writeError) {
+        result.issues.push(`${path}: could not update Sentry pointer (${writeError instanceof Error ? writeError.message : String(writeError)})`);
+    }
+}
 /**
  * Install only missing loader-native skill entrypoints. Existing project-owned files are never
  * replaced; malformed ones are reported rather than silently treated as a working index.
@@ -260,11 +309,7 @@ export async function syncProjectSkills(root, kind, check) {
                 }
                 continue;
             }
-            const issue = validateExisting(path, definition.name, content);
-            if (issue)
-                result.issues.push(issue);
-            else
-                result.present.push(path);
+            await validateOrUpgradeExisting(absolute, path, definition, content, check, result);
         }
     }
     return result;
