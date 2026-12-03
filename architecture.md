@@ -282,7 +282,7 @@ set `enabled: false`, but must carry a substantive `reason` beside the opt-out.
 | Security posture | `qa/security.md` | Markdown |
 | Cloud infra | `infra/` | Config + IaC |
 | SEO | `hq/marketing/seo/` | Docs + OpenSEO |
-| ASO | `hq/marketing/aso/` | Docs + Appeeky + ASC integration |
+| ASO | `hq/marketing/aso/` | Docs + AppTweak MCP + connected console data when available |
 | Marketing content | `hq/marketing/content/` | Markdown |
 | Organic social channels | `hq/marketing/{instagram,linkedin,x,reddit}/` | Account record + platform guidance + drafts/scripts |
 | Virtual AI CMO | `hq/marketing/README.md` | Cross-channel evidence, prioritization and learning loop |
@@ -319,7 +319,7 @@ set `enabled: false`, but must carry a substantive `reason` beside the opt-out.
 | Customer email | **Resend** | Anything a customer receives — auth mail, receipts, product email. See below |
 | Admin & internal email | **Cloudflare Email Sending** | Operator and agent notifications — see below |
 | SEO research | **OpenSEO** | Data moat — see §6.2 |
-| ASO research | **Appeeky** | App Store data moat, plus ASC/ASA writes — see §6.2 |
+| ASO research | **AppTweak** | App-store keyword, competitor, review and connected-console research — see §6.2 |
 | Agents | **Claude + Codex** | |
 | Error tracking | **Sentry** | |
 | Web hosting | **Vercel** | §10.2 — every web surface, every size. Not Cloudflare Pages |
@@ -401,31 +401,37 @@ remove a
 parking record, from its UI. That is not a knock on Porkbun as a registrar — it is why DNS does not
 live there.
 
-### 6.2 Search: SEO is OpenSEO, ASO is Appeeky
+### 6.2 Search: SEO is OpenSEO, ASO is AppTweak
 
 Two separate disciplines, two separate tools, and agents must not substitute one for the other.
 
 | Discipline | Tool | Scope |
 |---|---|---|
 | **Website SEO** | **OpenSEO** | Keywords, SERPs, backlinks, rank tracking, site audits, Search Console, AI-visibility |
-| **App store ASO** | **Appeeky** | App keywords, store metadata, competitor and chart intelligence, plus ASC / Apple Search Ads / Play writes |
+| **App store ASO** | **AppTweak MCP** | Store keywords, organic results, ranks, metadata, competitors, reviews, charts and connected-console performance where available |
 
 **Any request about ranking a *website* goes to OpenSEO. Any request about ranking an *app* goes
-to Appeeky.** The two vocabularies overlap enough — "keywords", "rank", "competitors",
+to AppTweak.** The two vocabularies overlap enough — "keywords", "rank", "competitors",
 "visibility" — that an agent reaching for the wrong one will return plausible, wrong numbers:
 app-store search volume and Google search volume are different quantities that look identical in
 a table.
 
-**These replace Semrush and AppTweak**, which earlier drafts named. Semrush was chosen for the
-data moat and priced as a seat subscription; OpenSEO reaches comparable data billed by usage, is
-open-source and self-hostable, and — the reason that decides it here — ships an MCP server as a
-first-class surface rather than an afterthought. Appeeky replaces AppTweak on the same logic, and
-additionally writes: it reaches App Store Connect and Apple Search Ads, so an agent can act on
-what it finds instead of only reporting it.
+OpenSEO supersedes Semrush for website research. Chris corrected the earlier Appeeky policy:
+**AppTweak supersedes Appeeky as the primary ASO research source.** AppTweak MCP can examine
+public store data, followed workspaces and competitors, and connected App Store Connect or Play
+Console performance when the integration and plan expose it. Its Volume Estimate, difficulty,
+Chance, reach, and market measures are estimates; connected-console acquisition is first-party
+measurement and may lag while syncing. Every audit records store, country, language, device,
+metric definition and observation date. Use the [AppTweak ASO skill](.agents/skills/apptweak-aso/SKILL.md)
+for the research workflow and current [Apple metadata limits](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information)
+for iOS copy. AppTweak MCP is included in ASO Intelligence plans; a separate API plan is not
+required for this MCP workflow. Access and personal-credit limits still apply.
 
-Both authenticate as remote MCP through claude.ai (§13.4), so neither puts a key in a repo.
-Credentials for the *downstream* accounts Appeeky writes to — App Store Connect, Apple Search Ads,
-Play Console — are a separate authorisation, granted once inside Appeeky.
+The `morpheus product-research aso` CLI described in §12 remains a **legacy Appeeky REST fetcher**
+using `APPEEKY_API_KEY`; it has not been migrated to AppTweak and is not evidence for current
+AppTweak policy. Earlier Appeeky studies and decisions remain historical records. Neither
+research access nor a connected console grants permission to change store metadata, ads or
+review responses.
 
 **Search Console setup is part of website SEO setup, not a later human errand.** The agent first
 tries to create or open the domain property in the authenticated browser, complete verification,
@@ -452,7 +458,7 @@ unknown state stays unknown.
 `hq/marketing/launch-plan.md` connects that strategy to a staged website launch: readiness gates,
 assets, channels, exact approvals, placements, measurement and stop conditions. Its app section is
 deliberately a placeholder until a real build, store identity, listing, privacy disclosures,
-screenshots, analytics and release candidate exist. At that point Appeeky supplies ASO evidence;
+screenshots, analytics and release candidate exist. At that point AppTweak supplies ASO evidence;
 OpenSEO website data is not reused as app-store demand data. A launch plan prepares external
 actions but never authorizes publishing, posting, outreach, account creation, spending or store
 submission.
@@ -464,7 +470,7 @@ scripts. The empty account fields are a deliberate setup reminder. Credentials, 
 session material, and private tokens never belong there.
 
 Together these records form the operating surface for a virtual AI CMO. Its continuing loop reads
-product analytics, Search Console, OpenSEO or Appeeky evidence, channel analytics, customer
+product analytics, Search Console, OpenSEO or AppTweak evidence, channel analytics, customer
 language, market movement, and competitors; distinguishes attention from qualified traffic and
 product outcomes; proposes a small cross-channel portfolio; adapts truthful work to each platform;
 and records results back into research, experiments, content, and the roadmap. GEO and AI-answer
@@ -812,7 +818,7 @@ Scheduled agent runs (GitHub Actions cron) that read the world and propose chang
 | Organic growth review | Weekly | Search Console, PostHog, channel analytics, approved live data | Marketing experiments, drafts, roadmap proposals |
 | Support sweep | Daily | Chatwoot API | Draft replies queued for approval |
 | Finance sync | Weekly | Stripe, Mercury | `/hq/finance` update |
-| Market research | Monthly | OpenSEO, Appeeky, web | `hq/marketing/research/` |
+| Market research | Monthly | OpenSEO, AppTweak, web | `hq/marketing/research/` |
 | Roadmap proposal | Weekly | All of the above | **A PR against `hq/product/roadmap/`** |
 
 **Agent proposals arrive as pull requests.** Review is a diff, and the human edits the proposal in
@@ -3089,7 +3095,8 @@ inventory names. Morpheus owns the contract and the surfaces around that boundar
 - `morpheus product-research validate <dir>` proves a directory is importable offline — schema,
   unique ids, resolving references, confined relative paths, no symlinks, no unlisted or missing
   files, and every byte count and SHA-256.
-- `morpheus product-research aso` writes a compact Appeeky snapshot read-only. It spends only
+- `morpheus product-research aso` remains a legacy Appeeky REST snapshot command, not an AppTweak
+  MCP client. It writes a compact snapshot read-only. It spends only
   included plan credits (never the wallet), keeps the previous file on any failure, and records
   whether a term was ranked, verified unranked, or not checked.
 - The root entry parses both shapes and throws a typed validation error; `/server` holds the Node
@@ -3252,7 +3259,7 @@ Lakina resources in it.
 | **0** | `gh auth login`; install `gcloud`, `wrangler`, `firebase-tools`, `op`; run `morpheus codebase-memory install` | Once per device, then idempotent repair | You or the local agent |
 | **1** | `gcloud auth login` + named configuration per Google identity | Once per Google account | You |
 | **2** | Cloudflare API token (broad), Vercel token | Once per account | You — paste into wizard |
-| **3** | OpenSEO, Appeeky, Stripe, Slack, PostHog | Optional, skippable | You — or skip |
+| **3** | OpenSEO, AppTweak, Stripe, Slack, PostHog | Optional, skippable | You — or skip |
 | **4** | GCP projects, service accounts, Firebase projects, PostHog projects, R2 buckets, DNS records, Vercel projects, GitHub repos, Chatwoot inboxes | Continuously | **Agent** |
 
 **Google Cloud and Firebase need no separate token.** `gcloud auth login` as an Owner is
@@ -3299,8 +3306,8 @@ flowchart TB
 
 The consumer is **the agent**, not the application — a third population. Three cases:
 
-**Remote MCP authenticated through claude.ai.** OpenSEO, Appeeky, Linear, Asana, Figma, Slack, Sentry: you
-authorise once and the credential lives in Claude's store, never in the repo. The catch is that
+**Remote MCP authenticated by the active client.** OpenSEO, AppTweak, Linear, Asana, Figma, Slack, Sentry: you
+authorise once and the credential lives with that client, never in the repo. The catch is that
 these are **account-scoped, not project-scoped**.
 
 **MCP servers needing an API key.** `.mcp.json` at the project root **is designed to be committed**

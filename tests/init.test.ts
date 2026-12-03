@@ -419,14 +419,14 @@ describe("morpheus init", () => {
       const strategy = await read("hq/marketing/seo/strategy.md");
       expect(strategy).toContain("morpheus:template marketing-seo");
       expect(strategy).toContain("OpenSEO");
-      expect(strategy).toContain("Appeeky");
+      expect(strategy).toContain("AppTweak");
       expect(strategy).toContain("never substitute website-search data for ASO");
 
       const launch = await read("hq/marketing/launch-plan.md");
       expect(launch).toContain("Website launch plan");
       expect(launch).toContain("App launch plan — placeholder");
       expect(launch).toContain("does not authorize publishing");
-      expect(launch).toContain("Appeeky");
+      expect(launch).toContain("AppTweak");
     });
 
     it("scaffolds a virtual CMO and project-owned social channel records", async () => {
