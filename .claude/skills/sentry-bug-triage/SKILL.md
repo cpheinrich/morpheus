@@ -29,9 +29,9 @@ For iOS, check crash, hang, performance, release, and dSYM evidence in the affec
 When a bug investigation reveals an important handled error in an iOS app, add a nonfatal Sentry
 capture at the point where the app handles it. Prefer the app's existing reporting wrapper. Include
 the operation and a stable error category plus safe diagnostic context (such as stage and release).
-Keep user identifiers, health information, private media, credentials, raw requests, AI inputs and
-outputs, and free text out of events and spans. Avoid duplicate reporting of the same failure and
-routine expected conditions.
+Keep direct identifiers, health information, private media, credentials, raw requests, AI inputs
+and outputs, and free text out of events and spans. Follow the project's policy for pseudonymous
+IDs. Avoid duplicate reporting of the same failure and routine expected conditions.
 Keep the app's error handling and user-facing behavior intact unless the bug fix requires a change.
 Add a focused test for the reporting boundary when practical, then verify an event reaches the
 intended Sentry project in a safe test environment. If integration or access prevents that check,
