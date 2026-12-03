@@ -71,6 +71,16 @@ MiniSearch on Darwin (116/123) and trailed it on Lakina (125/130 versus
 127/130). Requesting 100 candidates improved some identities but made median
 search slower than MiniSearch on both catalogues.
 
+| Corpus | MiniSearch payload reload | Tiny exact WASM instantiate | Tiny Xor8 WASM instantiate |
+| --- | ---: | ---: | ---: |
+| Darwin | 86.20 ms | 0.69 ms | 0.57 ms |
+| Lakina | 243.09 ms | 0.84 ms | 0.72 ms |
+
+These are local component timings, not end-to-end browser startup. WASM
+instantiation excludes network transfer, sidecar parsing and the first query's
+lazy index initialization; the MiniSearch measurement reloads its in-memory
+payload. No claim about first-open UX follows from these figures alone.
+
 | Corpus | MiniSearch JSON gzip | Tiny exact WASM gzip | Tiny display sidecar gzip | Tiny combined gzip | Tiny Xor8 combined gzip |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Darwin | 210 KB | 124 KB | 31 KB | 155 KB | 159 KB |
