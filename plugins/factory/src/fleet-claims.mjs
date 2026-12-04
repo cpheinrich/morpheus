@@ -31,7 +31,8 @@ async function preferredSlot(db, transaction, task, now, maxAgeMs) {
     slot: await read(transaction, db.doc(slotPath(id))),
   })));
   return candidates
-    .filter(({ slot }) => available(slot, now, maxAgeMs) && matchesInputs(slot, task) && matchesClaudeQuota(slot, task.selection, now))
+    .filter(({ slot }) => available(slot, now, maxAgeMs) && matchesInputs(slot, task) &&
+      matchesClaudeQuota(slot, task.selection, now) && matchesRepairProfile(slot, task))
     .sort((a, b) => b.slot.capacity - a.slot.capacity || a.id.localeCompare(b.id))[0];
 }
 
@@ -41,6 +42,15 @@ function matchesClaudeQuota(slot, selection, now) {
 
 function matchesInputs(slot, task) {
   return !task.inputs?.length || slot.privateInputs === true;
+}
+
+function matchesRepairProfile(slot, task) {
+  return !task.repairWorker || (slot.repairProfile === task.source.profile && slot.repairWorkerUid === task.repairWorker.uid);
+}
+
+function claimDenial(task, authorize, privateInputs, uid) {
+  if (!task || (authorize && !authorize(task))) return "unknown-task";
+  if (task.inputs?.length && !(privateInputs && uid)) return "private-inputs-unsupported";
 }
 
 function replayClaim(task, uid, now) {
@@ -57,7 +67,8 @@ export async function fleetQueueReason(db, task, now, maxAgeMs) {
     ...task.eligibleSlots.map(id => db.doc(slotPath(id)).get()),
   ]);
   if (workspace.data()?.attemptId) return "workspace-busy";
-  const idle = slots.map(doc => doc.data()).filter(slot => available(slot, now, maxAgeMs) && matchesInputs(slot, task));
+  const idle = slots.map(doc => doc.data()).filter(slot => available(slot, now, maxAgeMs) &&
+    matchesInputs(slot, task) && matchesRepairProfile(slot, task));
   if (!idle.length) return "worker-unavailable";
   const statuses = idle.map(slot => quotaStatus(slot.quota, task.selection, now).status);
   if (statuses.includes("available")) return "awaiting-worker";
@@ -65,13 +76,13 @@ export async function fleetQueueReason(db, task, now, maxAgeMs) {
 }
 
 export function claimTask(db, {
-  taskId, attemptId, slotId, hostId, uid, privateInputs, now, leaseMs, maxAgeMs,
+  taskId, attemptId, slotId, hostId, uid, privateInputs, now, leaseMs, maxAgeMs, authorize,
 }) {
   return db.runTransaction(async (transaction) => {
     const taskRef = db.doc(taskPath(taskId));
     const task = await read(transaction, taskRef);
-    if (!task) return { reason: "unknown-task" };
-    if (task.inputs?.length && !(privateInputs && uid)) return { reason: "private-inputs-unsupported" };
+    const reason = claimDenial(task, authorize, privateInputs, uid);
+    if (reason) return { reason };
     const prior = task.attempt;
     if (prior?.id === attemptId && prior.hostId === hostId && prior.slotId === slotId) return replayClaim(task, uid, now);
     if (task.state !== "TASK_STATE_SUBMITTED" || prior) return { reason: "already-claimed" };
@@ -107,9 +118,9 @@ function ownsAttempt(task, attemptId, hostId) {
   return task?.attempt?.id === attemptId && task.attempt.hostId === hostId;
 }
 
-function requeueOwner(task, attemptId, hostId, slotId, uid) {
+function requeueOwner(task, attemptId, hostId, slotId, uid, authorize) {
   return ownsAttempt(task, attemptId, hostId) && task.attempt.slotId === slotId &&
-    (!task.attempt.inputWorkerUid || task.attempt.inputWorkerUid === uid);
+    (!task.attempt.inputWorkerUid || task.attempt.inputWorkerUid === uid) && (!authorize || authorize(task));
 }
 
 // An expired lease indicates lost contact. It cannot free a slot or worktree.
@@ -151,7 +162,7 @@ export function settleAttempt(db, { taskId, attemptId, hostId, outcome, result, 
 // A still-owned reservation that has never started inference can release
 // both leases after a fresh quota failure. The slot remembers this release
 // for a lost reply, even if another host has already reclaimed the task.
-export function requeueUnstartedTask(db, { taskId, attemptId, hostId, slotId, uid, invocation }) {
+export function requeueUnstartedTask(db, { taskId, attemptId, hostId, slotId, uid, invocation, authorize }) {
   return db.runTransaction(async transaction => {
     const slotRef = db.doc(slotPath(slotId));
     const slot = await read(transaction, slotRef);
@@ -159,7 +170,7 @@ export function requeueUnstartedTask(db, { taskId, attemptId, hostId, slotId, ui
     if (slot.requeued?.taskId === taskId && slot.requeued.attemptId === attemptId) return true;
     const taskRef = db.doc(taskPath(taskId));
     const task = await read(transaction, taskRef);
-    if (!requeueOwner(task, attemptId, hostId, slotId, uid) || slot.attemptId !== attemptId) return false;
+    if (slot.attemptId !== attemptId || !requeueOwner(task, attemptId, hostId, slotId, uid, authorize)) return false;
     if (task.selection?.provider !== "claude" || task.questionId || task.answerId || task.state !== "TASK_STATE_WORKING") return false;
     const workspaceRef = db.doc(workspacePath(task.workspaceKey));
     const workspace = await read(transaction, workspaceRef);
