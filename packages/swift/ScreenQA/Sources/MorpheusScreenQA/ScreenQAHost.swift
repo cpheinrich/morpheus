@@ -127,8 +127,8 @@ public struct ScreenQABatchHandoff {
 
 /// The host's typed adapters. Rebuilt on every render, so each value is the app's current state.
 public struct ScreenQAConfiguration {
-    /// A dictation accessory for the comment editor: the draft, a flag the accessory sets while it
-    /// is busy (Save waits for it), and a callback that ends editor focus when dictation starts.
+    /// A dictation accessory for the comment editor and review notes: the draft, a flag the
+    /// accessory sets while it is busy, and a callback that ends editor focus when dictation starts.
     public typealias Dictation = (Binding<String>, Binding<Bool>, @escaping () -> Void) -> AnyView
 
     /// The app's name in progress and error copy.

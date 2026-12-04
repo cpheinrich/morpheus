@@ -11,11 +11,22 @@ const branchRef = z.string().regex(/^refs\/(?:heads|remotes\/origin)\/[A-Za-z0-9
 const safePath = (path) => !/[\\\x00-\x1f\x7f]/.test(path) &&
   path.split("/").every(part => part && ![".", "..", ".git"].includes(part.toLowerCase()));
 const sourcePath = z.string().min(1).max(1024).refine(safePath);
+const sourcePrefix = z.string().max(1024).refine(prefix => !prefix || safePath(prefix.replace(/\/$/, "")));
 const directoryPath = z.string().refine(path => isAbsolute(path) && !/[\x00-\x1f\x7f]/.test(path));
+const maxFindings = 20;
+const lineNumber = z.number().int().min(1).max(10_000_000);
+const readRequest = z.strictObject({
+  action: z.literal("read"), path: sourcePath, line: lineNumber.optional(),
+  from: lineNumber.optional(), to: lineNumber.optional(),
+}).refine(({ line, from, to }) => {
+  if (from === undefined && to === undefined) return true;
+  return line === undefined && from !== undefined && to !== undefined && to >= from && to - from < maxFindings;
+}, "Use either line or an inclusive from/to range of at most 20 lines");
 const request = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("status") }),
   z.strictObject({ action: z.literal("search"), query: z.string().max(256).refine(q => q.trim() && !/[\x00-\x1f\x7f]/.test(q)) }),
-  z.strictObject({ action: z.literal("read"), path: sourcePath, line: z.number().int().min(1).max(10_000_000).optional() }),
+  readRequest,
+  z.strictObject({ action: z.literal("list"), prefix: sourcePrefix.optional() }),
 ]);
 export const warmSourceOperation = z.strictObject({
   op: z.literal("inspect_source"), project: projectId, revision: revisionId, request,
@@ -31,7 +42,7 @@ const gitEnv = {
   GIT_GRAFT_FILE: "/dev/null", GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0",
   GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "",
 };
-const maxFindings = 20;
+const maxPaths = 100;
 const maxBlob = 512 * 1024;
 const textDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -84,7 +95,7 @@ function finding(path, line, value) {
   return { path, line, text: Array.from(value).slice(0, 500).join("") };
 }
 
-async function readLines(git, revision, { path, line }) {
+async function readLines(git, revision, { path, line, from, to }) {
   const entry = await text(git, "ls-tree", "-l", "--full-tree", revision, "--", path);
   const blob = /^100(?:644|755) blob ([a-f0-9]{40}) +([0-9]+)\t/.exec(entry);
   if (!blob || Number(blob[2]) > maxBlob) return [];
@@ -93,10 +104,32 @@ async function readLines(git, revision, { path, line }) {
   let content;
   try { content = textDecoder.decode(bytes); } catch { return []; }
   const lines = content ? content.replace(/\r?\n$/, "").split(/\r?\n/) : [];
-  const start = line === undefined ? 0 : Math.max(0, line - 6);
+  const start = from === undefined ? Math.max(0, (line ?? 1) - 6) : from - 1;
+  const end = to ?? (line === undefined ? maxFindings : line + 5);
   if (line !== undefined && line > lines.length) return [];
-  return lines.slice(start, line === undefined ? maxFindings : line + 5)
+  return lines.slice(start, end)
     .map((value, index) => finding(path, start + index + 1, value));
+}
+
+async function listPaths(git, revision, prefix = "") {
+  // Git narrows the tree to the containing directory. The final segment can be a partial filename.
+  const directory = prefix.slice(0, prefix.lastIndexOf("/") + 1);
+  let output;
+  try {
+    output = await git("ls-tree", "-rz", "--full-tree", revision, "--", ...(directory ? [directory] : []));
+  } catch (error) {
+    if (error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw error;
+    output = error.stdout;
+  }
+  const paths = [];
+  for (const [, name] of output.toString("latin1").matchAll(/(?:^|\0)100(?:644|755) blob [a-f0-9]{40}\t([^\0]+)(?=\0)/g)) {
+    let path;
+    try { path = textDecoder.decode(Buffer.from(name, "latin1")); } catch { continue; }
+    if (!path.startsWith(prefix) || !sourcePath.safeParse(path).success) continue;
+    paths.push(path);
+    if (paths.length === maxPaths) break;
+  }
+  return paths;
 }
 
 async function searchLines(git, revision, query) {
@@ -119,10 +152,11 @@ async function searchLines(git, revision, query) {
   return findings;
 }
 
-function inspect(git, revision, input) {
-  if (input.action === "read") return readLines(git, revision, input);
-  if (input.action === "search") return searchLines(git, revision, input.query);
-  return [];
+async function inspect(git, revision, input) {
+  if (input.action === "list") return { paths: await listPaths(git, revision, input.prefix) };
+  if (input.action === "read") return { findings: await readLines(git, revision, input) };
+  if (input.action === "search") return { findings: await searchLines(git, revision, input.query) };
+  return {};
 }
 
 async function inspectDetached(config, deadline, revision, input) {
@@ -158,10 +192,10 @@ async function inspectMirror(route, revision, input) {
   if (await text(git, "rev-parse", "--is-bare-repository") !== "true") return { status: "unavailable" };
   const kind = await sourceRoute(git, route, revision);
   if (kind === "preparing" || kind === "unavailable") return { status: kind };
-  const findings = kind === "branch" && input.action !== "status"
+  const payload = kind === "branch" && input.action !== "status"
     ? await inspectDetached(route, deadline, revision, input)
     : await inspect(git, revision, input);
-  return { status: "available", findings };
+  return { status: "available", ...payload };
 }
 
 export function createWarmSourceReader(projects) {
@@ -169,7 +203,7 @@ export function createWarmSourceReader(projects) {
   const busy = new Set();
   return async (operation) => {
     const { project, revision, request: input } = warmSourceOperation.parse(operation);
-    const base = { project, revision, findings: [] };
+    const base = { project, revision, ...(input.action === "list" ? { paths: [] } : { findings: [] }) };
     if (!Object.hasOwn(routes, project)) return { ...base, status: "unavailable" };
     const route = routes[project];
     if (busy.has(route.mirror)) return { ...base, status: "preparing" };

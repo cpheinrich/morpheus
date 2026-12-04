@@ -63,6 +63,40 @@ import UIKit
         .init(screenName: "Projects", size: CGSize(width: 390, height: 420), policy: .allow)
     }
 
+    @Test func liveTapCanRequestPermissionBeforeConnecting() async throws {
+        let session = ScreenQALiveSession()
+        var permissionChecks = 0
+        var connects = 0
+        func tap(eligible: Bool = true, permissionGranted: Bool = false) {
+            var configuration = ScreenQALiveSessionConfiguration { _ in
+                connects += 1
+                return ScreenQALiveTransport(send: { _ in }, setMuted: { _, _ in }, end: { _ in })
+            }
+            configuration.canStart = {
+                permissionChecks += 1
+                return permissionGranted
+            }
+            session.start(accountID: "fixture", configuration: configuration,
+                          eligible: { eligible }, context: { nil }, capture: { _ in nil })
+        }
+
+        tap(eligible: false)
+        #expect(permissionChecks == 0)
+        tap()
+        #expect(permissionChecks == 1)
+        #expect(session.state == .ready)
+        #expect(connects == 0)
+
+        tap(permissionGranted: true)
+        #expect(session.state == .connecting)
+        tap(permissionGranted: true)
+        #expect(permissionChecks == 2)
+        try await waitFor { session.state == .live }
+        #expect(connects == 1)
+        session.stop()
+        try await waitFor { session.state == .ready }
+    }
+
     @Test func suppressesDuplicateButDetectsSmallTextChange() async throws {
         let original = try canvas(7)
         let repeated = try canvas(7)

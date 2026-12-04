@@ -56,6 +56,9 @@ public struct ScreenQALiveSessionConfiguration {
     public var isAvailable: Bool
     public var capture: @MainActor (_ screenName: String, _ windowSize: CGSize) -> ScreenQALiveCapture
     public var start: @MainActor (ScreenQALiveStart) async throws -> ScreenQALiveTransport
+    /// Called on a Live button tap before connecting. Return false when the host needs to
+    /// present a system permission prompt. Once permission is granted, the next tap can connect.
+    public var canStart: (@MainActor () -> Bool)? = nil
 
     public init(
         isAvailable: Bool = true,

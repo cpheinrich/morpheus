@@ -112,6 +112,10 @@ resolve dependencies with the app's toolchain, and commit the resulting `Package
 
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
+Host-owned review screens can use `ScreenQAReviewNotes` with their own title, prompt, accessibility
+identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfiguration.Dictation`
+accessory and a busy binding. The caller can use that binding to disable submission during dictation.
+Setting `isEditable` to false disables the field and hides the dictation accessory.
 
 ### Live Screen QA
 
@@ -139,9 +143,12 @@ let liveQA = ScreenQALiveSessionConfiguration(
 `service` and `call` in this example belong to the host. The shared package handles the UI,
 capture, and lifecycle. The host handles authorization, permissions, audio, diagnostics, transport,
 and storage. Scene deactivation cancels a connecting call or ends an active call, including when
-iOS presents a microphone permission or authentication prompt. Ask for microphone permission and
-complete any authentication prompts before `start`. Keep `isAvailable` false until microphone
-permission is granted and the host is ready to connect without a prompt. `start` receives a
+iOS presents a microphone permission or authentication prompt. Ask for permission and complete
+authentication before `start`. To request microphone permission from the Live button itself, set
+`canStart` on the configuration. Keep `isAvailable` tied to account eligibility, and have the
+callback request permission and return false while a prompt is needed. The next tap can connect
+once permission is granted. Hosts that request permission elsewhere can keep `isAvailable` false
+until ready. `start` receives a
 package-generated UUID and the active account ID. Return a transport
 when the call is ready, initially unmuted, or throw. A throwing start cleans up any resources it
 opened. If cancellation races with a successful start, the package ends the returned transport

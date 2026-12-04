@@ -3605,8 +3605,9 @@ A dedicated Firebase identity can inspect only its enrolled repositories and
 the exact revision approved by the caller. The service verifies the signed
 token for the configured project, then checks the enrolled account and token
 revocation through Identity Platform with that project's Web API key. Commits
-reachable from the warm main ref are read from Git objects. An enrolled off-main revision uses private
-detached worktree metadata over the same read-only objects. Supervisors refresh
+reachable from the warm main ref are read from Git objects. The same scoped operation serves
+bounded regular-file listings and inclusive line ranges. An enrolled off-main revision uses
+private detached worktree metadata over the same read-only objects. Supervisors refresh
 refs independently, so inspection does not acquire a development slot or start
 a model. The voice relay can start while the source provider is preparing.
 

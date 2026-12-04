@@ -47,6 +47,9 @@ final class ScreenQALiveSession: ObservableObject {
         capture: @escaping (CaptureContext) -> CGImage?
     ) {
         guard state == .ready || state == .error, eligible() else { return }
+        if let canStart = configuration.canStart {
+            guard canStart(), eligible() else { return }
+        }
         self.eligible = eligible
         self.context = context
         startedAt = clock.now
