@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -34,7 +34,12 @@ function put(root: string, path: string, content: string) {
   writeFileSync(full, content);
 }
 
-function sourceFixture(options: { original?: string; protectedPaths?: readonly string[]; visual?: boolean } = {}) {
+function sourceFixture(options: {
+  original?: string;
+  protectedPaths?: readonly string[];
+  visual?: boolean;
+  actions?: { repair?: boolean; review?: boolean };
+} = {}) {
   const root = mkdtempSync(join(tmpdir(), "manager-repair-test ' space-"));
   temporary.push(root);
   const checkout = join(root, "source");
@@ -44,7 +49,9 @@ function sourceFixture(options: { original?: string; protectedPaths?: readonly s
   git(checkout, "init", "--initial-branch=owner-change", "--template=");
   git(checkout, "config", "user.name", "Fixture");
   git(checkout, "config", "user.email", "fixture@example.invalid");
-  put(checkout, ".github/morpheus-gh-manager.json", JSON.stringify({ version: 1, protectedPaths: options.protectedPaths ?? [] }));
+  put(checkout, ".github/morpheus-gh-manager.json", JSON.stringify({
+    version: 1, protectedPaths: options.protectedPaths ?? [], actions: options.actions,
+  }));
   put(checkout, "src/result.txt", "base\n");
   put(checkout, "src/other.txt", "other\n");
   if (options.visual) put(checkout, "morpheus.json", JSON.stringify({ review: {
@@ -72,6 +79,10 @@ function sourceFixture(options: { original?: string; protectedPaths?: readonly s
 function makePatch(author: string, path = "src/result.txt", updated = "repaired\n") {
   put(author, path, updated);
   git(author, "add", "--", path);
+  return stagedPatch(author);
+}
+
+function stagedPatch(author: string) {
   return Buffer.from(git(author, "diff", "--cached", "--binary", "--no-renames", "HEAD"));
 }
 
@@ -115,11 +126,11 @@ function transport(...results: FleetResult[]) {
   return { calls, client };
 }
 
-function setup(options?: Parameters<typeof sourceFixture>[0], path?: string) {
+function setup(options?: Parameters<typeof sourceFixture>[0], path?: string, buildPatch = makePatch) {
   const fixture = sourceFixture(options);
   const { author, checkout, request } = fixture;
   if (path) request.allowedPaths = [path];
-  const patch = makePatch(author, path);
+  const patch = buildPatch(author, path);
   const implementation = fleetResult(10, repairImplementationBrief(request), request.target.head, patchName, patch);
   const input = { checkout, request, current: { ...request.target }, implementation: implementation.submission };
   return { ...fixture, patch, implementation, input };
@@ -286,6 +297,39 @@ describe("scheduled Fleet repair verification", () => {
     const before = gitState(fixture);
     expect(await prepareFleetRepair(fixture.input, transport(fixture.implementation).client)).toEqual({ status: "hold", reason });
     expect(gitState(fixture)).toEqual(before);
+  });
+
+  it.each(["symlink", "gitlink"] as const)("holds for a staged %s in the repair patch", async mode => {
+    const fixture = setup({}, "src/link", (author, path = "src/link") => {
+      if (mode === "symlink") {
+        symlinkSync("other.txt", join(author, path));
+        git(author, "-c", "core.symlinks=true", "add", "--", path);
+      } else {
+        const head = git(author, "rev-parse", "HEAD").trim();
+        git(author, "update-index", "--add", "--cacheinfo", `160000,${head},${path}`);
+      }
+      return stagedPatch(author);
+    });
+    expect(await prepareFleetRepair(fixture.input, transport(fixture.implementation).client))
+      .toEqual({ status: "hold", reason: "unsupported-file-mode" });
+  });
+
+  it.each(["repair", "review"] as const)("holds when the base policy disables %s", async action => {
+    const fixture = setup({ actions: { [action]: false } });
+    expect(await prepareFleetRepair(fixture.input, transport(fixture.implementation).client))
+      .toEqual({ status: "hold", reason: "policy-disabled" });
+  });
+
+  it("holds when the base commit is a sibling of the PR head", async () => {
+    const { checkout, request, patch } = setup();
+    const base = request.target.baseSha;
+    const baseSha = git(checkout, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "Advanced base").trim();
+    const target = { ...request.target, baseSha };
+    const divergentRequest = { ...request, target };
+    const implementation = fleetResult(10, repairImplementationBrief(divergentRequest), target.head, patchName, patch);
+    const input = { checkout, request: divergentRequest, current: { ...target }, implementation: implementation.submission };
+    expect(await prepareFleetRepair(input, transport(implementation).client))
+      .toEqual({ status: "hold", reason: "unsupported-base" });
   });
 
   it("holds for broader scope and a conflicting patch without changing any Git state", async () => {
