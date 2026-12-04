@@ -57,6 +57,4 @@ skill validator, lint, complexity check, compilation, roadmap index and diff che
 integrated candidate. The live ChatGPT extension in Brave opened a public page, followed a link
 and returned the destination's page state. The smoke check used a public read-only workflow.
 
-The rollout uses the standalone Morpheus CLI for scaffolding and project sync. On reachable
-hosts, a user-scope install with `gh skill install` also makes the reviewed skill available
-across existing projects in Codex and Claude Code.
+The rollout uses the standalone Morpheus CLI for scaffolding and project sync.
