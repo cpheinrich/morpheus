@@ -23,7 +23,7 @@ export declare function fleetPilot(repo: string, config: {
 export declare function configuredFleetPilot(repo: string, env: NodeJS.ProcessEnv): Pilot | undefined;
 export declare function configuredFleetTarget(value: unknown, pilot: Pilot | undefined): FleetTarget | undefined;
 export declare function matchesFleetTarget(target: FleetTarget, facts: PullRequestFacts, route: Routed): boolean;
-export declare function routeFleetPilot(prs: PullRequestFacts[], routes: Routed[], pilot?: Pilot): {
+export declare function routeFleetPilot(prs: PullRequestFacts[], routes: Routed[], pilot?: Pilot, reservedRepair?: number): {
     routed: Routed[];
     target?: FleetTarget;
 };

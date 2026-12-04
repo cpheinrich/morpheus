@@ -4212,9 +4212,12 @@ describe("gh-manager.yml", () => {
   it("is reusable, pins its tooling to an exact commit, and takes every credential as a secret", async () => {
     const wf = (await read("gh-manager.yml")) as Manager;
     expect(wf.on?.workflow_call?.inputs?.["morpheus-sha"]?.required).toBe(true);
-    expect(Object.keys(wf.on?.workflow_call?.secrets ?? {}).sort()).toEqual(["app_id", "app_private_key", "claude_code_oauth_token", "fleet_controller_json"]);
+    expect(Object.keys(wf.on?.workflow_call?.secrets ?? {}).sort()).toEqual([
+      "app_id", "app_private_key", "claude_code_oauth_token", "fleet_controller_json", "fleet_repair_actions_read_token",
+      "fleet_repair_approval_json", "fleet_repair_controller_json",
+    ]);
     expect(wf.permissions).toEqual({ contents: "read" });
-    for (const job of ["sweep", "session", "fleet", "apply"]) {
+    for (const job of ["sweep", "session", "fleet", "fleet-repair", "fleet-repair-apply", "apply"]) {
       const checkout = wf.jobs?.[job]?.steps?.find(step => step.with?.repository === "cpheinrich/morpheus");
       expect(checkout?.with?.ref, `${job} tooling ref`).toBe("${{ inputs.morpheus-sha }}");
       expect(checkout?.with?.["persist-credentials"], `${job} tooling credentials`).toBe(false);
@@ -4326,6 +4329,40 @@ describe("gh-manager.yml", () => {
     const session = wf.jobs?.session?.steps?.find(step => step.id === "session");
     expect(session?.run).toContain("--print");
     expect(session?.run).not.toContain("gh-manager apply");
+  });
+
+  it("reserves repair through sweep and hands apply the trusted controller's exact proof", async () => {
+    const wf = (await read("gh-manager.yml")) as Manager;
+    expect(wf.on?.workflow_call?.inputs?.["fleet-repair"]?.default).toBe(false);
+    const controller = wf.jobs?.["fleet-repair"];
+    const writer = wf.jobs?.["fleet-repair-apply"];
+    expect(controller?.needs).toBe("sweep");
+    expect(controller?.if).toBe("github.event_name == 'schedule' && inputs.fleet-repair && !inputs.dry-run && needs.sweep.outputs.fleet-repair-reserved == 'true'");
+    expect(writer?.needs).toEqual(["sweep", "fleet-repair"]);
+    expect(writer?.if).toBe("github.event_name == 'schedule' && inputs.fleet-repair && !inputs.dry-run && github.run_attempt == '1' && needs.fleet-repair.result == 'success' && needs.fleet-repair.outputs.proof-id != '' && needs.fleet-repair.outputs.proof-digest != ''");
+    expect(Object.values(grants(tokenStep(wf, "fleet-repair")))).toEqual(["read", "read", "read", "read", "read"]);
+    expect(JSON.stringify(controller)).not.toContain("REPAIR_WRITE_TOKEN");
+    expect(grants(writer?.steps?.find(step => step.id === "write-token"))).toEqual({
+      "permission-contents": "write", "permission-pull-requests": "read", "permission-issues": "read",
+      "permission-checks": "read", "permission-statuses": "read",
+    });
+    expect(controller?.steps?.find(step => step.id === "request")?.env).toMatchObject({
+      REPAIR_ARTIFACT_ID: "${{ needs.sweep.outputs.sweep-id }}",
+      REPAIR_ARTIFACT_DIGEST: "${{ needs.sweep.outputs.sweep-digest }}",
+    });
+    const proofName = "${{ format('fleet-repair-{0}-{1}-{2}', github.run_id, github.run_attempt, needs.sweep.outputs.artifact-target) }}";
+    expect(controller?.steps?.find(step => step.id === "upload")?.with).toMatchObject({
+      name: proofName, path: "${{ runner.temp }}/proof.json", "retention-days": 3,
+    });
+    expect(writer?.steps?.find(step => step.id === "apply")?.env).toMatchObject({
+      REPAIR_ARTIFACT_ID: "${{ needs.fleet-repair.outputs.proof-id }}",
+      REPAIR_ARTIFACT_DIGEST: "${{ needs.fleet-repair.outputs.proof-digest }}",
+      REPAIR_ARTIFACT_NAME: proofName,
+      REPAIR_WRITE_TOKEN: "${{ steps.write-token.outputs.token }}",
+    });
+    for (const job of ["sweep", "session", "fleet", "apply"]) {
+      expect(JSON.stringify(wf.jobs?.[job])).not.toMatch(/fleet_repair_(actions_read_token|controller_json)/);
+    }
   });
 
   it("never interpolates an expression into a shell script", async () => {

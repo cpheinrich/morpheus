@@ -63,12 +63,12 @@ export function matchesFleetTarget(target: FleetTarget, facts: PullRequestFacts,
     && route.route === "session" && route.reason === target.route && route.attempts === 0;
 }
 
-export function routeFleetPilot(prs: PullRequestFacts[], routes: Routed[], pilot?: Pilot): { routed: Routed[]; target?: FleetTarget } {
+export function routeFleetPilot(prs: PullRequestFacts[], routes: Routed[], pilot?: Pilot, reservedRepair?: number): { routed: Routed[]; target?: FleetTarget } {
   if (!pilot) return { routed: routes };
   const byNumber = new Map(prs.map(pr => [pr.number, pr]));
   let target: FleetTarget | undefined;
   const routed = routes.map(route => {
-    if (route.route !== "session") return route;
+    if (route.route !== "session" || route.number === reservedRepair) return route;
     const facts = byNumber.get(route.number);
     if (!facts || !positive.safeParse(facts.authorId).success)
       throw new Error("GitHub did not report an authenticated author ID for a Manager session");

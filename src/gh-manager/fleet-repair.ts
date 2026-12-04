@@ -21,9 +21,13 @@ const Target = z.strictObject({
 });
 const Path = z.string().max(4096).regex(/^[A-Za-z0-9._/-]+$/).refine(value =>
   value.split("/").every(part => part && ![".", "..", ".git"].includes(part.toLowerCase())));
-const Request = z.strictObject({
-  runId: z.string().regex(/^[1-9][0-9]{0,127}$/), scheduledAt: z.iso.datetime({ precision: 0 }), target: Target,
+export const RepairRunId = z.string().regex(/^[1-9][0-9]{0,127}$/);
+export const RepairApproval = z.strictObject({
+  target: Target,
   allowedPaths: z.array(Path).min(1).max(100).refine(paths => new Set(paths).size === paths.length),
+});
+const Request = z.strictObject({
+  runId: RepairRunId, scheduledAt: z.iso.datetime({ precision: 0 }), ...RepairApproval.shape,
 });
 export type RepairRequest = z.infer<typeof Request>;
 
@@ -70,7 +74,7 @@ const Snapshot = z.object({
   }),
 });
 
-interface ResultIdentity extends RepairSubmission {
+export interface ResultIdentity extends RepairSubmission {
   attemptId: string;
   admissionId: string;
   sessionId: string;
@@ -96,7 +100,7 @@ export interface PrepareFleetRepair {
 
 type HoldReason = GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" |
   "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear" |
-  "outside-admission" | "live-state-unavailable" | "policy-changed";
+  "outside-admission" | "live-state-unavailable" | "policy-changed" | "cancelled";
 const hold = (reason: HoldReason) => ({ status: "hold", reason } as const);
 
 function matchesTask(task: z.infer<typeof Snapshot>["task"], submission: RepairSubmission, brief: string, head: string, source?: object) {
@@ -141,15 +145,15 @@ async function readResult(client: RepairFleetClient, rawSubmission: RepairSubmis
   }
 }
 
-function protectedSource(request: RepairRequest, project: string, kind: "implementation" | "review") {
+export function protectedRepairSource(request: RepairRequest, project: string, kind: "implementation" | "review") {
   const { target: { head: revision, ...target }, allowedPaths, runId, scheduledAt } = request;
-  return { project, revision, checkout: "git", profile: `manager-repair-${kind}-v1`, ...target, runId, scheduledAt, allowedPaths };
+  return { project, revision, checkout: "git", profile: `manager-repair-${kind}-v1` as const, ...target, runId, scheduledAt, allowedPaths };
 }
 
 async function openImplementation(checkout: string, request: RepairRequest, submission: RepairSubmission,
   client: RepairFleetClient, project: string) {
   const implementation = await readResult(client, submission, repairImplementationBrief(request),
-    request.target.head, "implementation", protectedSource(request, project, "implementation"));
+    request.target.head, "implementation", protectedRepairSource(request, project, "implementation"));
   if (!implementation) return hold("implementation-unverified");
   const store = openRepairCandidate(checkout, request, implementation.bytes, "/usr/bin/git");
   if ("hold" in store) return hold(store.hold);
@@ -182,11 +186,12 @@ function reviewClears(bytes: Buffer, candidate: RepairCandidate): boolean {
 }
 
 async function verifyCandidate(candidate: RepairCandidate, prepared: RepairCandidate,
-  reviewTask: RepairSubmission, client: RepairFleetClient, project?: string) {
+  reviewTask: RepairSubmission, client: RepairFleetClient, project?: string, expectedReview?: string) {
   if (!isDeepStrictEqual(prepared, candidate)) return hold("candidate-changed");
   const review = await readResult(client, reviewTask, repairReviewBrief(candidate),
-    candidate.request.target.head, "review", project ? protectedSource(candidate.request, project, "review") : undefined);
+    candidate.request.target.head, "review", project ? protectedRepairSource(candidate.request, project, "review") : undefined);
   if (!review) return hold("review-unverified");
+  if (expectedReview !== undefined && hash(JSON.stringify(review.identity)) !== expectedReview) return hold("review-unverified");
   const invocationKeys = ["taskId", "admissionId", "attemptId", "sessionId"] as const;
   if (invocationKeys.some(key => review.identity[key].toLowerCase() === candidate.implementation[key].toLowerCase()))
     return hold("non-independent-review");
@@ -206,11 +211,13 @@ export interface GuardedFleetRepair {
   admission: { project: string; request: RepairRequest; implementation: RepairSubmission; review: RepairSubmission };
   /** Installation token for this admitted sandbox, supplied by the protected caller. */
   token: string;
+  expectedReview?: string;
+  signal?: AbortSignal | undefined;
 }
 
 const protectedLabels = [NEEDS_HUMAN_LABEL, INCOMPLETE_LABEL, DORMANT_LABEL, STALE_LABEL];
 
-type LiveRepairState = NonNullable<ReturnType<typeof fetchFleetRepairState>>;
+export type LiveRepairState = NonNullable<ReturnType<typeof fetchFleetRepairState>>;
 
 function matchesLiveTarget({ facts, open, baseSha }: LiveRepairState, target: RepairRequest["target"]) {
   return open === true && facts.isCrossRepository === false && facts.baseRepository === target.repo &&
@@ -218,8 +225,9 @@ function matchesLiveTarget({ facts, open, baseSha }: LiveRepairState, target: Re
       base: facts.baseRef, baseSha, head: facts.headSha, headRef: facts.headRefName });
 }
 
-function liveRepairHold(request: RepairRequest, token: string, basePolicy: string): HoldReason | undefined {
-  const live = fetchFleetRepairState(request.target.repo, request.target.pr, token);
+export function fleetRepairLiveHold(
+  request: RepairRequest, live: LiveRepairState | undefined, now: Date, basePolicy: string,
+): HoldReason | undefined {
   if (!live) return "live-state-unavailable";
   const { facts } = live;
   if (!matchesLiveTarget(live, request.target)) return "stale-pr";
@@ -228,7 +236,7 @@ function liveRepairHold(request: RepairRequest, token: string, basePolicy: strin
   if (live.policy.trim() !== basePolicy) return "policy-changed";
   if (facts.isDraft !== false || facts.autoMerge || facts.mergeable === "UNKNOWN" ||
       protectedLabels.some(label => facts.labels.includes(label))) return "stale-pr";
-  const route = routePullRequest(facts, policy, new Date());
+  const route = routePullRequest(facts, policy, now);
   if (route.route !== "session" || route.reason !== "needs-judgment") return "stale-pr";
 }
 
@@ -247,10 +255,12 @@ export async function applyFleetRepair(input: GuardedFleetRepair, prepared: Repa
   if (result.status === "hold") return result;
   const { store, candidate } = result;
   try {
-    const verified = await verifyCandidate(candidate, prepared, review, client, project);
+    const verified = await verifyCandidate(candidate, prepared, review, client, project, input.expectedReview);
     if (verified.status === "hold") return verified;
-    const refused = liveRepairHold(request, token, store.basePolicy());
+    const live = fetchFleetRepairState(request.target.repo, request.target.pr, token);
+    const refused = fleetRepairLiveHold(request, live, new Date(), store.basePolicy());
     if (refused) return hold(refused);
+    if (input.signal?.aborted) return hold("cancelled");
     const write = store.write(token);
     return { ...write, candidate, candidateSha256: repairCandidateDigest(candidate), review: verified.review };
   } catch {

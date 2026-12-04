@@ -54,13 +54,13 @@ export function matchesFleetTarget(target, facts, route) {
         && !facts.isCrossRepository && route.number === target.pr && route.headSha === target.head
         && route.route === "session" && route.reason === target.route && route.attempts === 0;
 }
-export function routeFleetPilot(prs, routes, pilot) {
+export function routeFleetPilot(prs, routes, pilot, reservedRepair) {
     if (!pilot)
         return { routed: routes };
     const byNumber = new Map(prs.map(pr => [pr.number, pr]));
     let target;
     const routed = routes.map(route => {
-        if (route.route !== "session")
+        if (route.route !== "session" || route.number === reservedRepair)
             return route;
         const facts = byNumber.get(route.number);
         if (!facts || !positive.safeParse(facts.authorId).success)

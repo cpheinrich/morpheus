@@ -4,6 +4,11 @@ type Candidate = {
     head: string;
     tree: string;
 };
+export declare function checkRepairCheckout(checkout: string, target: RepairRequest["target"]): {
+    basePolicy: string;
+} | {
+    hold: GitRepairHold;
+};
 export declare function buildRepairCandidate(checkout: string, request: RepairRequest, patch: Buffer): Candidate | {
     hold: GitRepairHold;
 };

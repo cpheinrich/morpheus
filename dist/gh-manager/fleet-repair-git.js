@@ -43,13 +43,33 @@ function inspectCandidate(git, request, tree) {
         .some(finding => finding.level === "error"))
         return "visual-evidence-required";
 }
-function buildCandidate(git, request, patch) {
-    const { baseSha, head } = request.target;
+function repairBaseHold(git, { baseSha, head }) {
     if (text(git, "rev-parse", "--verify", `${baseSha}^{commit}`) !== baseSha ||
         text(git, "rev-parse", "--verify", `${head}^{commit}`) !== head)
-        return { hold: "stale-checkout" };
+        return "stale-checkout";
     if (text(git, "merge-base", "--all", baseSha, head) !== baseSha)
-        return { hold: "unsupported-base" };
+        return "unsupported-base";
+}
+export function checkRepairCheckout(checkout, target) {
+    const git = args => runGit(checkout, args, gitEnv, undefined, "/usr/bin/git");
+    try {
+        git(["check-ref-format", `refs/heads/${target.headRef}`]);
+        if (text(git, "rev-parse", "--verify", "HEAD") !== target.head)
+            return { hold: "stale-checkout" };
+        const hold = repairBaseHold(git, target);
+        if (hold)
+            return { hold };
+        return { basePolicy: text(git, "show", `${target.baseSha}:${GH_MANAGER_POLICY_PATH}`).trim() };
+    }
+    catch {
+        return { hold: "git-unavailable" };
+    }
+}
+function buildCandidate(git, request, patch) {
+    const hold = repairBaseHold(git, request.target);
+    if (hold)
+        return { hold };
+    const { head } = request.target;
     git(["read-tree", head]);
     try {
         git(["apply", "--cached", "--whitespace=nowarn", "-"], patch);
@@ -58,9 +78,9 @@ function buildCandidate(git, request, patch) {
         return { hold: "patch-does-not-apply" };
     }
     const tree = text(git, "write-tree");
-    const hold = inspectCandidate(git, request, tree);
-    if (hold)
-        return { hold };
+    const refused = inspectCandidate(git, request, tree);
+    if (refused)
+        return { hold: refused };
     return { tree, head: text(git, "commit-tree", tree, "-p", head, "-m", "Apply scheduled Manager repair") };
 }
 function openCandidate(checkout, request, patch, executable) {

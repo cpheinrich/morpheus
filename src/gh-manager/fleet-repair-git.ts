@@ -52,17 +52,36 @@ function inspectCandidate(git: Git, request: RepairRequest, tree: string): GitRe
 
 type Candidate = { head: string; tree: string };
 
-function buildCandidate(git: Git, request: RepairRequest, patch: Buffer): Candidate | { hold: GitRepairHold } {
-  const { baseSha, head } = request.target;
+function repairBaseHold(git: Git, { baseSha, head }: RepairRequest["target"]): GitRepairHold | undefined {
   if (text(git, "rev-parse", "--verify", `${baseSha}^{commit}`) !== baseSha ||
-      text(git, "rev-parse", "--verify", `${head}^{commit}`) !== head) return { hold: "stale-checkout" } as const;
-  if (text(git, "merge-base", "--all", baseSha, head) !== baseSha) return { hold: "unsupported-base" } as const;
+      text(git, "rev-parse", "--verify", `${head}^{commit}`) !== head) return "stale-checkout";
+  if (text(git, "merge-base", "--all", baseSha, head) !== baseSha) return "unsupported-base";
+}
+
+export function checkRepairCheckout(checkout: string, target: RepairRequest["target"]):
+  { basePolicy: string } | { hold: GitRepairHold } {
+  const git: Git = args => runGit(checkout, args, gitEnv, undefined, "/usr/bin/git");
+  try {
+    git(["check-ref-format", `refs/heads/${target.headRef}`]);
+    if (text(git, "rev-parse", "--verify", "HEAD") !== target.head) return { hold: "stale-checkout" } as const;
+    const hold = repairBaseHold(git, target);
+    if (hold) return { hold };
+    return { basePolicy: text(git, "show", `${target.baseSha}:${GH_MANAGER_POLICY_PATH}`).trim() };
+  } catch {
+    return { hold: "git-unavailable" } as const;
+  }
+}
+
+function buildCandidate(git: Git, request: RepairRequest, patch: Buffer): Candidate | { hold: GitRepairHold } {
+  const hold = repairBaseHold(git, request.target);
+  if (hold) return { hold };
+  const { head } = request.target;
   git(["read-tree", head]);
   try { git(["apply", "--cached", "--whitespace=nowarn", "-"], patch); }
   catch { return { hold: "patch-does-not-apply" } as const; }
   const tree = text(git, "write-tree");
-  const hold = inspectCandidate(git, request, tree);
-  if (hold) return { hold };
+  const refused = inspectCandidate(git, request, tree);
+  if (refused) return { hold: refused };
   return { tree, head: text(git, "commit-tree", tree, "-p", head, "-m", "Apply scheduled Manager repair") };
 }
 

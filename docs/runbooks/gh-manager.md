@@ -377,10 +377,64 @@ authenticated implementation patch for the separately enrolled review worker. Th
 pinned Manager candidate builder, confirms both Git identities, and sends only the repair diff to
 one tool-free Claude turn. A clear result requires current attempt authority and verified cleanup.
 See the [Factory task contract](../../plugins/factory/src/host/docs/fleet-task-contract.md#scheduled-manager-repair-workers)
-for host qualification and installed package requirements. Protected caller wiring, scheduled
-dispatch and genuine commissioning remain separate. This tooling has no workflow entry or default
-enablement. Review notes N04 through N06 remain pinned to the repair roadmap for role
-qualification and regression coverage before activation.
+for host qualification and installed package requirements.
+
+#### Protected scheduled workflow
+
+`requestScheduledFleetRepair` in `dist/gh-manager/fleet-repair-controller.js` verifies both roles
+and returns `verified` with the private candidate, acknowledged task IDs, review identity and
+sealed input descriptor, or `hold` with a reason. The reusable Manager workflow calls it from
+the dedicated read-only `fleet-repair` job.
+
+- Set `enabled` explicitly and supply `dryRun` separately. Load `config` from protected
+  operations configuration. It pins the caller repository and workflow path, the dedicated Factory
+  project and authenticated controller UID, the two Standard Claude role UIDs, hosts and slots, and
+  the existing repair approval target and ordered paths. The Factory service must independently
+  enforce the same approval and enrollment.
+- Supply `runContext` from GitHub's executing context (`eventName`, `repository`, `ref`, `sha`,
+  `runId`). Use an authenticated Actions run GET in `readRun` for that repository and ID,
+  with Actions read permission in the operations repository. GitHub's natural schedule has no
+  intended slot timestamp in its event payload. The adapter uses the verified run's UTC
+  `created_at`, which stays stable across attempts of that run. It checks the event, workflow,
+  repository, main ref and commit. The protected caller still owns the protected workflow and
+  tooling pins.
+- Pass the same-run sweep JSON and a disposable read-only source checkout with the original head
+  checked out and the approved base present. Use the target's read-only installation token for
+  `fetchFleetRepairState` in `readLive`. An exact needs-judgment route must survive both the
+  budgeted sweep and fresh GitHub reads, including after review. Only the approved target is
+  considered for repair.
+- Adapt the installed Factory client with `submitFleetTask` using `submit_manager_repair`,
+  `waitForFleetTask` with a bounded deadline, and authenticated `get` and `download` operations.
+  The adapter closes that connection. The same run gives the same message for an unchanged brief.
+  Factory owns no-duplicate admission across controller retries. The review request carries the
+  candidate and authenticated implementation artifact identity. The service alone seals the patch
+  into the review task's input. Keep the task bindings and descriptors private.
+
+The `fleet-repair` input defaults to `false`. A separately reviewed private operations caller may
+enable it for the current natural GitHub schedule. Pass `fleet_repair_approval_json` with the
+adapter's config plus `callerSha` (the exact protected operations revision) and `toolingSha`
+(the reviewed Morpheus tooling revision). The caller pins the reusable workflow to that same
+Morpheus revision. Pass `fleet_repair_actions_read_token` with Actions read access to the private
+caller repository and `fleet_repair_controller_json` for the dedicated Factory controller. The
+target's existing installation supplies the read-only token and a separate protected apply token.
+
+The sweep reserves one exact owner PR after ranking and budget selection. The reservation removes
+it from native session and apply inputs for the run, including when Factory holds or fails. The
+read-only controller verifies the authenticated private run and reads the sweep artifact by the
+sweep job's exact artifact ID and digest. Only attempt one can request or apply repair. Ordinary
+triage and collaborator routes follow their existing jobs.
+
+The controller uploads only bounded task IDs and digests under a run-specific private artifact
+name. The `fleet-repair-apply` job reads the controller's exact artifact ID and archive digest,
+checks the run and proof binding, and rereads both authenticated Factory receipts and the sealed
+input descriptor. It uses a disposable bare source fetch and the guarded expected-head writer.
+The run summary records the observed disposition and links to the private proof. Apply reports
+success after the candidate head is confirmed on the target branch.
+
+Before activation, qualify the operator-owned pinned package and the N04–N06 protections on the
+actual dedicated hosts. Confirm each dedicated account's provider, UID, host, slot, scope and
+private receipt access, and verify the Actions run and artifact metadata on the protected caller.
+The first live acceptance is a genuine eligible scheduled owner repair under normal branch checks.
 
 ## Audit trail
 

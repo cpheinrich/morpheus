@@ -18,9 +18,13 @@ const Target = z.strictObject({
     ownerId: Positive, pr: Positive, base: z.literal("main"), baseSha: Sha, headRef: z.string().max(255).regex(SAFE_REF), head: Sha,
 });
 const Path = z.string().max(4096).regex(/^[A-Za-z0-9._/-]+$/).refine(value => value.split("/").every(part => part && ![".", "..", ".git"].includes(part.toLowerCase())));
-const Request = z.strictObject({
-    runId: z.string().regex(/^[1-9][0-9]{0,127}$/), scheduledAt: z.iso.datetime({ precision: 0 }), target: Target,
+export const RepairRunId = z.string().regex(/^[1-9][0-9]{0,127}$/);
+export const RepairApproval = z.strictObject({
+    target: Target,
     allowedPaths: z.array(Path).min(1).max(100).refine(paths => new Set(paths).size === paths.length),
+});
+const Request = z.strictObject({
+    runId: RepairRunId, scheduledAt: z.iso.datetime({ precision: 0 }), ...RepairApproval.shape,
 });
 export function repairImplementationBrief(request) {
     return JSON.stringify({ profile: "manager-repair-implementation-v1", request: Request.parse(request) });
@@ -97,12 +101,12 @@ async function readResult(client, rawSubmission, brief, head, kind, expectedSour
         return undefined;
     }
 }
-function protectedSource(request, project, kind) {
+export function protectedRepairSource(request, project, kind) {
     const { target: { head: revision, ...target }, allowedPaths, runId, scheduledAt } = request;
     return { project, revision, checkout: "git", profile: `manager-repair-${kind}-v1`, ...target, runId, scheduledAt, allowedPaths };
 }
 async function openImplementation(checkout, request, submission, client, project) {
-    const implementation = await readResult(client, submission, repairImplementationBrief(request), request.target.head, "implementation", protectedSource(request, project, "implementation"));
+    const implementation = await readResult(client, submission, repairImplementationBrief(request), request.target.head, "implementation", protectedRepairSource(request, project, "implementation"));
     if (!implementation)
         return hold("implementation-unverified");
     const store = openRepairCandidate(checkout, request, implementation.bytes, "/usr/bin/git");
@@ -136,11 +140,13 @@ function reviewClears(bytes, candidate) {
         return false;
     }
 }
-async function verifyCandidate(candidate, prepared, reviewTask, client, project) {
+async function verifyCandidate(candidate, prepared, reviewTask, client, project, expectedReview) {
     if (!isDeepStrictEqual(prepared, candidate))
         return hold("candidate-changed");
-    const review = await readResult(client, reviewTask, repairReviewBrief(candidate), candidate.request.target.head, "review", project ? protectedSource(candidate.request, project, "review") : undefined);
+    const review = await readResult(client, reviewTask, repairReviewBrief(candidate), candidate.request.target.head, "review", project ? protectedRepairSource(candidate.request, project, "review") : undefined);
     if (!review)
+        return hold("review-unverified");
+    if (expectedReview !== undefined && hash(JSON.stringify(review.identity)) !== expectedReview)
         return hold("review-unverified");
     const invocationKeys = ["taskId", "admissionId", "attemptId", "sessionId"];
     if (invocationKeys.some(key => review.identity[key].toLowerCase() === candidate.implementation[key].toLowerCase()))
@@ -159,8 +165,7 @@ function matchesLiveTarget({ facts, open, baseSha }, target) {
         isDeepStrictEqual(target, { repo: facts.headRepository, pr: facts.number, ownerId: facts.authorId,
             base: facts.baseRef, baseSha, head: facts.headSha, headRef: facts.headRefName });
 }
-function liveRepairHold(request, token, basePolicy) {
-    const live = fetchFleetRepairState(request.target.repo, request.target.pr, token);
+export function fleetRepairLiveHold(request, live, now, basePolicy) {
     if (!live)
         return "live-state-unavailable";
     const { facts } = live;
@@ -174,7 +179,7 @@ function liveRepairHold(request, token, basePolicy) {
     if (facts.isDraft !== false || facts.autoMerge || facts.mergeable === "UNKNOWN" ||
         protectedLabels.some(label => facts.labels.includes(label)))
         return "stale-pr";
-    const route = routePullRequest(facts, policy, new Date());
+    const route = routePullRequest(facts, policy, now);
     if (route.route !== "session" || route.reason !== "needs-judgment")
         return "stale-pr";
 }
@@ -196,12 +201,15 @@ export async function applyFleetRepair(input, prepared, client) {
         return result;
     const { store, candidate } = result;
     try {
-        const verified = await verifyCandidate(candidate, prepared, review, client, project);
+        const verified = await verifyCandidate(candidate, prepared, review, client, project, input.expectedReview);
         if (verified.status === "hold")
             return verified;
-        const refused = liveRepairHold(request, token, store.basePolicy());
+        const live = fetchFleetRepairState(request.target.repo, request.target.pr, token);
+        const refused = fleetRepairLiveHold(request, live, new Date(), store.basePolicy());
         if (refused)
             return hold(refused);
+        if (input.signal?.aborted)
+            return hold("cancelled");
         const write = store.write(token);
         return { ...write, candidate, candidateSha256: repairCandidateDigest(candidate), review: verified.review };
     }
