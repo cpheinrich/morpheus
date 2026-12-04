@@ -130,3 +130,9 @@ The default-off reusable workflow separates the read-only Factory implementation
 Reproduced the Factory patch tree at `58f27a2502af54e38f297196d5ea0918e88c66ab` before application. Passed 547 focused tests across eight Manager and workflow suites, `pnpm typecheck`, `pnpm compile`, `pnpm morpheus pm index`, `actionlint -shellcheck= -pyflakes=` (1.7.12), Node syntax checks for both runners and `git diff --check`. Enforced complexity passed with the existing apply-dispatch cognitive advisory. Compared the artifact metadata and ZIP size and digest against an actual completed private schedule on the existing sweep path.
 
 Draft follow-up before independent workflow review: with Fleet scheduled repair enabled, a minimally drifted caller pin currently routes the otherwise exact approved head back into the native session. The existing test explicitly demonstrates that output. Keep the approved head reserved while the untrusted admission waits and preserve the other routes. The dedicated role and caller qualification and the first live repair remain pending.
+
+### Pin drift correction
+
+A second Factory patch separated the configured target used for route reservation from the stricter context check used to submit or apply repair. An exact budgeted owner PR stays reserved during caller SHA, ref or tooling pin drift. The guarded controller still refuses execution, and the other PRs retain their existing routes. Tests check the held target is absent from native sessions, triage and legacy apply even when triage targets the same PR.
+
+The controller reproduced the eight-path patch as tree `c1c641c15bde31d5dda7a5d262cd242baa014aaf`. All 550 focused Manager and workflow tests passed, including the three new pin-drift cases. Typecheck, compile, PM index, actionlint, runner syntax checks, enforcing complexity and whitespace checks passed. The code and workflow integration proceed to a fresh independent review together.
