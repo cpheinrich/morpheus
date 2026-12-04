@@ -20,8 +20,8 @@ passed 238 focused Manager tests, typecheck, compile, the PM index and enforced 
 One test helper reports advisory cognitive complexity. The synthetic Git tests cover the exact
 write, both race directions, failed or ambiguous transport and repeat reconciliation.
 
-Protected caller integration, exact-candidate independent review and genuine commissioning
-remain controller-owned. N04 (transitive kit qualification), N05 (empty-patch result coverage)
+Independent review and its authorized credential-isolation condition are complete. Protected
+caller integration and genuine commissioning remain controller-owned. N04 (transitive kit qualification), N05 (empty-patch result coverage)
 and N06 (review expiration and cancellation regressions) stay on this claim before activation.
 
 ## Candidate verification
@@ -93,18 +93,20 @@ A separate Claude Fleet worker independently reviewed the exact draft and cleare
 
 The dormant candidate passed independent Fleet review in two phases. The first review cleared candidate preparation after its test condition. A fresh Claude worker reviewed exact protected admission, run binding, immutable patch transfer and settlement as high risk and cleared with three minor notes. The current draft remains dormant pending worker runtime, guarded apply and live qualification.
 
-Four independent Fleet turns cleared the dormant candidate preparation, admission, implementation worker and sealed review worker. The final reviewer independently passed 89 Factory and 27 Manager tests, verified generated outputs and checked live, expired and canceled lease settlement against synthetic state. The current draft still needs guarded apply and protected qualification. The active roadmap tracks package authority, lease regression coverage and the empty-patch result test.
+Independent Fleet review cleared the dormant repair path through the guarded writer after a scoped credential-isolation fix. The writer review verified the single-ref lease, verified the rebuilt branch candidate and passed 205 focused tests. Controller verification discharged the condition with the same 205 focused tests, typecheck, byte-identical generated output and enforcing complexity. Protected caller wiring, host qualification and the first live outcome remain open.
 
 The runtime reviewer searched the live project context and read the changed contract and runbook sections. The reviewer used the supplied review packet and did not read the full architecture or independent review runbook during this turn.
 
 The sealed-runtime reviewer read the scheduled repair record sections and the independent review runbook headings. The supplied review contract governed the turn.
+
+The condition worker and controller both used dummy GitHub responses and local Git fixtures. The live scheduled outcome still requires protected caller and host qualification.
 
 ```morpheus-review
 {
   "version": 2,
   "base": "b3485b1909ec686762d2bafad6f226f839e3285d",
   "reviewed": "a249c8ba826dbb63dff48800e3319fa57c96186b",
-  "covered": "af8e233c1e1ed23e68d99d9e244f97f7ceb77615",
+  "covered": "23a895e1da02b2a9f1e6501c63549a21ad76356e",
   "authorSession": "01a23e60-77e8-7cf0-97a9-26f03d4f1896",
   "reviewerSession": "e60ce11a-65d8-4499-a3f2-0dcde391ee84",
   "risk": "high",
@@ -115,7 +117,7 @@ The sealed-runtime reviewer read the scheduled repair record sections and the in
     "evidence": "Authenticated Factory runner receipt for the independent Claude session. The Guardian measured the invocation and verified owned cleanup."
   },
   "outcome": "complete",
-  "summary": "Four independent Fleet turns cleared the dormant candidate preparation, admission, implementation worker and sealed review worker. The final reviewer independently passed 89 Factory and 27 Manager tests, verified generated outputs and checked live, expired and canceled lease settlement against synthetic state. The current draft still needs guarded apply and protected qualification. The active roadmap tracks package authority, lease regression coverage and the empty-patch result test.",
+  "summary": "Independent Fleet review cleared the dormant repair path through the guarded writer after a scoped credential-isolation fix. The writer review verified the single-ref lease, verified the rebuilt branch candidate and passed 205 focused tests. Controller verification discharged the condition with the same 205 focused tests, typecheck, byte-identical generated output and enforcing complexity. Protected caller wiring, host qualification and the first live outcome remain open.",
   "contextRead": [
     "hq/product/roadmap/MO-26-12-02-22.17.46-route-fleet-pr-repairs.md",
     ".agent/worklog/2026-12-03-route-fleet-pr-repairs.md",
@@ -293,6 +295,42 @@ The sealed-runtime reviewer read the scheduled repair record sections and the in
       "disposition": "deferred",
       "roadmap": "MO-26-12-02-22.17.46",
       "response": "The independent reviewer verified the existing behavior with a synthetic transaction. Add focused regression coverage across the service gates."
+    },
+    {
+      "id": "G01",
+      "turn": 5,
+      "severity": "substantive",
+      "description": "Token-scoped GitHub CLI reads can inherit repository-local configuration when HOME is unset and the child lacks an isolated config directory.",
+      "paths": [
+        "src/gh-manager/github.ts",
+        "dist/gh-manager/github.js"
+      ],
+      "disposition": "fixed",
+      "response": "Pin GH_CONFIG_DIR to a new empty private directory created under canonical os.tmpdir() for each token-bearing child, keep HOME unset and remove the config directory in finally. Tokenless calls keep their existing environment.",
+      "condition": {
+        "paths": [
+          "src/gh-manager/github.ts",
+          "tests/gh-manager-repair.test.ts",
+          "docs/runbooks/gh-manager.md",
+          "dist/gh-manager/github.js",
+          "dist/gh-manager/github.js.map",
+          "dist/gh-manager/github.d.ts",
+          ".agent/worklog/2026-12-03-route-fleet-pr-repairs.md"
+        ],
+        "evidence": "Use mkdtempSync under os.tmpdir(), outside cwd and checkout, with HOME unset and guaranteed cleanup. In stubApply assert a nonempty absolute path outside both roots and undefined HOME. Run the three focused repair, Manager and Fleet suites and both TypeScript checks. Confirm generated github.js, github.js.map and github.d.ts match a repeat build byte for byte, and check diff and enforcing complexity. Allow at most one runbook sentence."
+      },
+      "conditionMet": "The five changed paths are in the approved scope. All 205 focused tests passed, including fresh absolute private config, no HOME, and successful and failed cleanup. Typecheck and compilation passed. The worker compared a repeat build and the controller independently rebuilt and byte-compared all three generated outputs to the committed candidate. The diff and enforcing complexity passed, with one advisory in the fixture."
+    },
+    {
+      "id": "G02",
+      "turn": 5,
+      "severity": "minor",
+      "description": "The live base policy byte check overlaps the exact live base commit verification.",
+      "paths": [
+        "src/gh-manager/fleet-repair.ts"
+      ],
+      "disposition": "disputed",
+      "response": "Retain the exact policy byte comparison as defense in depth across the separately read GitHub and local Git evidence."
     }
   ],
   "followUps": [
@@ -371,6 +409,37 @@ The sealed-runtime reviewer read the scheduled repair record sections and the in
         "evidence": "Authenticated Factory runner receipt for the independent Claude invocation with verified owned cleanup."
       },
       "summary": "Cleared the independent reconstruction and evidence boundary. Verified immutable input, shared deterministic Git reconstruction, role and session independence, lease gates, restart safety and preserved ordinary routes. Independently ran 89 Factory and 27 Manager tests, byte-compared generated outputs and probed exact lease settlement behavior."
+    },
+    {
+      "reviewerSession": "da6cb9d7-ace1-4e3e-b652-f5181f379282",
+      "commit": "48ae04185d785371b1be1c3c4f284b6113ac1029",
+      "scopeReason": "Review the guarded exact-head branch update for the dormant scheduled repair path.",
+      "handoff": {
+        "reason": "The sealed-runtime reviewer completed its bounded review. A fresh reviewer received the exact guarded writer candidate, the full prepared packet and prior finding dispositions.",
+        "findings": [
+          "R01",
+          "R02",
+          "R03",
+          "R04",
+          "F01",
+          "F02",
+          "F03",
+          "N01",
+          "N02",
+          "N03",
+          "N04",
+          "N05",
+          "N06"
+        ]
+      },
+      "outcome": "cleared",
+      "elapsedMinutes": 5.0258666666666665,
+      "timing": {
+        "source": "runner",
+        "durationMs": 301552,
+        "evidence": "Authenticated Factory runner receipt for the independent Claude invocation with verified owned cleanup."
+      },
+      "summary": "Cleared the exact guarded writer subject to G01 credential isolation. Verified authenticated source and candidate binding, current GitHub eligibility, one explicit branch lease and one-shot reconciliation. Independently passed 205 focused tests and byte-compared nine generated outputs."
     }
   ],
   "trunkIntegrations": [
