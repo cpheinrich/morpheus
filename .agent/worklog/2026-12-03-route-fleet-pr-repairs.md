@@ -14,6 +14,12 @@ and base, policy, PR eligibility and exact feature head. One lease-bound push ca
 that feature ref to the verified single child. One read of the ref after the attempt records
 the candidate, original or other SHA, or an unavailable observation.
 
+The controller authenticated the private Factory patch and reproduced tree
+`a0b9beffad3a0cd351cf241685a408d990e6c901` on the exact claimed source. The controller
+passed 238 focused Manager tests, typecheck, compile, the PM index and enforced complexity.
+One test helper reports advisory cognitive complexity. The synthetic Git tests cover the exact
+write, both race directions, failed or ambiguous transport and repeat reconciliation.
+
 Protected caller integration, exact-candidate independent review and genuine commissioning
 remain controller-owned. N04 (transitive kit qualification), N05 (empty-patch result coverage)
 and N06 (review expiration and cancellation regressions) stay on this claim before activation.
