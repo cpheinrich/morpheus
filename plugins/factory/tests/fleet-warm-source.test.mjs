@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { watch } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -8,6 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { deleteApp, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { createSourceTokenVerifier } from "../scripts/fleet-source-service.mjs";
 import { createFleetApi } from "../src/fleet-api.mjs";
 import { createWarmSourceReader } from "../src/fleet-warm-source.mjs";
 
@@ -199,6 +202,84 @@ test("Fleet /v1 gives dedicated Firebase identities only their source operation 
   assert.deepEqual(calls, [request]);
 });
 
+const signedIdentity = { uid: "voice-uid", auth_time: 12, firebase: { sign_in_provider: "password" } };
+const activeAccount = { localId: signedIdentity.uid, disabled: false, validSince: "12" };
+const lookupResponse = account => Response.json({ users: [account] });
+
+function sourceVerifier(lookupFetch, identity = signedIdentity) {
+  return createSourceTokenVerifier({
+    auth: { verifyIdToken: async (...args) => {
+      assert.deepEqual(args, ["fixture-token", false]);
+      return identity;
+    } },
+    users: { [signedIdentity.uid]: {} }, firebaseApiKey: "fixture-key", lookupFetch,
+  });
+}
+
+test("source authentication checks the enrolled account with the same token and allows timestamp equality", async () => {
+  const calls = [];
+  const verify = sourceVerifier(async (url, request) => {
+    calls.push(String(url));
+    assert.equal(request.method, "POST");
+    assert.equal(request.headers["Content-Type"], "application/json");
+    assert.deepEqual(JSON.parse(request.body), { idToken: "fixture-token" });
+    assert.equal(request.redirect, "error");
+    assert.ok(request.signal instanceof AbortSignal);
+    return lookupResponse(activeAccount);
+  });
+  assert.equal(await verify("fixture-token"), signedIdentity);
+  assert.deepEqual(calls, ["https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=fixture-key"]);
+  assert.equal(await sourceVerifier(async () => lookupResponse({ ...activeAccount, validSince: 11 }))("fixture-token"), signedIdentity);
+});
+
+test("anonymous, tenant and unenrolled identities do not reach Identity Platform", async () => {
+  let calls = 0;
+  const lookup = async () => { calls++; return lookupResponse(activeAccount); };
+  for (const firebase of [{ sign_in_provider: "anonymous" }, { sign_in_provider: "password", tenant: "other" }]) {
+    await assert.rejects(sourceVerifier(lookup, { ...signedIdentity, firebase })("fixture-token"), /Invalid source identity/);
+  }
+  const unenrolled = { ...signedIdentity, uid: "other-uid" };
+  assert.equal(await sourceVerifier(lookup, unenrolled)("fixture-token"), unenrolled);
+  assert.equal(calls, 0);
+});
+
+test("the Admin SDK rejects a different Firebase project before account lookup", async t => {
+  const app = initializeApp({ projectId: "fixture-project" }, "source-project-test");
+  t.after(() => deleteApp(app));
+  const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const header = encode({ alg: "RS256", kid: "fixture" });
+  const claims = encode({ sub: signedIdentity.uid, aud: "other-project", iss: "https://securetoken.google.com/other-project" });
+  let calls = 0;
+  const verify = createSourceTokenVerifier({ auth: getAuth(app), users: { [signedIdentity.uid]: {} }, firebaseApiKey: "fixture-key",
+    lookupFetch: async () => { calls++; return lookupResponse(activeAccount); } });
+  await assert.rejects(verify(`${header}.${claims}.AA`), /incorrect "aud"/);
+  assert.equal(calls, 0);
+});
+
+test("source authentication rejects revoked, disabled, mismatched and malformed accounts", async () => {
+  for (const fields of [{ validSince: "13" }, { disabled: true }, { localId: "other-uid" },
+    { disabled: undefined }, { validSince: undefined }, { validSince: "12.5" }, { validSince: "9007199254740993" }]) {
+    const verify = sourceVerifier(async () => lookupResponse({ ...activeAccount, ...fields }));
+    await assert.rejects(verify("fixture-token"), /Invalid source account/, JSON.stringify(fields));
+  }
+  for (const users of [undefined, [], [activeAccount, activeAccount]]) {
+    const verify = sourceVerifier(async () => Response.json({ users }));
+    await assert.rejects(verify("fixture-token"), /Invalid source account/);
+  }
+  await assert.rejects(sourceVerifier(async () => lookupResponse(activeAccount),
+    { ...signedIdentity, auth_time: undefined })("fixture-token"), /Invalid source identity/);
+});
+
+test("source authentication fails closed on provider HTTP, JSON, network and timeout failures", async () => {
+  const verify = sourceVerifier(async () => Response.json({ users: [activeAccount] }, { status: 503 }));
+  await assert.rejects(verify("fixture-token"), /Source account lookup failed/);
+  await assert.rejects(sourceVerifier(async () => new Response("not JSON"))("fixture-token"), SyntaxError);
+  for (const error of [new TypeError("network error"), new DOMException("timed out", "TimeoutError")]) {
+    const verify = sourceVerifier(async () => { throw error; });
+    await assert.rejects(verify("fixture-token"), error);
+  }
+});
+
 test("the host command starts on loopback with private configuration and requires Firebase auth", { timeout: 8000 }, async t => {
   const { root, route, pinned, operation } = await fixture(t);
   const reservation = createServer();
@@ -208,10 +289,19 @@ test("the host command starts on loopback with private configuration and require
   reservation.close();
   await once(reservation, "close");
   const config = join(root, "source.json");
-  await writeFile(config, JSON.stringify({ firebaseProjectId: "fixture-project", port,
-    grants: { "voice-uid": ["fixture"] }, projects: { fixture: route } }), { mode: 0o600 });
   const program = fileURLToPath(new URL("../scripts/fleet-source-service.mjs", import.meta.url));
-  const child = spawn(process.execPath, [program, config], { env: { PATH: "/usr/bin:/bin" } });
+  const options = { env: { PATH: "/usr/bin:/bin" } };
+  const settings = { firebaseProjectId: "fixture-project", port,
+    grants: { "voice-uid": ["fixture"] }, projects: { fixture: route } };
+  for (const firebaseApiKey of [undefined, "invalid key"]) {
+    await writeFile(config, JSON.stringify({ ...settings, firebaseApiKey }), { mode: 0o600 });
+    const refused = spawnSync(process.execPath, [program, config], { ...options, encoding: "utf8", timeout: 2_000 });
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stdout, "");
+    assert.equal(refused.stderr.trim(), "Factory source inspection requires valid private configuration and Firebase authentication");
+  }
+  await writeFile(config, JSON.stringify({ ...settings, firebaseApiKey: "fixture-key" }), { mode: 0o600 });
+  const child = spawn(process.execPath, [program, config], options);
   const closed = once(child, "close");
   t.after(async () => { child.kill(); await closed; });
   const [ready] = await Promise.race([once(child.stdout, "data"), closed]);

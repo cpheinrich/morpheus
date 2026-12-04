@@ -1085,16 +1085,20 @@ Run `node scripts/fleet-source-service.mjs SOURCE_CONFIG` on the mirror host und
 a dedicated, unprivileged reader account. Run the service behind the operator's
 HTTPS ingress and forward exactly `POST /v1` to its loopback port. The ingress
 passes the Firebase bearer token, disables response caching and body logging,
-and limits request size to 4 KiB. Use a dedicated Firebase controller UID and
-give the host's server credential Firebase Auth access for revocation checks.
-Keep the credential, launch configuration, executable and their parent paths
-under operator control. The source service uses no Firestore or Storage IAM.
+and limits request size to 4 KiB. Use a dedicated, non-anonymous controller UID
+in the Firebase project's default tenant. The host verifies the token against
+the configured project, then uses the same token and that project's Firebase
+Web API key to check the enrolled account with Identity Platform. Ensure the
+key allows `identitytoolkit.googleapis.com` requests from the mirror host.
+Keep the launch configuration, executable and their parent paths under operator
+control. This service requires no service account, user ADC, Firestore or Storage IAM.
 
 Put the following settings in an owner-only regular JSON file outside any checkout.
 
 ```json
 {
   "firebaseProjectId": "pilot-project",
+  "firebaseApiKey": "<pilot-project Firebase Web API key>",
   "port": 8081,
   "grants": { "source-controller-uid": ["fixture"] },
   "projects": {
