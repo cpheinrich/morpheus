@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createFleetApi } from "../src/fleet-api.mjs";
-import { createSourceInspectionReader } from "../src/fleet-deep-source.mjs";
+import { createSourceInspectionReader, deepSourceEnrollment } from "../src/fleet-deep-source.mjs";
 import { materializeSourceSnapshot } from "../src/fleet-source-snapshot.mjs";
 import { querySourceGraph } from "../src/fleet-source-tools.mjs";
 
@@ -57,7 +57,7 @@ async function fixture(t, outside = false) {
   git(directory, "clone", "--mirror", repository, mirror);
   git(mirror, "remote", "set-url", "origin", "/must-stay-offline");
   const projects = { fixture: { mirror, scratch, mainRef: "refs/heads/main", branches: { [preview]: "refs/heads/preview" } } };
-  return { directory, mirror, scratch, main, preview, other, projects, cleanup };
+  return { directory, repository, mirror, scratch, main, preview, other, projects, cleanup };
 }
 
 function reader(t, f, config, dependencies = { trustedExecutable }) {
@@ -132,6 +132,70 @@ test("materialized source verifies bytes and refuses out-of-scope links", async 
   await assert.rejects(materializeSourceSnapshot(unsafe.scratch, unsafe.mirror, unsafe.main, AbortSignal.timeout(15_000)),
     /link leaves its source tree/);
   assert.deepEqual(await readdir(unsafe.scratch), []);
+});
+
+test("operator snapshot budgets retain small defaults and reject values outside their ceilings", () => {
+  const config = { scratch: "/scratch", projects: ["fixture"], contextBinary: "/fixture/morpheus" };
+  assert.deepEqual(deepSourceEnrollment.parse(config), { ...config, snapshotBlobMiB: 8, snapshotTotalMiB: 128 });
+  const largest = { ...config, snapshotBlobMiB: 64, snapshotTotalMiB: 512 };
+  assert.deepEqual(deepSourceEnrollment.parse(largest), largest);
+  for (const [key, limit] of [["snapshotBlobMiB", 64], ["snapshotTotalMiB", 512]]) {
+    for (const value of [0, 1.5, "2", limit + 1])
+      assert.deepEqual(deepSourceEnrollment.safeParse({ ...config, [key]: value }).error?.issues.map(issue => issue.path), [[key]]);
+  }
+});
+
+test("snapshots allow exact byte limits and refuse a one-byte excess per blob or per tree", async t => {
+  const f = await fixture(t);
+  git(f.repository, "rm", "-r", ".");
+  const bytes = Buffer.alloc(1024 * 1024, 0x7f);
+  const first = join(f.repository, "first.bin");
+  await Promise.all([writeFile(first, bytes), writeFile(join(f.repository, "second.bin"), bytes)]);
+  git(f.repository, "add", ".");
+  git(f.repository, "commit", "-m", "Two paths sharing one exact-size blob");
+  const exact = git(f.repository, "rev-parse", "HEAD");
+  await appendFile(first, "x");
+  git(f.repository, "commit", "-am", "One byte over both limits");
+  const excess = git(f.repository, "rev-parse", "HEAD");
+  git(f.mirror, "fetch", "--no-tags", f.repository, "main:main");
+
+  const materialize = (revision, snapshotBlobMiB, snapshotTotalMiB) =>
+    materializeSourceSnapshot(f.scratch, f.mirror, revision, AbortSignal.timeout(15_000), { snapshotBlobMiB, snapshotTotalMiB });
+  const snapshot = await materialize(exact, 1, 2);
+  try {
+    assert.equal(git(snapshot.root, "rev-parse", "HEAD"), exact);
+    assert.deepEqual([...snapshot.files], ["first.bin", "second.bin"]);
+    assert.equal(git(snapshot.root, "hash-object", "first.bin"), git(f.mirror, "rev-parse", `${exact}:first.bin`));
+  } finally {
+    await snapshot.close();
+  }
+  await assert.rejects(materialize(exact, 1, 1), /exceeds its size budget/);
+  await assert.rejects(materialize(excess, 1, 3), /exceeds its size budget/);
+  await assert.rejects(materialize(excess, 2, 2), /exceeds its size budget/);
+  assert.deepEqual(await readdir(f.scratch), []);
+
+  const config = deepSourceEnrollment.parse({
+    scratch: f.scratch, projects: ["fixture"], contextBinary: "/missing/operator/binary", snapshotTotalMiB: 2,
+  });
+  const { inspectSource } = reader(t, f, config, {});
+  const action = "context_search";
+  const request = { op: "inspect_source", project: "fixture", revision: excess, request: { action, query: "fixture" } };
+  assert.deepEqual(await finish(() => inspectSource(request)), {
+    project: "fixture", revision: excess, action, findings: [], status: "unavailable", reason: "snapshot_unavailable",
+  });
+  assert.deepEqual(await readdir(f.scratch), []);
+});
+
+test("snapshot verification rejects checkout bytes transformed by Git", async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.repository, ".gitattributes"), "AGENTS.md text eol=crlf\n");
+  git(f.repository, "add", ".gitattributes");
+  git(f.repository, "commit", "-m", "Transform the checked-out record");
+  git(f.mirror, "fetch", "--no-tags", f.repository, "main:main");
+  await assert.rejects(
+    materializeSourceSnapshot(f.scratch, f.mirror, git(f.repository, "rev-parse", "HEAD"), AbortSignal.timeout(15_000)),
+    /Materialized source differs from its Git blob/);
+  assert.deepEqual(await readdir(f.scratch), []);
 });
 
 test("real Context MCP searches and reads the approved preview with cited lines", { skip: !tantivyPython }, async t => {

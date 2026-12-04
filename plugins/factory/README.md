@@ -1193,8 +1193,13 @@ homes, scratch directories and a minimal environment.
 
 The service keeps two detached snapshots, up to one background query per
 snapshot, and up to 16 results for each snapshot. An idle snapshot expires
-after five minutes. Failed queries can be retried after 30 seconds. Snapshot
-limits are 20,000 tracked files, 128 MiB of blobs total and 8 MiB per blob.
+after five minutes. Failed queries can be retried after 30 seconds. Each snapshot
+allows up to 20,000 tracked files. The private `deepSource` settings
+`snapshotBlobMiB` and `snapshotTotalMiB` default to 8 and 128, respectively.
+Operators can set whole MiB values from 1 through 64 per blob and 1 through 512
+per snapshot. The total counts a blob once for each tracked path that uses it.
+For larger enrolled repositories, size scratch for both snapshots and their
+tool runtimes when raising these limits.
 Submodules, noncanonical paths, dangling or external links and checkout
 transformations that change a blob make deep inspection unavailable. Source
 file contents come from the mirror with hooks and remote access disabled.

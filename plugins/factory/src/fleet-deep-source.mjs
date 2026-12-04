@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { assertInspectionExecutable, createInspectionRuntime, prepareInspectionGraph } from "./fleet-inspection.mjs";
-import { materializeSourceSnapshot } from "./fleet-source-snapshot.mjs";
+import { materializeSourceSnapshot, sourceSnapshotDefaults } from "./fleet-source-snapshot.mjs";
 import { deepSourceOperation, isContextAction, querySourceContext, querySourceGraph } from "./fleet-source-tools.mjs";
 import { createWarmSourceReader } from "./fleet-warm-source.mjs";
 
@@ -13,6 +13,8 @@ export const deepSourceEnrollment = z.strictObject({
   contextBinary: directory.optional(),
   tantivyPython: directory.optional(),
   graphBinary: directory.optional(),
+  snapshotBlobMiB: z.number().int().min(1).max(64).default(sourceSnapshotDefaults.snapshotBlobMiB),
+  snapshotTotalMiB: z.number().int().min(1).max(512).default(sourceSnapshotDefaults.snapshotTotalMiB),
 }).refine(config => config.contextBinary || config.graphBinary);
 
 const inactiveMs = 5 * 60_000;
@@ -99,7 +101,7 @@ export function createSourceInspectionReader(projects, config, { trustedExecutab
     const entry = { results: new Map(), stop: new AbortController() };
     snapshots.set(key, entry);
     const signal = AbortSignal.any([entry.stop.signal, AbortSignal.timeout(60_000)]);
-    entry.pending = materializeSourceSnapshot(config.scratch, projects[project].mirror, revision, signal)
+    entry.pending = materializeSourceSnapshot(config.scratch, projects[project].mirror, revision, signal, config)
       .then(snapshot => { entry.snapshot = snapshot; }, () => { entry.failed = true; })
       .finally(() => {
         entry.pending = undefined;
