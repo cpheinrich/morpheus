@@ -67,10 +67,11 @@ function savedResult(entry, key) {
   entry.results.delete(key);
 }
 
-// Deep work shares the fast reader's project and ref checks. Only this adapter
-// materializes files or starts MCP tools.
 export function createSourceInspectionReader(projects, config, { trustedExecutable = assertInspectionExecutable } = {}) {
   const warm = createWarmSourceReader(projects);
+  // Recheck the current ref grant on every deep request, including cache hits,
+  // with a separate per-mirror admission slot so polling leaves warm reads available.
+  const admitDeep = createWarmSourceReader(projects);
   const snapshots = new Map();
   const enrolled = new Set(config?.projects ?? []);
   if ([...enrolled].some(project => !Object.hasOwn(projects, project))) throw new Error("Unknown deep source project");
@@ -138,7 +139,7 @@ export function createSourceInspectionReader(projects, config, { trustedExecutab
     const base = { project, revision, action: input.action, findings: [] };
     const binary = isContextAction(input) ? config?.contextBinary : config?.graphBinary;
     if (stopped || !enrolled.has(project) || !binary) return { ...base, ...unavailable("tool_unavailable") };
-    const admitted = await warm({ op: "inspect_source", project, revision, request: { action: "status" } });
+    const admitted = await admitDeep({ op: "inspect_source", project, revision, request: { action: "status" } });
     if (admitted.status !== "available") return { ...base, status: admitted.status, reason: "source" };
     if (stopped) return { ...base, ...unavailable("tool_unavailable") };
     const key = `${project}/${revision}`;
