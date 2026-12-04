@@ -299,6 +299,19 @@ describe("dormant scheduled repair controller", () => {
     expect(gitState(f.fixture)).toEqual(before);
   });
 
+  it.each<[string, (config: ReturnType<typeof controllerFixture>["config"]) => void]>([
+    ["a UID shared by both roles", config => { config.review.uid = config.implementation.uid; }],
+    ["the controller UID shared by implementation", config => { config.implementation.uid = config.controllerUid; }],
+    ["the controller UID shared by review", config => { config.review.uid = config.controllerUid; }],
+    ["a slot shared by both roles", config => { config.review.slotId = config.implementation.slotId; }],
+  ])("rejects config with %s before reading the run", async (_case, change) => {
+    const f = controllerFixture();
+    change(f.config);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "outside-approval" });
+    expect(f.deps.readRun).not.toHaveBeenCalled();
+    expect(f.deps.connect).not.toHaveBeenCalled();
+  });
+
   it.each([
     { route: "skip", reason: "session-budget" }, { route: "session", reason: "triage", fleet: "triage" },
     { route: "merge", reason: "reviewed-and-green" }, { route: "session", reason: "confirm-before-merge" },
@@ -313,6 +326,16 @@ describe("dormant scheduled repair controller", () => {
   });
 
   it.each([
+    ["a different caller repository", { repository: "example/other-operations" }],
+    ["a non-schedule event", { eventName: "workflow_dispatch" }],
+  ] as const)("rejects run context with %s before reading the run", async (_case, change) => {
+    const f = controllerFixture();
+    Object.assign(f.caller, change);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "outside-schedule" });
+    expect(f.deps.readRun).not.toHaveBeenCalled();
+  });
+
+  it.each([
     { id: 124 }, { event: "workflow_dispatch" }, { head_branch: "feature" }, { head_sha: "b".repeat(40) },
     { created_at: "2026-12-02T12:00:00-05:00" }, { path: ".github/workflows/another.yml" },
     { head_repository: { full_name: "example/fork" } },
@@ -322,6 +345,13 @@ describe("dormant scheduled repair controller", () => {
     expect(await f.execute()).toEqual({ status: "hold", reason: "outside-schedule" });
     expect(f.deps.readLive.mock.calls).toEqual([]);
     expect(f.deps.connect.mock.calls).toEqual([]);
+  });
+
+  it("holds a live policy that differs from the checked-out base before submitting", async () => {
+    const f = controllerFixture();
+    f.live.policy = JSON.stringify({ version: 1, protectedPaths: ["src/other.txt"] });
+    expect(await f.execute()).toEqual({ status: "hold", reason: "policy-changed" });
+    expect(f.submit).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -346,6 +376,19 @@ describe("dormant scheduled repair controller", () => {
     git(f.fixture.checkout, "switch", "--detach", f.fixture.request.target.baseSha);
     expect(await f.execute()).toEqual({ status: "hold", reason: "stale-checkout" });
     expect(f.submit.mock.calls).toEqual([]);
+  });
+
+  it("holds a cancelled submit acknowledgement before waiting", async () => {
+    const f = controllerFixture();
+    const submit = f.submit.getMockImplementation()!;
+    f.submit.mockImplementationOnce(async body => {
+      const { task } = await submit(body);
+      return { task: { ...task, cancelRequestedAt: 123 } };
+    });
+    expect(await f.execute()).toEqual({ status: "hold", reason: "cancelled" });
+    expect(f.submit.mock.calls.map(([body]) => body.profile)).toEqual(["manager-repair-implementation-v1"]);
+    expect(f.wait).not.toHaveBeenCalled();
+    expect(f.call).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -375,6 +418,31 @@ describe("dormant scheduled repair controller", () => {
     });
     expect(await f.execute()).toEqual({ status: "hold", reason: "implementation-unverified" });
     expect(f.submit.mock.calls).toHaveLength(1);
+  });
+
+  it.each<[string, (task: ReturnType<typeof controllerRole>["snapshot"]["task"]) => void]>([
+    ["the implementation task ID", task => { task.id = id(10); }],
+    ["a sealed-input object name outside the project", task => {
+      const input = task.inputs![0]!;
+      input.objectName = input.objectName.replace("/example-repair/", "/other-project/");
+    }],
+  ])("rejects a review submit acknowledgement with %s before waiting for review", async (_case, change) => {
+    const f = controllerFixture();
+    const submit = f.submit.getMockImplementation()!;
+    f.submit.mockImplementationOnce(submit).mockImplementationOnce(async body => {
+      const acknowledgement = await submit(body);
+      change(acknowledgement.task);
+      return acknowledgement;
+    });
+    expect(await f.execute()).toEqual({ status: "hold", reason: "submission-mismatch" });
+    expect(f.submit.mock.calls.map(([body]) => body.profile)).toEqual([
+      "manager-repair-implementation-v1", "manager-repair-review-v1",
+    ]);
+    const implementationScope = { rootId: f.config.project, taskId: id(10) };
+    expect(f.wait).toHaveBeenCalledExactlyOnceWith(implementationScope);
+    expect(f.call.mock.calls).toEqual([
+      ["get", implementationScope], ["download", { ...implementationScope, name: patchName }],
+    ]);
   });
 
   it.each(["generation", "digest", "slot", "session", "verdict"] as const)("holds when independent review changes %s evidence", async modified => {
