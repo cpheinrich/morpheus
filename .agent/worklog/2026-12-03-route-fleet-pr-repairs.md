@@ -47,7 +47,7 @@ guarded apply and live rollout remain open.
 The controller integrated protected main at `d6abe83a`, preserving both the repair and warm-source
 imports. The merged candidate passed 139 focused Factory tests with one optional installed-provider
 skip, plugin checks, typecheck, compile, the PM index and enforced complexity. Five functions report
-advisory cognitive complexity. The reviews below cover the preceding candidates.
+advisory cognitive complexity. The independent review below covers this exact integrated candidate and retains the earlier dispositions.
 
 ## Independent review
 
@@ -55,12 +55,16 @@ A separate Claude Fleet worker independently reviewed the exact draft and cleare
 
 The dormant candidate passed independent Fleet review in two phases. The first review cleared candidate preparation after its test condition. A fresh Claude worker reviewed exact protected admission, run binding, immutable patch transfer and settlement as high risk and cleared with three minor notes. The current draft remains dormant pending worker runtime, guarded apply and live qualification.
 
+Independent Fleet review cleared candidate preparation after its test condition, then cleared protected admission and the exact integrated implementation runtime. The runtime reviewer passed 139 focused tests with one optional provider skip and checked the private patch path and file-mode guards in a synthetic repository. Three minor notes remain on the active roadmap. Reviewer reconstruction, guarded apply and live qualification remain open.
+
+The runtime reviewer searched the live project context and read the changed contract and runbook sections. The reviewer used the supplied review packet and did not read the full architecture or independent review runbook during this turn.
+
 ```morpheus-review
 {
   "version": 2,
   "base": "b3485b1909ec686762d2bafad6f226f839e3285d",
   "reviewed": "a249c8ba826dbb63dff48800e3319fa57c96186b",
-  "covered": "e4dd6b5914fc3e897bd3ddc21305181c0df50585",
+  "covered": "4c7a8442c5674052b9e4788b76702f1b28dddca5",
   "authorSession": "01a23e60-77e8-7cf0-97a9-26f03d4f1896",
   "reviewerSession": "e60ce11a-65d8-4499-a3f2-0dcde391ee84",
   "risk": "high",
@@ -71,7 +75,7 @@ The dormant candidate passed independent Fleet review in two phases. The first r
     "evidence": "Authenticated Factory runner receipt for the independent Claude session. The Guardian measured the invocation and verified owned cleanup."
   },
   "outcome": "complete",
-  "summary": "The dormant candidate passed independent Fleet review in two phases. The first review cleared candidate preparation after its test condition. A fresh Claude worker reviewed exact protected admission, run binding, immutable patch transfer and settlement as high risk and cleared with three minor notes. The current draft remains dormant pending worker runtime, guarded apply and live qualification.",
+  "summary": "Independent Fleet review cleared candidate preparation after its test condition, then cleared protected admission and the exact integrated implementation runtime. The runtime reviewer passed 139 focused tests with one optional provider skip and checked the private patch path and file-mode guards in a synthetic repository. Three minor notes remain on the active roadmap. Reviewer reconstruction, guarded apply and live qualification remain open.",
   "contextRead": [
     "hq/product/roadmap/MO-26-12-02-22.17.46-route-fleet-pr-repairs.md",
     ".agent/worklog/2026-12-03-route-fleet-pr-repairs.md",
@@ -82,7 +86,8 @@ The dormant candidate passed independent Fleet review in two phases. The first r
     "src/gh-manager/github.ts",
     "src/gh-manager/fleet-pilot.ts",
     ".agent/worklog/MO-26-12-01-15.02.05.md",
-    "plugins/factory/src/host/docs/fleet-task-contract.md"
+    "plugins/factory/src/host/docs/fleet-task-contract.md",
+    "hq/product/roadmap/MO-26-12-01-15.02.05-route-pr-work-through-fleet.md"
   ],
   "findings": [
     {
@@ -172,6 +177,46 @@ The dormant candidate passed independent Fleet review in two phases. The first r
       "disposition": "deferred",
       "roadmap": "MO-26-12-02-22.17.46",
       "response": "Align bounds at the trusted runtime and caller boundary before activation. The protected service already rejects invalid scheduled run IDs."
+    },
+    {
+      "id": "N01",
+      "turn": 3,
+      "severity": "minor",
+      "description": "Factory patch validation lacks direct automated regressions for symlink and gitlink modes.",
+      "paths": [
+        "plugins/factory/tests/fleet-repair-worker.test.mjs",
+        "plugins/factory/src/fleet-repair-worker.mjs"
+      ],
+      "disposition": "deferred",
+      "roadmap": "MO-26-12-02-22.17.46",
+      "response": "The independent reviewer reproduced both holds in a throwaway repository. Add focused Factory coverage with the review worker boundary."
+    },
+    {
+      "id": "N02",
+      "turn": 3,
+      "severity": "minor",
+      "description": "An empty patch requested when a repair is unsupported produces the same disposition as other invalid output.",
+      "paths": [
+        "plugins/factory/src/fleet-repair-worker.mjs",
+        "plugins/factory/scripts/fleet-executor.mjs"
+      ],
+      "disposition": "deferred",
+      "roadmap": "MO-26-12-02-22.17.46",
+      "response": "Keep the safe same-head hold. Track a distinct no-repair result or clearer instructions with the protected worker integration."
+    },
+    {
+      "id": "N03",
+      "turn": 3,
+      "severity": "minor",
+      "description": "Protected tooling, service and runtime differ on run ID, head-ref length and allowed paths.",
+      "paths": [
+        "src/gh-manager/fleet-repair.ts",
+        "plugins/factory/src/fleet-manager-repair.mjs",
+        "plugins/factory/src/fleet-repair-worker.mjs"
+      ],
+      "disposition": "deferred",
+      "roadmap": "MO-26-12-02-22.17.46",
+      "response": "Align protected validation before activation, with consistent caller bounds and path checks at service admission. Current mismatches fail closed."
     }
   ],
   "followUps": [
@@ -196,6 +241,38 @@ The dormant candidate passed independent Fleet review in two phases. The first r
         "evidence": "Authenticated exact protected admission review from the Factory runner with verified owned cleanup."
       },
       "summary": "Verified role-specific enrollment and receipts, dynamic canonical run binding, atomic replay protection and reserve-before-seal. Independently passed 79 focused tests with one optional skip and plugin checks. No substantive findings."
+    },
+    {
+      "reviewerSession": "58e9821b-9b38-4698-b99c-cd0e4e4e74c2",
+      "commit": "4c7a8442c5674052b9e4788b76702f1b28dddca5",
+      "base": "d6abe83ad6f346ef033577184d86f0af1dec71d3",
+      "scopeReason": "Review the planned dormant implementation worker runtime and its integration with the protected warm-source change in #812.",
+      "handoff": {
+        "reason": "The protected admission reviewer completed its bounded session. A fresh independent reviewer received the exact integrated candidate and the prior findings.",
+        "findings": [
+          "R01",
+          "R02",
+          "R03",
+          "R04",
+          "F01",
+          "F02",
+          "F03"
+        ]
+      },
+      "outcome": "cleared",
+      "elapsedMinutes": 4.879983333333334,
+      "timing": {
+        "source": "runner",
+        "durationMs": 292799,
+        "evidence": "Authenticated Factory runner receipt for the independent Claude session. The Guardian measured the invocation and verified owned cleanup."
+      },
+      "summary": "Cleared the exact integrated runtime. Verified protected profile and source pins, tool-free execution, private patch validation, receipt and cleanup gates, and preservation of existing routes. Passed 139 focused tests with one optional installed-provider skip. Three minor follow-ups cover file-mode regressions, a distinct no-repair disposition and approval schema bounds."
+    }
+  ],
+  "trunkIntegrations": [
+    {
+      "commit": "9b19443648a17e5a0b8cffc17e3bd6d83ba95356",
+      "reason": "Integrated protected main at d6abe83a. Resolved adjacent imports in fleet-api.mjs by retaining the repair and warm-source imports. The runtime reviewer inspected this resolution at the exact integrated head."
     }
   ]
 }
