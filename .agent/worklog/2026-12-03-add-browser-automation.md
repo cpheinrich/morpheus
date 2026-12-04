@@ -58,3 +58,54 @@ integrated candidate. The live ChatGPT extension in Brave opened a public page, 
 and returned the destination's page state. The smoke check used a public read-only workflow.
 
 The rollout uses the standalone Morpheus CLI for scaffolding and project sync.
+
+## Independent review
+
+The independent Fleet reviewer verified the skill and project distribution, reran all 16 registry tests and typechecked the candidate. The reviewer found that a user-level Claude skill could shadow a project's own copy. The author removed the user-scope proposal from the worklog and PR body under the reviewer's condition, leaving project adoption through Morpheus and Git.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "215b25be5091aa9f7ee92ff13e981db6c6501377",
+  "reviewed": "9fadacd5e420d5c8e51f16bf011d472e5603464b",
+  "covered": "46a87c59e0ec1587fc86eb70f50176ff0bf1d69d",
+  "authorSession": "01a23f44-beec-7693-8823-78e6cb502b8a",
+  "reviewerSession": "87b10a97-1507-47d8-a353-de1055680403",
+  "risk": "normal",
+  "elapsedMinutes": 2.8325666666666667,
+  "timing": {
+    "source": "runner",
+    "durationMs": 169954,
+    "evidence": "Guardian process.json for admission 0206c6a0-2408-4558-9ca2-3c862a913d43; monotonic duration includes owned cleanup."
+  },
+  "outcome": "complete",
+  "summary": "The independent Fleet reviewer verified the skill and project distribution, reran all 16 registry tests and typechecked the candidate. The reviewer found that a user-level Claude skill could shadow a project's own copy. The author removed the user-scope proposal from the worklog and PR body under the reviewer's condition, leaving project adoption through Morpheus and Git.",
+  "contextRead": [
+    "hq/product/roadmap/MO-26-12-03-20.17.16-add-browser-automation.md",
+    "qa/acceptance/browser-automation.md",
+    "architecture.md",
+    "docs/runbooks/device-bootstrap.md",
+    ".agent/worklog/2026-10-27-index-project-skills.md",
+    ".agent/worklog/2026-12-03-add-browser-automation.md"
+  ],
+  "findings": [
+    {
+      "id": "F01",
+      "severity": "substantive",
+      "description": "The reviewer's F1 finding: a user-scope installation would take precedence over an authored project skill in Claude Code and result in two same-named skills in Codex. This would defeat the preservation guarantee of project sync.",
+      "paths": [
+        ".agent/worklog/2026-12-03-add-browser-automation.md"
+      ],
+      "disposition": "fixed",
+      "response": "Removed the user-scope install plan from the worklog and PR body. The rollout uses Morpheus CLI updates and reviewed project skill copies.",
+      "condition": {
+        "paths": [
+          ".agent/worklog/2026-12-03-add-browser-automation.md"
+        ],
+        "evidence": "Remove the user-scope install text from this worklog and the PR body. Confirm git diff 9fadacd5 -- . is limited to the worklog change and review record, then run morpheus review validate with the PR body. Use project-scoped rollout."
+      },
+      "conditionMet": "git diff 9fadacd5 -- . showed only the worklog removal and review record. The PR body omits user-scope installation, and morpheus review validate runs against that body before push."
+    }
+  ]
+}
+```
