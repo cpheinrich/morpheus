@@ -3565,6 +3565,15 @@ per-client wake documents. Workstations fetch the authoritative snapshot from
 the service after a wake or a timed reconciliation. Each supervisor
 journals admissions before launching the enrolled gateway worker as a
 separate OS user. The slot and checkout remain held until cleanup is verified.
+
+Live QA source inspection can use a separate HTTPS route on the mirror host.
+A dedicated Firebase identity can inspect only its enrolled repositories and
+the exact revision approved by the caller. Commits reachable from the warm main
+ref are read from Git objects. An enrolled off-main revision uses private
+detached worktree metadata over the same read-only objects. Supervisors refresh
+refs independently, so inspection does not acquire a development slot or start
+a model. The voice relay can start while the source provider is preparing.
+
 Operator-enrolled related workspaces extend the same launch binding. Both interactive
 and service controllers supply an exact source revision for every declared repository;
 the service fixes the complete set, profile, comparison refs and credential-companion

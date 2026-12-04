@@ -1079,6 +1079,74 @@ scout profile provides structural discovery and coverage signals. Private
 inputs, artifact publication, continuation, related workspaces, shell-based
 tests, and file edits are outside this route.
 
+### Serve source from a warm mirror
+
+Run `node scripts/fleet-source-service.mjs SOURCE_CONFIG` on the mirror host under
+a dedicated, unprivileged reader account. Run the service behind the operator's
+HTTPS ingress and forward exactly `POST /v1` to its loopback port. The ingress
+passes the Firebase bearer token, disables response caching and body logging,
+and limits request size to 4 KiB. Use a dedicated Firebase controller UID and
+give the host's server credential Firebase Auth access for revocation checks.
+Keep the credential, launch configuration, executable and their parent paths
+under operator control. The source service uses no Firestore or Storage IAM.
+
+Put the following settings in an owner-only regular JSON file outside any checkout.
+
+```json
+{
+  "firebaseProjectId": "pilot-project",
+  "port": 8081,
+  "grants": { "source-controller-uid": ["fixture"] },
+  "projects": {
+    "fixture": {
+      "mirror": "/opt/factory/mirrors/fixture.git",
+      "mainRef": "refs/heads/main",
+      "scratch": "/opt/factory/source-scratch/fixture",
+      "branches": {
+        "0123456789abcdef0123456789abcdef01234567": "refs/heads/approved-preview"
+      }
+    }
+  }
+}
+```
+
+Grant read/traverse access only to the declared canonical bare mirrors. The
+reader's scratch directory is canonical, owned by that account, and mode
+`0700`. Omit `scratch` and `branches` for main-only access. A pin reachable
+from the direct main ref is read from its Git objects. Each exact off-main pin
+must be explicitly enrolled and reachable from its named direct ref. Reads and
+searches of that pin use a short-lived, metadata-only detached worktree in
+private scratch. Git reads the shared mirror's objects through an alternate.
+The worktree leaves candidate files unmaterialized, and the reader removes its
+private Git metadata after use. After an abrupt process kill, remove any remaining
+`inspect-*` directories in the dedicated scratch only after the process has exited.
+
+Keep the configured refs current with the mirror supervisor's existing read-only
+upstream credential and refresh schedule. Run this fetch under the mirror
+supervisor's identity to qualify a protected `refs/heads/main` binding.
+
+```sh
+/usr/bin/git --git-dir="$MIRROR" fetch --atomic --no-tags --no-recurse-submodules \
+  --no-auto-maintenance --refmap= origin refs/heads/main:refs/heads/main
+```
+
+Use an explicit upstream-to-mirror refspec for each approved preview ref. Run
+refresh independently of voice startup. Inspection requests perform local reads
+and never initiate refresh, acquire a Fleet lease, or start a model. The reader
+checks the current main ref and the exact requested commit on every request.
+
+Send `{ "op": "inspect_source", "project": "fixture", "revision": "<40-character SHA>",
+"request": { "action": "status" } }` to `POST /v1`. `search` requires a literal
+`query`. `read` requires a repository-relative `path` and accepts a one-based
+`line` for a short window around the requested line. The response echoes `project`
+and `revision`, has `status` of `available`, `preparing`, or `unavailable`, and
+returns up to 20 `findings` with `path`, `line`, and `text`. An empty set can
+mean zero matches or a file outside the read limits. A busy mirror or a pending
+enrolled ref can return `preparing` and the caller can check again while voice is
+active. Scope refusals return HTTP 403. Before enabling a consumer, qualify both
+main and an approved preview SHA through the configured HTTPS ingress and verify
+that an unrelated UID, ungranted project, and unapproved revision cannot read source.
+
 ### Controller private task inputs
 
 Use the existing authenticated `POST /v1` endpoint. The upload and submission must use
