@@ -204,3 +204,5 @@ The controller reproduced the eight-path patch as tree `c1c641c15bde31d5dda7a5d2
 ### Complete workflow review
 
 The first independent Fleet review cleared the controller adapter after six regression guards were verified. A fresh independent Fleet reviewer cleared the complete scheduled workflow at the protected candidate with no substantive findings or conditions. The reviewer passed 416 focused tests and production-only import checks on Node 26. The controller verified the exact draft metadata and archived artifact shape. The private caller, dedicated roles and first genuine scheduled repair remain pending.
+
+The controller supplemented the independent Node 26 probe with the exact pinned Node 22.22.0 release. It verified the official archive digest, installed locked production dependencies for the root package and Factory plugin in a disposable archive of the reviewed head, loaded the new runner and observed the disabled route hold with exit zero. This smoke test used macOS arm64. The scheduled jobs use Linux and still require operating qualification.
