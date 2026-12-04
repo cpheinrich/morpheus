@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, writeFile } from "node:fs/promises";
+import nodeModule from "node:module";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import { clearReviewJson, implementationPatchObject, independentRepairInvocation, repairApproval, repairBrief,
   repairPatchName, repairProfile, repairSource, reviewProfile } from "./fleet-manager-repair.mjs";
@@ -60,14 +61,125 @@ function assertReviewManifest(task, candidate, inputs) {
       (inputs && (!isDeepStrictEqual(inputs.manifest, task.inputs) || inputs.bytes?.length !== 1))) throw denied();
 }
 
+const builderFile = "dist/gh-manager/fleet-repair-git.js";
+// The pinned builder's compiled import closure. The loader checks actual Node
+// resolutions against the preflight inventory so a new import fails closed.
+const builderFiles = [builderFile, "dist/gh-manager/policy.js", "dist/check/pr.js", "dist/check/visual-evidence.js",
+  "dist/dependabot/policy.js", "dist/security/policy.js", "dist/paths.js", "dist/iso-datetime.js",
+  "dist/pm/id.js", "dist/pm/parse.js", "dist/pm/schema.js", "dist/review/local.js"];
+const builderDependencies = ["@11ty/gray-matter", "minimatch", "zod"];
+
+function insideKit(kit, path) {
+  const rel = relative(kit, path);
+  return isAbsolute(path) && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+async function kitEntry(path, kind) {
+  const info = await lstat(path);
+  if (!(kind === "directory" ? info.isDirectory() : info.isFile()) || !await operatorControls(path)) throw denied();
+}
+
+async function canonicalKitEntry(path, kind) {
+  if (await realpath(path) !== path) throw denied();
+  await kitEntry(path, kind);
+}
+
+function existingEntry(path) {
+  return lstat(path).catch(error => { if (error.code !== "ENOENT") throw error; });
+}
+
+// Follow each hop, so a link cannot leave the kit and come back through another link.
+async function kitDirectory(kit, path, links = new Set()) {
+  if (!insideKit(kit, path) || path !== normalize(path)) throw denied();
+  if (path === kit) return kit;
+  const parent = await kitDirectory(kit, dirname(path), links);
+  const entry = join(parent, basename(path));
+  if (!(await lstat(entry)).isSymbolicLink()) {
+    await kitEntry(entry, "directory");
+    return entry;
+  }
+  if (links.has(entry)) throw denied();
+  links.add(entry);
+  const target = await readlink(entry);
+  if (normalize(target) !== target) throw denied();
+  const canonical = await kitDirectory(kit, resolve(parent, target), links);
+  links.delete(entry);
+  return canonical;
+}
+
+async function dependencyDirectory(kit, importer, name) {
+  if (!/^(?:@[\w-]+\/)?[\w.-]+$/.test(name) || [".", ".."].includes(basename(name))) throw denied();
+  for (const directory of nodeModule.createRequire(importer).resolve.paths(name) ?? []) {
+    if (!insideKit(kit, directory)) break;
+    if (!await existingEntry(directory)) continue;
+    const modules = await kitDirectory(kit, directory);
+    const scope = dirname(name);
+    const parent = scope === "." ? modules : join(modules, scope);
+    if (parent !== modules && await existingEntry(parent)) await kitDirectory(kit, parent);
+    const candidate = join(parent, basename(name));
+    if (await existingEntry(candidate)) return kitDirectory(kit, candidate);
+  }
+  throw denied();
+}
+
+async function inventoryPackage(path, files) {
+  await kitEntry(path, "directory");
+  for (const entry of await readdir(path, { withFileTypes: true })) {
+    const child = join(path, entry.name);
+    if (entry.name === "node_modules") continue;
+    if (entry.isDirectory()) await inventoryPackage(child, files);
+    else {
+      await kitEntry(child, "file");
+      files.add(child);
+    }
+  }
+}
+
+async function inventoryDependency(kit, importer, name, files, visited) {
+  const directory = await dependencyDirectory(kit, importer, name);
+  if (visited.has(directory)) return;
+  visited.add(directory);
+  const manifest = join(directory, "package.json");
+  await inventoryPackage(directory, files);
+  const { dependencies, optionalDependencies, peerDependencies } = JSON.parse(await readFile(manifest, "utf8"));
+  for (const dependency of Object.keys({ ...dependencies, ...optionalDependencies, ...peerDependencies }))
+    await inventoryDependency(kit, manifest, dependency, files, visited);
+}
+
+async function protectedBuilderFiles(kit) {
+  await canonicalKitEntry(kit, "directory");
+  await canonicalKitEntry(join(kit, "node_modules"), "directory");
+  await canonicalKitEntry(join(kit, "package.json"), "file");
+  const files = new Set(builderFiles.map(file => join(kit, file)));
+  for (const file of files) await canonicalKitEntry(file, "file");
+  const scopes = new Set([join(kit, "dist"), ...[...files].map(dirname)]);
+  for (const scope of scopes) {
+    const manifest = join(scope, "package.json");
+    if (await existingEntry(manifest)) await canonicalKitEntry(manifest, "file");
+  }
+  const visited = new Set();
+  for (const dependency of builderDependencies)
+    await inventoryDependency(kit, join(kit, builderFile), dependency, files, visited);
+  return files;
+}
+
 export async function loadReviewBuilder(kit) {
-  const entry = join(kit, "dist", "gh-manager", "fleet-repair-git.js");
-  for (const path of [entry, join(kit, "package.json"), join(kit, "node_modules")])
-    if (await realpath(path) !== path || !await operatorControls(path)) throw denied();
-  if (!(await stat(entry)).isFile()) throw denied();
-  const { buildRepairReviewEvidence } = await import(pathToFileURL(entry).href);
-  if (typeof buildRepairReviewEvidence !== "function") throw denied();
-  return buildRepairReviewEvidence;
+  if (!isAbsolute(kit) || typeof nodeModule.registerHooks !== "function") throw denied();
+  const files = await protectedBuilderFiles(kit);
+  const urls = new Set([...files].map(file => pathToFileURL(file).href));
+  const entry = pathToFileURL(join(kit, builderFile)).href;
+  const hook = nodeModule.registerHooks({ resolve(specifier, context, nextResolve) {
+    const result = nextResolve(specifier, context);
+    if ((specifier === entry || urls.has(context.parentURL)) &&
+        !nodeModule.isBuiltin(result.url) && (!result.url.startsWith("file:") || !files.has(fileURLToPath(result.url))))
+      throw denied();
+    return result;
+  } });
+  try {
+    const { buildRepairReviewEvidence } = await import(entry);
+    if (typeof buildRepairReviewEvidence !== "function") throw denied();
+    return buildRepairReviewEvidence;
+  } finally { hook.deregister(); }
 }
 
 export function assertReviewInvocation(candidate, { taskId, attemptId }, admissionId) {
