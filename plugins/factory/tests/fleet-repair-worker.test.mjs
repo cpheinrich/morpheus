@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { implementationProfile, repairSource, reviewProfile } from "../src/fleet-manager-repair.mjs";
 import { inputObjectName } from "../src/fleet-inputs.mjs";
 import { assertRepairRemote, fetchRepairRevision, studioCheckout } from "../src/fleet-source.mjs";
-import { assertRepairRoute, assertReviewInvocation, repairComparisonRef, repairPacket, repairTurnPatch, repairWorkerConfig,
+import { assertRepairRoute, assertReviewInvocation, loadReviewBuilder, repairComparisonRef, repairPacket, repairTurnPatch, repairWorkerConfig,
   reviewArtifact, reviewPacket, validateRepairPatch } from "../src/fleet-repair-worker.mjs";
 import { invocationFromWorker } from "../src/fleet-receipt.mjs";
 import { readWorkerConfig, workerResult } from "../src/gateway-worker.mjs";
@@ -31,6 +32,106 @@ async function directory(t) {
   t.after(() => rm(root, { recursive: true, force: true }));
   return root;
 }
+
+async function kitFixture(t) {
+  const root = await directory(t), kit = join(root, "kit"), marker = join(root, "loaded");
+  const put = async (file, contents) => {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, contents);
+  };
+  const modules = join(kit, "node_modules");
+  const install = async (name, dependencies, contents) => {
+    const store = join(modules, ".pnpm", name.replace("/", "+") + "@1.0.0", "node_modules");
+    await put(join(store, name, "package.json"), JSON.stringify({ name, main: "index.js", dependencies }));
+    await put(join(store, name, "index.js"), contents);
+    const link = join(modules, name);
+    await mkdir(dirname(link), { recursive: true });
+    await symlink(relative(dirname(link), join(store, name)), link);
+    return { store, file: join(store, name, "index.js") };
+  };
+  await put(join(kit, "package.json"), '{"type":"module"}');
+  for (const file of ["gh-manager/policy", "check/pr", "check/visual-evidence", "dependabot/policy", "security/policy",
+    "paths", "iso-datetime", "pm/id", "pm/parse", "pm/schema", "review/local"])
+    await put(join(kit, "dist", `${file}.js`), "export {};\n");
+  await put(join(kit, "dist/gh-manager/fleet-repair-git.js"), `
+import { writeFileSync } from 'node:fs';
+import './policy.js';
+import a from '@11ty/gray-matter';
+import b from 'minimatch';
+import c from 'zod';
+writeFileSync(${JSON.stringify(marker)}, 'imported');
+export const buildRepairReviewEvidence = () => [a, b, c];\n`);
+  const shared = await install("shared", {}, 'module.exports = "shared";');
+  const gray = await install("@11ty/gray-matter", { shared: "1" }, 'module.exports = require("shared");');
+  const minimatch = await install("minimatch", { shared: "1" }, 'module.exports = require("shared");');
+  await install("zod", {}, 'module.exports = "zod";');
+  for (const { store } of [gray, minimatch]) await symlink(relative(store, dirname(shared.file)), join(store, "shared"));
+  return { root, kit, marker, shared, gray, put };
+}
+
+function simulateOperatorOwnership(t, root, workerWritable) {
+  const { access, stat } = fs;
+  t.mock.method(fs, "stat", async path => {
+    const info = await stat(path);
+    info.uid = 0;
+    if (relative(root, path).startsWith("..")) info.mode &= ~0o022;
+    return info;
+  });
+  t.mock.method(fs, "access", async (path, mode) => {
+    if (mode !== fs.constants.W_OK) return access(path, mode);
+    if (path !== workerWritable) throw Object.assign(new Error("protected fixture"), { code: "EACCES" });
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+}
+
+test("review builder qualifies protected pnpm dependencies and refuses invalid files before import", async t => {
+  for (const scenario of ["protected", "mutable file", "mutable directory", "writable ACL", "mutable module scope", "redirected dependency", "escaping hop",
+    "unresolved link", "link loop", "missing compiled module", "unsupported file", "unexpected import"]) await t.test(scenario, async t => {
+    const f = await kitFixture(t);
+    const policy = join(f.kit, "dist/gh-manager/policy.js");
+    const shared = join(f.gray.store, "shared");
+    await symlink(join(f.root, "unused-missing"), join(f.kit, "node_modules/unused"));
+    simulateOperatorOwnership(t, f.root, scenario === "writable ACL" ? f.shared.file : undefined);
+    if (scenario === "mutable file") await chmod(f.shared.file, 0o666);
+    if (scenario === "mutable directory") await chmod(dirname(f.shared.file), 0o777);
+    if (scenario === "mutable module scope") {
+      const manifest = join(dirname(policy), "package.json");
+      await f.put(manifest, '{"type":"module"}');
+      await chmod(manifest, 0o666);
+    }
+    if (scenario === "redirected dependency") {
+      const outside = join(f.root, "outside");
+      await rename(dirname(f.shared.file), outside);
+      await rm(shared);
+      await symlink(outside, shared);
+    }
+    if (scenario === "escaping hop") {
+      const outside = join(f.root, "outside");
+      await symlink(dirname(f.shared.file), outside);
+      await rm(shared);
+      await symlink(outside, shared);
+    }
+    if (scenario === "unresolved link") await rm(dirname(f.shared.file), { recursive: true });
+    if (scenario === "link loop") { await rm(shared); await symlink("shared", shared); }
+    if (scenario === "unsupported file") {
+      await rm(f.shared.file);
+      execFileSync("mkfifo", [f.shared.file]);
+    }
+    if (scenario === "missing compiled module") await rm(policy);
+    if (scenario === "unexpected import") {
+      await f.put(join(f.kit, "dist/gh-manager/unqualified.js"), "throw new Error('unexpected code was evaluated');\n");
+      await f.put(policy, "import './unqualified.js';\n");
+    }
+    if (scenario === "protected") {
+      assert.deepEqual((await loadReviewBuilder(f.kit))(), ["shared", "shared", "zod"]);
+      assert.equal(await readFile(f.marker, "utf8"), "imported");
+    } else {
+      await assert.rejects(loadReviewBuilder(f.kit), /protected|ENOENT/);
+      await assert.rejects(readFile(f.marker), { code: "ENOENT" });
+    }
+  });
+});
 
 test("only the exact enrolled implementation task has a route", async t => {
   const { enrollment, task } = admission(await directory(t));
