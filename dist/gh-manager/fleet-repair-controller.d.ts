@@ -1,4 +1,14 @@
 import { type LiveRepairState, type RepairCandidate, type RepairFleetClient, type RepairRequest, type RepairSubmission } from "./fleet-repair.js";
+/** Keep the approved target reserved during protected caller or tooling drift. */
+export declare function scheduledRepairTarget(env: NodeJS.ProcessEnv): {
+    repo: string;
+    ownerId: number;
+    pr: number;
+    base: "main";
+    baseSha: string;
+    headRef: string;
+    head: string;
+} | undefined;
 export declare function scheduledRepairWorkflow(env: NodeJS.ProcessEnv): {
     config: {
         project: string;

@@ -4,7 +4,7 @@ import { Decision, planDecision, planNoDecision, planRoute, planTriage, planTria
 import { renderDigest } from "../gh-manager/digest.js";
 import { applyEvidence, evidenceUrl } from "../gh-manager/evidence.js";
 import { configuredFleetPilot, configuredFleetTarget, fleetArtifactTarget, matchesFleetTarget, readFleetDecision, routeFleetPilot } from "../gh-manager/fleet-pilot.js";
-import { scheduledRepairWorkflow } from "../gh-manager/fleet-repair-controller.js";
+import { scheduledRepairTarget } from "../gh-manager/fleet-repair-controller.js";
 import { assertRepository, execute, publishEvidence, fetchLiveState, fetchMarker, fetchPreviewSources, fetchOpenPullRequests, fetchPolicy, postDigest } from "../gh-manager/github.js";
 import { GH_MANAGER_POLICY_PATH, GhManagerPolicy } from "../gh-manager/policy.js";
 import { resolvePreview } from "../gh-manager/preview.js";
@@ -112,14 +112,13 @@ export function ghManagerSweep(repoArg, out) {
     return 0;
 }
 function reservedRepair(repo, prs, routes) {
-    let workflow;
+    let target;
     try {
-        workflow = scheduledRepairWorkflow(process.env);
+        target = scheduledRepairTarget(process.env);
     }
     catch {
         throw new Error("Manager Fleet repair approval is unavailable or invalid");
     }
-    const target = workflow?.config.approval.target;
     if (target?.repo !== repo || target.headRef.toLowerCase() === target.base)
         return undefined;
     const pr = prs.find(row => row.number === target.pr);

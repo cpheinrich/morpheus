@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ghManagerApply, ghManagerPrompt, ghManagerSweep } from "../src/cli/gh-manager.js";
 import { fleetPilot, fleetSubmission, fleetSubmitOperation, readFleetDecision, requestManagerTriage, routeFleetPilot, type FleetTarget } from "../src/gh-manager/fleet-pilot.js";
+import { scheduledRepairWorkflow } from "../src/gh-manager/fleet-repair-controller.js";
 import { execute, fetchLiveState, fetchMarker, fetchOpenPullRequests, fetchPolicy } from "../src/gh-manager/github.js";
 import { GhManagerPolicy } from "../src/gh-manager/policy.js";
 import { parseMarker, sweep, type PullRequestFacts } from "../src/gh-manager/sweep.js";
@@ -291,14 +292,17 @@ describe("Fleet pilot CLI boundaries", () => {
 
   it.each([
     { name: "approved", matches: true },
-    { name: "existing triage preset", matches: true, pilot: true },
+    { name: "existing triage preset", matches: true, pilot: 18 },
+    { name: "disabled", env: { GH_MANAGER_FLEET_REPAIR: "false" } },
     { name: "dry run", env: { GH_MANAGER_DRY_RUN: "true" } },
     { name: "manual event", env: { GITHUB_EVENT_NAME: "workflow_dispatch" } },
-    { name: "wrong caller pin", env: { GITHUB_SHA: moved } },
+    { name: "wrong caller pin", matches: true, rejected: true, env: { GITHUB_SHA: moved } },
+    { name: "wrong caller ref", matches: true, rejected: true, pilot: 17, env: { GITHUB_REF: "refs/heads/other" } },
+    { name: "wrong tooling pin", matches: true, rejected: true, env: { MORPHEUS_SHA: moved } },
     { name: "moved head", facts: { headSha: moved } },
     { name: "wrong owner", facts: { authorId: 404 } },
     { name: "budget exhausted", budget: 0 },
-  ])("reserves only an exact budgeted repair ($name)", ({ matches, env, facts, budget, pilot }) => {
+  ])("reserves only an exact budgeted repair ($name)", ({ matches, rejected, env, facts, budget, pilot }) => {
     const approval = {
       callerRepository: "example/operations", callerWorkflow: ".github/workflows/manager.yml", callerSha: head, toolingSha: head,
       project: "repair", controllerUid: "controller", implementation: { uid: "impl", hostId: "a", slotId: "a", provider: "claude" },
@@ -308,21 +312,29 @@ describe("Fleet pilot CLI boundaries", () => {
     };
     const out = join(directory, "repair-outputs");
     for (const [key, value] of Object.entries({ GITHUB_OUTPUT: out, GH_MANAGER_FLEET_REPAIR: "true", GH_MANAGER_DRY_RUN: "false",
-      GH_MANAGER_FLEET_PILOT: String(pilot === true), GH_MANAGER_FLEET_PR: pilot ? "18" : "17",
+      GH_MANAGER_FLEET_PILOT: String(pilot !== undefined), GH_MANAGER_FLEET_PR: String(pilot ?? 17),
       GITHUB_REPOSITORY: "example/operations", GITHUB_REF: "refs/heads/main", GITHUB_SHA: head,
       GITHUB_WORKFLOW_REF: "example/operations/.github/workflows/manager.yml@refs/heads/main", GITHUB_RUN_ID: "123",
       GITHUB_RUN_ATTEMPT: "1", MORPHEUS_SHA: head, GH_MANAGER_REPAIR_APPROVAL: JSON.stringify(approval), ...env })) vi.stubEnv(key, value);
     if (budget !== undefined) vi.mocked(fetchPolicy).mockReturnValue({ ...policy, maxSessionsPerRun: budget });
     vi.mocked(fetchOpenPullRequests).mockReturnValue([pr({ title: "Ready owner change", isDraft: false, ...facts }),
-      ...(pilot ? [pr({ number: 18 })] : []), pr({ number: 20, authorId: 202 })]);
+      ...(pilot === 18 ? [pr({ number: 18 })] : []), pr({ number: 20, authorId: 202 })]);
     ghManagerSweep(repo, sweepFile);
     const output = readFileSync(out, "utf8").split("\n");
     const sessions = budget === 0 ? "[]" : matches ? "[20]" : "[17,20]";
     expect(output).toContain(`sessions=${sessions}`);
-    expect(output).toContain(`apply-sessions=${pilot ? "[18,20]" : sessions}`);
-    if (pilot) expect(output).toContain(`fleet-request=${JSON.stringify({ ...target, pr: 18 })}`);
+    expect(output).toContain(`apply-sessions=${pilot === 18 ? "[18,20]" : sessions}`);
+    expect(output.filter(line => line.startsWith("fleet-request="))).toEqual(
+      pilot === 18 ? [`fleet-request=${JSON.stringify({ ...target, pr: 18 })}`] : [],
+    );
     expect(output.includes("fleet-repair-reserved=true")).toBe(matches === true);
     if (matches) {
+      const workflow = scheduledRepairWorkflow(process.env);
+      if (rejected) expect(workflow).toBeUndefined();
+      else expect(workflow).toMatchObject({ config: { approval: approval.approval } });
+      const file = JSON.parse(readFileSync(sweepFile, "utf8"));
+      expect(file.fleetRepair).toBe(17);
+      expect(file.routed.find((route: { number: number }) => route.number === 17)?.fleet).toBeUndefined();
       expect(() => ghManagerPrompt(repo, "17", sweepFile, undefined)).toThrow("was not routed to a session");
       expect(apply()).toEqual({ number: 17, verdict: "wait", overridden: "reserved for scheduled Fleet repair", did: [] });
       expect(execute).not.toHaveBeenCalled();

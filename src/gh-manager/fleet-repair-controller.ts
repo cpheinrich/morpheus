@@ -43,10 +43,20 @@ const Sweep = z.object({
 const WorkflowConfig = z.strictObject({ ...configShape, callerSha: sha, toolingSha: sha }).refine(separateRoles);
 const WorkflowContext = RunContext.extend({ workflowRef: z.string(), attempt: RepairRunId, toolingSha: sha });
 
-export function scheduledRepairWorkflow(env: NodeJS.ProcessEnv) {
+function scheduledRepairConfig(env: NodeJS.ProcessEnv) {
   if (env.GH_MANAGER_FLEET_REPAIR !== "true" || env.GH_MANAGER_DRY_RUN !== "false" ||
       env.GITHUB_EVENT_NAME !== "schedule") return undefined;
-  const config = WorkflowConfig.parse(JSON.parse(env.GH_MANAGER_REPAIR_APPROVAL ?? "null"));
+  return WorkflowConfig.parse(JSON.parse(env.GH_MANAGER_REPAIR_APPROVAL ?? "null"));
+}
+
+/** Keep the approved target reserved during protected caller or tooling drift. */
+export function scheduledRepairTarget(env: NodeJS.ProcessEnv) {
+  return scheduledRepairConfig(env)?.approval.target;
+}
+
+export function scheduledRepairWorkflow(env: NodeJS.ProcessEnv) {
+  const config = scheduledRepairConfig(env);
+  if (!config) return undefined;
   const context = WorkflowContext.safeParse({ eventName: env.GITHUB_EVENT_NAME, repository: env.GITHUB_REPOSITORY,
     ref: env.GITHUB_REF, sha: env.GITHUB_SHA, workflowRef: env.GITHUB_WORKFLOW_REF,
     runId: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, toolingSha: env.MORPHEUS_SHA }).data;
