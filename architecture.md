@@ -555,6 +555,17 @@ needed.
   files. A test compares the registry with both canonical skill directories, so adding a canonical
   skill without declaring it project-facing or Morpheus-only fails CI instead of disappearing from
   older projects.
+- **`browser-automation`** directs agents to finish authorized website and console work before
+  asking for a human-only step, starting with available integrations in the intended Brave profile
+  when a browser is needed. `scripts/sync-skill-guides.mjs` generates the Claude mirror and bundled
+  text from the canonical `.agents/skills/browser-automation/SKILL.md`. `morpheus init` installs
+  full copies for both providers in every project kind, so either loader can read the skill offline.
+  After release, update the standalone CLI on rollout devices through the existing
+  [device update paths](docs/runbooks/device-bootstrap.md). In each existing project's claimed
+  checkout, run `morpheus skills sync` and `morpheus skills sync --check`, inspect both copies,
+  and deliver them through that project's normal review path. Other devices receive the committed
+  skill files on pull. Later revisions to full copies travel through reviewed project edits because
+  sync preserves existing files.
 - The shared Sentry bug-triage skill is a pointer for both providers and every project kind. Its
   canonical guide directs app bug investigations to relevant Sentry events and requires nonfatal
   capture for important handled iOS errors. Missing Sentry MCP access or iOS SDK integration is

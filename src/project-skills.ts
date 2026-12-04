@@ -2,6 +2,7 @@ import { link, lstat, mkdir, readFile, rename, rm, unlink, writeFile } from "nod
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import matter from "@11ty/gray-matter";
+import { BROWSER_AUTOMATION_SKILL } from "./browser-automation-skill.js";
 import {
   appTweakAsoSkill,
   agenticCtoPointerSkill,
@@ -53,6 +54,14 @@ export interface ProjectSkillDefinition {
  * the loader's routing text as the one source of truth.
  */
 export const PROJECT_SKILLS: readonly ProjectSkillDefinition[] = [
+  {
+    name: "browser-automation",
+    providers: ["agents", "claude"],
+    kinds: ALL_KINDS,
+    distribution: "copy",
+    canonical: true,
+    render: () => BROWSER_AUTOMATION_SKILL,
+  },
   {
     name: "apptweak-aso",
     providers: ["agents", "claude"],
