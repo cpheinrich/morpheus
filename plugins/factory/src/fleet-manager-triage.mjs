@@ -79,8 +79,8 @@ export function managerDecision(text, head, pr) {
   } catch { /* An incomplete or invalid turn produces no artifact. */ }
 }
 
-export function managerClaudeArgs(config) {
-  return [config.fleetManagerTriage.claudeBinary, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+export function managerClaudeArgs(config, binary = config.fleetManagerTriage.claudeBinary) {
+  return [binary, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
     "--verbose", "--model", config.model, "--effort", config.effort, "--max-turns", "1", "--tools", "",
     "--restricted", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'];
 }

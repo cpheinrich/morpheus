@@ -1,13 +1,16 @@
 import { spawn } from "node:child_process";
-import { notLaunched } from "./fleet-receipt.mjs";
+import { invocationReceipt, notLaunched } from "./fleet-receipt.mjs";
 import { enrolledWorkspace } from "./fleet-workspace-checkout.mjs";
-import { fetchWorkspaceRevision, fetchStudioRevision } from "./fleet-source.mjs";
+import { fetchRepairRevision, fetchWorkspaceRevision, fetchStudioRevision } from "./fleet-source.mjs";
 import { realpathSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { downloadTaskInputs } from "./fleet-inputs.mjs";
 import { managerProfile } from "./fleet-manager-triage.mjs";
+import { clearReviewJson, repairPatchName, repairPatchType, repairReviewName, repairReviewType, reviewProfile,
+  independentRepairInvocation } from "./fleet-manager-repair.mjs";
+import { assertRepairRoute, repairComparisonRef, repairWorkerConfig } from "./fleet-repair-worker.mjs";
 
 const maxLine = 12 * 1024 * 1024;
 const noLaunch = (admissionId) => ({ terminationVerified: true, invocation: notLaunched(admissionId), result: { outcome: "failed", summary: "Studio did not start the worker." } });
@@ -39,13 +42,19 @@ async function readExecution(stdout, stop) {
   return { outcome, artifacts, invalid };
 }
 
-async function publish(call, { artifacts, outcome }, task, signal, canPublish = () => true) {
+async function publish(call, output, task, signal, canPublish = () => true, admissionId) {
+  const { artifacts, outcome } = output;
+  const permitted = () => !signal.aborted && canPublish();
+  if (task.repairWorker && !validRepairOutput(output, task, admissionId, permitted)) {
+    if (!artifacts.length && outcome.result?.outcome === "failed") return outcome;
+    return { ...outcome, result: { outcome: "failed", summary: "Studio did not receive a verified Manager repair result." } };
+  }
   const deadline = outcome.diagnosticCode === "deadline_reached";
-  if (signal.aborted || !canPublish() || !artifacts.length || (outcome.result?.outcome !== "completed" && !deadline)) return outcome;
+  if (!permitted() || !artifacts.length || (outcome.result?.outcome !== "completed" && !deadline)) return outcome;
   const names = [];
   try {
     for (const file of artifacts) {
-      if (signal.aborted || !canPublish()) return outcome;
+      if (!permitted()) return outcome;
       const result = await call("upload", { ...file, taskId: task.id, attemptId: task.attempt.id });
       names.push(result.name);
     }
@@ -54,6 +63,19 @@ async function publish(call, { artifacts, outcome }, task, signal, canPublish = 
     return { ...outcome, result: { outcome: "failed", summary: "Studio could not publish the declared artifacts." } };
   }
   return { ...outcome, result: { ...outcome.result, artifacts: names } };
+}
+
+function validRepairOutput({ artifacts, outcome }, task, admissionId, permitted) {
+  const { terminationVerified, invocation, diagnosticCode, result } = outcome;
+  const proof = invocationReceipt.safeParse(invocation).data;
+  if (!permitted() || terminationVerified !== true || diagnosticCode || proof?.launch !== "session" ||
+      proof.admissionId !== admissionId || proof.profile !== task.source.profile ||
+      result?.outcome !== "completed" || artifacts.length !== 1) return false;
+  const [file] = artifacts;
+  if (proof.profile !== reviewProfile) return file.name === repairPatchName && file.type === repairPatchType;
+  const expected = Buffer.from(clearReviewJson(task.brief.messageId)).toString("base64");
+  return proof.sessionId === outcome.sessionId && file.name === repairReviewName && file.type === repairReviewType &&
+    file.bytes === expected && independentRepairInvocation(task, { invocation: proof, attemptId: task.attempt.id });
 }
 
 function startExecutor(config) {
@@ -96,11 +118,21 @@ function attemptBinding(task) {
 
 function checkoutFor(config, task) {
   if (task.source.workspace) return { attemptId: task.attempt.id };
-  if (task.source.checkout === "git") return sourceBinding(config, task);
+  if (task.source.checkout !== "git") return;
+  const checkout = sourceBinding(config, task);
+  if (config.fleetManagerRepair)
+    Object.assign(checkout, { comparisonRef: repairComparisonRef, comparisonRevision: task.source.baseSha });
+  return checkout;
+}
+
+function taskMetadata(task) {
+  const { source, selection, repairWorker, brief, answerId, questionId, inputs } = task;
+  return { source, selection, ...(repairWorker && { repairWorker, brief, answerId, questionId, inputs }),
+    ...(source.profile === reviewProfile && { id: task.id, contextId: task.contextId, attempt: { id: task.attempt.id } }) };
 }
 
 async function executionInput(config, call, { task, admissionId, resume, prompt, signal }) {
-  const metadata = { source: task.source, selection: task.selection };
+  const metadata = taskMetadata(task);
   const common = { admissionId, resume, prompt, binding: attemptBinding(task),
     gatewayBaseUrl: task.selection.provider === "claude" ? config.claudeGatewayBaseUrl : config.gatewayBaseUrl,
     checkout: checkoutFor(config, task) };
@@ -111,12 +143,28 @@ async function executionInput(config, call, { task, admissionId, resume, prompt,
 
 export function createStudioExecutor(config, call, checkQuota) {
   if (!validExecution(config)) throw new Error("Invalid Studio execution configuration");
+  const repair = config.fleetManagerRepair && repairWorkerConfig.parse(config.fleetManagerRepair);
+  if (repair && (repair.project !== config.project || repair.sourceMirror !== config.sourceMirror ||
+      config.fleetWorkspace || !config.claudeGatewayBaseUrl))
+    throw new Error("Invalid Studio repair execution configuration");
   return {
+    async qualifyRepair(uid) {
+      if (!repair) return;
+      if (uid !== repair.worker.uid) throw new Error("Studio repair worker principal differs from enrollment");
+      const output = await invoke(config, { op: "qualify-repair", enrollment: repair, gatewayBaseUrl: config.claudeGatewayBaseUrl },
+        AbortSignal.timeout(5000));
+      if (output?.outcome?.qualified !== true) throw new Error("Studio repair worker qualification failed");
+      return repair.profile;
+    },
     async prepare(task, signal) {
       if (signal.aborted) return false;
       let checkout;
       try {
-        if (task.source.workspace) {
+        assertRepairRoute(repair, task);
+        if (repair) {
+          checkout = checkoutFor(config, task);
+          await fetchRepairRevision(checkout.mirror, task.source);
+        } else if (task.source.workspace) {
           const { workspace, config: host } = enrolledWorkspace(config.fleetWorkspace, task.source.workspace, config.fleetWorkspace?.policy.sandbox);
           checkout = { attemptId: task.attempt.id };
           for (const repo of workspace.repositories) {
@@ -137,7 +185,8 @@ export function createStudioExecutor(config, call, checkQuota) {
         catch { return { quotaHeld: true }; }
       }
       if (signal.aborted) return false;
-      const output = await invoke(config, { op: "prepare", source: task.source, checkout }, signal);
+      const output = await invoke(config, { op: "prepare", source: task.source, checkout,
+        ...(repair && { task: taskMetadata(task) }) }, signal);
       return output?.outcome?.prepared === true ? true : { prepared: false, diagnosticCode: output ? "checkout_failed" : "executor_invocation_failed" };
     },
     async execute(args) {
@@ -154,25 +203,35 @@ export function createStudioExecutor(config, call, checkQuota) {
         catch { return { ...noLaunch(admissionId), diagnosticCode: "workspace_policy_mismatch" }; }
       } else if (config.fleetWorkspace) return { ...noLaunch(admissionId), diagnosticCode: "workspace_policy_mismatch" };
       let input;
-      try { input = await executionInput(config, call, args); }
+      try {
+        assertRepairRoute(repair, task, args.resume);
+        input = await executionInput(config, call, args);
+      }
       catch { return { ...noLaunch(admissionId), result: { outcome: "failed", summary: "Studio could not verify private task inputs or source binding." } }; }
       if (signal.aborted) return noLaunch(admissionId);
       const output = await invoke(config, input, signal);
       if (!output) return { terminationVerified: false, diagnosticCode: "executor_invocation_failed" };
       if (output.outcome?.terminationVerified !== true) return { terminationVerified: false };
-      return publish(call, output, task, signal);
+      return publish(call, output, task, signal, undefined, admissionId);
     },
     async cleanupInputs({ admissionId, ...binding }) {
       const output = await invoke(config, { op: "cleanup-inputs", admissionId, binding });
       return output?.outcome?.removed === true;
     },
     async recover(admissionId, task, restore) {
-      const recovery = restore?.canPublish() ? { source: task.source, checkout: checkoutFor(config, task) } : undefined;
+      let recovery;
+      if (restore?.canPublish() && task.source.profile !== reviewProfile) {
+        try {
+          assertRepairRoute(repair, task);
+          recovery = { source: task.source, checkout: checkoutFor(config, task),
+            ...(repair && { task: taskMetadata(task) }) };
+        } catch { /* Without a matching enrollment only cleanup can be recovered. */ }
+      }
       const output = await invoke(config, { op: "recover", admissionId, binding: attemptBinding(task), recovery }, recovery ? restore.signal : undefined);
       const outcome = output?.outcome;
       if (outcome?.admissionId !== admissionId || outcome.terminationVerified !== true) return false;
       return recovery && restore.canPublish() && outcome.invocation?.launch === "session"
-        ? publish(call, output, task, restore.signal, restore.canPublish) : outcome;
+        ? publish(call, output, task, restore.signal, restore.canPublish, admissionId) : outcome;
     },
   };
 }
@@ -187,16 +246,48 @@ function additionalRoute(primary, fields, project) {
   const { account, sourceMirror, workerConfig, fleetWorkspace } = fields ?? {};
   const route = { ...primary, account, sourceMirror, workerConfig, project };
   delete route.fleetWorkspace;
+  delete route.fleetManagerRepair;
   if (fleetWorkspace) route.fleetWorkspace = fleetWorkspace;
   return route;
 }
 
 export function createStudioExecutors(config, call, checkQuota, create = createStudioExecutor) {
   const { additionalGitProjects = {}, ...primary } = config;
+  assertAdditionalRoutes(primary, additionalGitProjects);
+  const fallback = create(primary, call, checkQuota);
+  const git = additionalExecutors(primary, additionalGitProjects, route => create(route, call, checkQuota));
+  const select = ({ source } = {}) => {
+    if (source?.project === primary.project) return fallback;
+    if (source?.checkout === "git") return git.get(source.project);
+  };
+
+  return {
+    async qualifyRepair(uid) {
+      return fallback.qualifyRepair?.(uid);
+    },
+    async prepare(task, signal) {
+      return select(task)?.prepare(task, signal) ?? false;
+    },
+    async execute(input) {
+      return select(input.task)?.execute(input) ?? noLaunch(input.admissionId);
+    },
+    async recover(admissionId, task, restore) {
+      return select(task)?.recover(admissionId, task, restore) ?? false;
+    },
+    async cleanupInputs(admissionId, binding, source) {
+      return select({ source })?.cleanupInputs({ admissionId, ...binding }) ?? false;
+    },
+  };
+}
+
+function assertAdditionalRoutes(primary, additionalGitProjects) {
   if (!additionalGitProjects || Object.getPrototypeOf(additionalGitProjects) !== Object.prototype)
     throw new Error("Invalid additional Studio Git projects");
+  if (primary.fleetManagerRepair && Object.keys(additionalGitProjects).length)
+    throw new Error("Manager repair requires a dedicated Studio route");
+}
 
-  const fallback = create(primary, call, checkQuota);
+function additionalExecutors(primary, additionalGitProjects, create) {
   const git = new Map();
   const accounts = new Set([primary.account]);
   const mirrors = new Set();
@@ -211,27 +302,9 @@ export function createStudioExecutors(config, call, checkQuota, create = createS
     const canonical = realpathSync(sourceMirror);
     const identity = mirrorIdentity(canonical);
     if (mirrors.has(identity)) throw new Error("Duplicate Studio Git mirror");
-    git.set(project, create({ ...route, sourceMirror: canonical }, call, checkQuota));
+    git.set(project, create({ ...route, sourceMirror: canonical }));
     accounts.add(account);
     mirrors.add(identity);
   }
-  const select = ({ source } = {}) => {
-    if (source?.project === primary.project) return fallback;
-    if (source?.checkout === "git") return git.get(source.project);
-  };
-
-  return {
-    async prepare(task, signal) {
-      return select(task)?.prepare(task, signal) ?? false;
-    },
-    async execute(input) {
-      return select(input.task)?.execute(input) ?? noLaunch(input.admissionId);
-    },
-    async recover(admissionId, task, restore) {
-      return select(task)?.recover(admissionId, task, restore) ?? false;
-    },
-    async cleanupInputs(admissionId, binding, source) {
-      return select({ source })?.cleanupInputs({ admissionId, ...binding }) ?? false;
-    },
-  };
+  return git;
 }

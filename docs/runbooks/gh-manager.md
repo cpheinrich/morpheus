@@ -314,6 +314,74 @@ before changing controller principals or moving the pilot. Existing Morpheus art
 their names. Other targets use the full repository in their artifact names to keep callers with
 the same repository basename isolated.
 
+### Scheduled Fleet repair candidate tooling
+
+The pinned Manager tooling exposes `prepareFleetRepair`, `verifyFleetRepair` and `applyFleetRepair` from
+`dist/gh-manager/fleet-repair.js`. The private caller must establish scheduled admission,
+the eligible same-repository owner's PR, a bounded set of exact repair paths, and the checked-out
+original head and base. Use GitHub's exact repository name, numeric author ID, PR number, head
+ref and both commit IDs. Supply `current` from a fresh eligible-state observation on each call.
+
+1. Submit the implementation with the exact `repairImplementationBrief(request)` and its
+   `repairMessageId`. Keep the acknowledged Fleet root, task and context IDs under the protected
+   controller. Prepare with the pinned, authenticated Factory client. The tool fetches the
+   service-owned completed task and termination receipt, checks the original revision,
+   and downloads the declared `repair.patch` at its recorded generation. It verifies the size
+   and SHA-256 before passing bytes to Git.
+2. Request independent review with `repairReviewBrief(candidate)` and its message ID. Review must
+   receive the same private patch and inspect the candidate Git tree and commit reconstructed from
+   it. The review task starts from the original source revision. Its trusted executor must verify
+   the reconstruction against the brief before review. The completed task must publish
+   `review.json` with `version: 1`, `verdict: "clear"` and the exact `candidateSha256` returned
+   by `repairCandidateDigest(candidate)`. The receipt profiles are
+   `manager-repair-implementation-v1` and `manager-repair-review-v1`.
+3. Before protected apply, verify with a fresh observation, the original preparation and the
+   acknowledged review task. The tool downloads the implementation again, reconstructs the
+   candidate, compares its full identity, and fetches and verifies the exact review. The review
+   needs separate task, Factory attempt, admission and native session IDs. The Factory attempt
+   identifies the protected invocation. Authentication comes from the enrolled controller's
+   Factory connection and the service-owned receipt. Serialized candidate or receipt JSON alone
+   cannot establish it.
+
+The initial scope is a single-parent repair on a head containing the exact base commit. Git
+uses a temporary object store and index, and the tooling returns the commit and tree IDs.
+The original PR's changes and repair delta both pass the Manager's protected-path and visual
+policy rules. Protected or out-of-scope paths, symlinks or gitlinks in the repair delta, patch
+conflicts, and PRs requiring candidate visual evidence hold. Review-required visual paths need
+an evaluated evidence route before they can use scheduled repair.
+
+`applyFleetRepair` takes the protected controller's sandbox admission, acknowledged implementation
+and review tasks, installation token, and disposable checkout. It retains one reconstructed Git
+object through receipt verification and the write decision. The caller supplies admission from
+its protected configuration and authenticated acknowledgments. The candidate brief cannot supply
+the destination or credential. The tool checks both receipts against the exact enrolled project,
+run, repository, PR, owner ID, base, original head, branch and repair paths.
+
+Immediately before apply it rereads the canonical GitHub repository, default branch and base SHA,
+same-repository PR identity and numeric author authority, the Manager route and holds, and policy
+at that base. The policy must still match the one used to build the candidate. It also reads the
+exact remote branch. One Git push sends the verified single child to that fully qualified feature
+ref with an explicit lease for its original SHA. The head lease is atomic and also refuses a
+concurrent reset to an ancestor or a branch deletion. Base, policy and eligibility are live
+snapshots. Ordinary exact-head review and required CI remain in force.
+Each token-scoped `gh` read uses an empty private `GH_CONFIG_DIR` under the OS temp directory
+with `HOME` unset, then removes the directory when the call ends.
+
+After any push attempt, the tool reads that same ref once and reports the SHA it observed.
+An observed candidate records success. An observed old or different SHA, or an unavailable read,
+holds. The tool issues no replay. Git uses the canonical HTTPS URL, disables hooks, redirects
+and ambient configuration, and passes credentials in the child environment.
+
+The private controller submits the candidate through the protected service. The service seals the
+authenticated implementation patch for the separately enrolled review worker. The worker runs the
+pinned Manager candidate builder, confirms both Git identities, and sends only the repair diff to
+one tool-free Claude turn. A clear result requires current attempt authority and verified cleanup.
+See the [Factory task contract](../../plugins/factory/src/host/docs/fleet-task-contract.md#scheduled-manager-repair-workers)
+for host qualification and installed package requirements. Protected caller wiring, scheduled
+dispatch and genuine commissioning remain separate. This tooling has no workflow entry or default
+enablement. Review notes N04 through N06 remain pinned to the repair roadmap for role
+qualification and regression coverage before activation.
+
 ## Audit trail
 
 - **Per pull request:** one comment from `morpheus-gh-manager[bot]` each time it acts, with the

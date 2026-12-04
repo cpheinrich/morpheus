@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { EVIDENCE_TAG_PREFIX, evidencePath, evidenceUrl } from "./evidence.js";
 import { GH_MANAGER_LOGIN, GH_MANAGER_POLICY_PATH, LOG_LABEL, parsePolicy, TRUSTED_ASSOCIATIONS } from "./policy.js";
 import { parseMarker } from "./sweep.js";
@@ -19,15 +19,43 @@ export function assertRepository(repo) {
         throw new Error(`"${repo}" is not an owner/name repository`);
     return repo;
 }
-function gh(args, input) {
-    return execFileSync("gh", args, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, ...(input !== undefined ? { input } : {}) }).trim();
+function gh(args, input, token) {
+    let configDir;
+    try {
+        if (token !== undefined) {
+            const tempRoot = realpathSync.native(tmpdir());
+            const cwd = realpathSync.native(process.cwd());
+            if (tempRoot === cwd || tempRoot.startsWith(join(cwd, sep))) {
+                throw new Error("The OS temp directory must be outside the gh working directory");
+            }
+            configDir = mkdtempSync(join(tempRoot, "morpheus-gh-config-"));
+        }
+        return execFileSync("gh", args, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024,
+            ...(input !== undefined ? { input } : {}),
+            ...(token === undefined ? {} : {
+                env: { PATH: process.env.PATH, GH_TOKEN: token, GH_PROMPT_DISABLED: "1", GH_CONFIG_DIR: configDir },
+                timeout: 30_000,
+            }),
+        }).trim();
+    }
+    finally {
+        if (configDir !== undefined)
+            rmSync(configDir, { recursive: true, force: true });
+    }
 }
 function api(path, ...args) {
     return JSON.parse(gh(["api", path, ...args]));
 }
 /** Every page of a list endpoint, concatenated. `--slurp` wraps the pages in an outer array. */
-function pages(path) {
-    return JSON.parse(gh(["api", "--paginate", "--slurp", path])).flat();
+function readApi(path, args, token) {
+    const host = token === undefined ? [] : ["--hostname", "github.com"];
+    return gh(["api", ...host, ...args, path], undefined, token);
+}
+function readJson(path, token) {
+    return JSON.parse(readApi(path, [], token));
+}
+function pages(path, token) {
+    return JSON.parse(readApi(path, ["--paginate", "--slurp"], token)).flat();
 }
 function status(error) {
     const stderr = error.stderr;
@@ -66,8 +94,8 @@ function checkState(run) {
     }
 }
 /** The latest run of each named check on a commit, plus commit statuses (Vercel and friends). */
-export function fetchChecks(repo, sha) {
-    const runs = pages(`repos/${repo}/commits/${sha}/check-runs?per_page=100`).flatMap(page => page.check_runs);
+export function fetchChecks(repo, sha, token) {
+    const runs = pages(`repos/${repo}/commits/${sha}/check-runs?per_page=100`, token).flatMap(page => page.check_runs);
     const latest = new Map();
     for (const run of runs) {
         const seen = latest.get(run.name);
@@ -80,7 +108,7 @@ export function fetchChecks(repo, sha) {
         return { name: run.name, state: checkState(run), ...(runId ? { runId: Number(runId) } : {}) };
     });
     // Paged like the check runs: a failing status past the first page must not read as green.
-    const statuses = pages(`repos/${repo}/commits/${sha}/status?per_page=100`).flatMap(page => page.statuses);
+    const statuses = pages(`repos/${repo}/commits/${sha}/status?per_page=100`, token).flatMap(page => page.statuses);
     const seen = new Set();
     for (const s of statuses) {
         // One entry per context, whatever the paging returns.
@@ -92,8 +120,8 @@ export function fetchChecks(repo, sha) {
     return checks;
 }
 /** The manager's most recent marker on a pull request, from its own comments only. */
-export function fetchMarker(repo, number, triageHead) {
-    const comments = pages(`repos/${repo}/issues/${number}/comments?per_page=100`);
+export function fetchMarker(repo, number, triageHead, token) {
+    const comments = pages(`repos/${repo}/issues/${number}/comments?per_page=100`, token);
     // Only the App's comments count. Anyone can type the marker; nobody else can post as the App.
     return comments.filter(c => c.user?.login === GH_MANAGER_LOGIN).map(c => parseMarker(c.body ?? ""))
         .findLast(m => m !== undefined && (triageHead === undefined || (m.head === triageHead && m.triage === true && m.attempts > 0)));
@@ -109,25 +137,25 @@ function pause(ms) {
  * when the association does not already establish trust, because the association is what the
  * App's token can see, and private organization membership is invisible to it.
  */
-export function fetchAuthorPermission(repo, login) {
+export function fetchAuthorPermission(repo, login, token) {
     try {
-        return api(`repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`).permission;
+        return readJson(`repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, token).permission;
     }
     catch {
         // A failure to read is not a permission. It stays undefined, which the sweep does not trust.
         return undefined;
     }
 }
-export function fetchPullRequest(repo, number) {
-    let pull = api(`repos/${repo}/pulls/${number}`);
+export function fetchPullRequest(repo, number, token) {
+    let pull = readJson(`repos/${repo}/pulls/${number}`, token);
     // GitHub computes mergeability lazily: the first read of a pull request nobody has looked at
     // answers null and starts the computation. Ask again briefly, or a conflicted pull request
     // with auto-merge on reads as "waiting" for ever. Still null after that stays UNKNOWN.
     for (let attempt = 0; attempt < 3 && pull.state === "open" && (pull.mergeable === null || pull.mergeable === undefined); attempt++) {
         pause(2000);
-        pull = api(`repos/${repo}/pulls/${number}`);
+        pull = readJson(`repos/${repo}/pulls/${number}`, token);
     }
-    const commit = api(`repos/${repo}/commits/${pull.head.sha}`);
+    const commit = readJson(`repos/${repo}/commits/${pull.head.sha}`, token);
     return {
         pull,
         facts: {
@@ -139,7 +167,7 @@ export function fetchPullRequest(repo, number) {
             baseRepository: pull.base.repo.full_name,
             baseRef: pull.base.ref,
             authorAssociation: pull.author_association,
-            ...(TRUSTED_ASSOCIATIONS.has(pull.author_association) ? {} : { authorPermission: fetchAuthorPermission(repo, pull.user.login) }),
+            ...(TRUSTED_ASSOCIATIONS.has(pull.author_association) ? {} : { authorPermission: fetchAuthorPermission(repo, pull.user.login, token) }),
             isDraft: pull.draft,
             isCrossRepository: pull.head.repo?.full_name !== pull.base.repo.full_name,
             headRefName: pull.head.ref,
@@ -152,10 +180,25 @@ export function fetchPullRequest(repo, number) {
             autoMerge: pull.auto_merge !== null && pull.auto_merge !== undefined,
             mergeable: mergeableState(pull),
             behind: pull.mergeable_state === "behind",
-            checks: fetchChecks(repo, pull.head.sha),
-            marker: fetchMarker(repo, pull.number),
+            checks: fetchChecks(repo, pull.head.sha, token),
+            marker: fetchMarker(repo, pull.number, undefined, token),
         },
     };
+}
+/** Repair reads use the same installation credential and GitHub host as the guarded writer. */
+export function fetchFleetRepairState(repo, number, token) {
+    const { pull, facts } = fetchPullRequest(repo, number, token);
+    const repository = readJson(`repos/${repo}`, token);
+    if (repository.full_name !== repo || repository.default_branch !== "main" || repository.archived !== false || repository.disabled !== false)
+        return undefined;
+    if (!Number.isSafeInteger(repository.id) || repository.id <= 0 || pull.head.repo?.id !== repository.id ||
+        pull.base.repo.id !== repository.id || !Object.hasOwn(pull, "auto_merge"))
+        return undefined;
+    const ref = readJson(`repos/${repo}/git/ref/heads/main`, token);
+    if (ref.ref !== "refs/heads/main" || ref.object.type !== "commit" || !/^[a-f0-9]{40}$/.test(ref.object.sha) || ref.object.sha !== pull.base.sha)
+        return undefined;
+    const policy = readApi(`repos/${repo}/contents/${GH_MANAGER_POLICY_PATH}?ref=${ref.object.sha}`, ["-H", "Accept: application/vnd.github.raw+json"], token);
+    return { facts, open: pull.state === "open", baseSha: ref.object.sha, policy };
 }
 export function fetchOpenPullRequests(repo) {
     return pages(`repos/${repo}/pulls?state=open&per_page=100`).map(pull => fetchPullRequest(repo, pull.number).facts);

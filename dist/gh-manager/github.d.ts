@@ -29,12 +29,15 @@ interface RestPull {
         ref: string;
         repo: {
             full_name: string;
+            id?: number;
         } | null;
     };
     base: {
         ref: string;
+        sha?: string;
         repo: {
             full_name: string;
+            id?: number;
         };
     };
     labels: {
@@ -48,19 +51,26 @@ interface RestPull {
     state: string;
 }
 /** The latest run of each named check on a commit, plus commit statuses (Vercel and friends). */
-export declare function fetchChecks(repo: string, sha: string): PullRequestFacts["checks"];
+export declare function fetchChecks(repo: string, sha: string, token?: string): PullRequestFacts["checks"];
 /** The manager's most recent marker on a pull request, from its own comments only. */
-export declare function fetchMarker(repo: string, number: number, triageHead?: string): ManagerMarker | undefined;
+export declare function fetchMarker(repo: string, number: number, triageHead?: string, token?: string): ManagerMarker | undefined;
 /**
  * The author's permission on the repository, or undefined when it cannot be read. Asked only
  * when the association does not already establish trust, because the association is what the
  * App's token can see, and private organization membership is invisible to it.
  */
-export declare function fetchAuthorPermission(repo: string, login: string): string | undefined;
-export declare function fetchPullRequest(repo: string, number: number): {
+export declare function fetchAuthorPermission(repo: string, login: string, token?: string): string | undefined;
+export declare function fetchPullRequest(repo: string, number: number, token?: string): {
     pull: RestPull;
     facts: PullRequestFacts;
 };
+/** Repair reads use the same installation credential and GitHub host as the guarded writer. */
+export declare function fetchFleetRepairState(repo: string, number: number, token: string): {
+    facts: PullRequestFacts;
+    open: boolean;
+    baseSha: string;
+    policy: string;
+} | undefined;
 export declare function fetchOpenPullRequests(repo: string): PullRequestFacts[];
 /**
  * Live state for the apply step, read after the session has ended. What the session pushed and

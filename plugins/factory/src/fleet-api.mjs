@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { fleetModel, fleetProvider, workerSpeed } from "./config.mjs";
-import { claimTask, fleetQueueReason, leaseMs, renewAttempt, requeueUnstartedTask, settleAttempt } from "./fleet-claims.mjs";
-import { answerQuestion, askQuestion, cancelTask, claudeQueueKey, inputQueueKey, submitTask } from "./fleet-mailbox.mjs";
+import { claimTask, fleetQueueReason, freshHeartbeat, leaseMs, renewAttempt, requeueUnstartedTask, settleAttempt } from "./fleet-claims.mjs";
+import { answerQuestion, askQuestion, cancelTask, claudeQueueKey, inputQueueKey, reserveSubmission, submitTask } from "./fleet-mailbox.mjs";
 import { fleetDiagnostic, invocationReceipt, receiptPath } from "./fleet-receipt.mjs";
 import { workspaceIntent, workspaceLaunch } from "./fleet-workspace.mjs";
 import { dashboardMetadata, reportedPullRequests } from "./fleet-display.mjs";
@@ -12,6 +13,9 @@ import { hasClaudeHeadroom, quotaObservation } from "./fleet-quota.mjs";
 import { assertInputBytes, inputManifest, inputName, inputUploadFields, uploadInput, validateStoredInputs } from "./fleet-inputs.mjs";
 import { managerProject, managerProfile, managerRequest } from "./fleet-manager-triage.mjs";
 import { inspectionProfile } from "./fleet-inspection.mjs";
+import { clearReviewJson, implementationProfile, independentRepairInvocation, repairBrief, repairPatchName, repairProfile,
+  repairReviewName, repairReviewType, repairSource, repairSubmission, repairWorker, reviewProfile, stageRepairPatch,
+  validRepairEnrollment } from "./fleet-manager-repair.mjs";
 import { warmSourceOperation } from "./fleet-warm-source.mjs";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -26,8 +30,9 @@ const taskFields = { taskId: id };
 const attemptFields = { ...taskFields, attemptId: id };
 const scope = { rootId: id, ...taskFields };
 const worker = {
-  heartbeat: z.object({ available: z.boolean(), capacity: z.number().int().min(0).max(1048576), quota: quotaObservation.optional(), privateInputs: z.boolean().optional() }),
-  claim: z.object({ ...attemptFields, privateInputs: z.boolean().optional() }),
+  heartbeat: z.object({ available: z.boolean(), capacity: z.number().int().min(0).max(1048576), quota: quotaObservation.optional(),
+    privateInputs: z.boolean().optional(), repairProfile: repairProfile.optional() }),
+  claim: z.object({ ...attemptFields, privateInputs: z.boolean().optional(), repairProfile: repairProfile.optional() }),
   inspect: z.object(attemptFields),
   input: z.object({ ...attemptFields, name: inputName }),
   renew: z.object(attemptFields),
@@ -49,6 +54,8 @@ const submission = z.object({ rootId: id, messageId: id, text: message, project:
 const controller = {
   submit: submission,
   submit_manager_triage: submission,
+  submit_manager_repair: z.strictObject({ op: z.literal("submit_manager_repair"), rootId: id, messageId: id,
+    text: message, project: id, revision, profile: repairProfile }),
   upload_input: z.object({ rootId: id, messageId: id, project: id, ...inputUploadFields }),
   get: z.object(scope),
   readiness: z.object({ rootId: id, project: id, provider: fleetProvider.optional() }),
@@ -119,6 +126,7 @@ export function validTaskWorkspaceLease({ workspaceLease, revision, workspace })
 
 function launchFor(config, principal, uid, input, prior, managerTriage) {
   const project = enrolledProject(config, principal, input.project);
+  if (project?.managerRepair) throw failure(403, "Manager repair requires protected submission");
   if (managerTriage !== Boolean(project?.managerTriage))
     throw failure(403, "Manager triage submission requires protected project enrollment");
   const enrolled = projectSelection(config, project, input.provider, input.model, Boolean(prior));
@@ -216,17 +224,23 @@ async function handleController(op, input, { db, config, principal, uid, objects
     if (!project) throw failure(403, "Project is outside enrollment");
     if (project.inspectionController) throw failure(403, "Inspection does not accept private inputs");
     if (project.managerTriage) throw failure(403, "Manager triage does not accept private inputs");
+    if (project.managerRepair) throw failure(403, "Manager repair does not accept private uploads");
     return uploadInput(objects, inputScope, input);
   }
   const notify = (slots) => signal(db, Object.keys(config.users).filter((key) =>
     slots.includes(config.users[key].slotId)), log);
-  if (op === "submit" || op === "submit_manager_triage") {
-    const result = await submitTask(db, { ...inputScope, now,
-      resolveLaunch: prior => launchFor(config, principal, uid, input, prior, op === "submit_manager_triage"),
-      validateInputs: () => validateStoredInputs(objects, inputScope, input.inputs ?? []) });
+  if (op === "submit" || op === "submit_manager_triage" || op === "submit_manager_repair") {
+    const result = op === "submit_manager_repair" ? await submitRepair(db, config, principal, uid, inputScope, objects, now)
+      : await submitTask(db, { ...inputScope, now,
+        resolveLaunch: prior => launchFor(config, principal, uid, input, prior, op === "submit_manager_triage"),
+        validateInputs: () => validateStoredInputs(objects, inputScope, input.inputs ?? []) });
     await notify(result.task.eligibleSlots);
     return result;
   }
+  return handleControllerTask(op, input, { db, contextId, now, objects, notify });
+}
+
+async function handleControllerTask(op, input, { db, contextId, now, objects, notify }) {
   const task = await loadTask(db, input.taskId, (row) => row.contextId === contextId);
   if (op === "get") return controllerSnapshot(db, task, now);
   if (op === "download") {
@@ -236,10 +250,67 @@ async function handleController(op, input, { db, config, principal, uid, objects
     if (bytes.length !== artifact.size || hash(bytes) !== artifact.sha256) throw new Error("Artifact integrity failure");
     return { artifact, bytes: bytes.toString("base64") };
   }
+  if (op === "answer" && task.repairWorker) throw failure(403, "Manager repair requires a single invocation");
   const action = op === "answer" ? answerQuestion : cancelTask;
   const result = await action(db, { ...input, contextId, now });
   await notify(task.eligibleSlots);
   return result;
+}
+
+function repairLaunch(config, projectName, project, profile, run) {
+  const enrollment = project.managerRepair;
+  const role = enrollment[profile === implementationProfile ? "implementation" : "review"];
+  const worker = repairWorker(config, enrollment, profile);
+  return {
+    eligibleSlots: [worker.slotId], workspaceKey: project.workspaceKey, workspaceLease: project.workspaceLease,
+    repairWorker: worker, source: repairSource(projectName, profile, enrollment.approval, run),
+    selection: projectSelection(config, project, role.provider),
+  };
+}
+
+async function repairInputs(db, config, project, scope, candidate, objects, beforeSeal) {
+  const id = candidate.implementation.taskId;
+  const admitted = (await repairSubmission(db, implementationProfile, project.managerRepair.approval.target).get()).data();
+  if (admitted?.taskId !== id) throw failure(403, "Review requires the admitted Manager repair implementation");
+  const [task, receipt] = await Promise.all([taskRef(db, id).get(), db.doc(receiptPath(id)).get()]);
+  const launch = repairLaunch(config, scope.project, project, implementationProfile, candidate.request);
+  return stageRepairPatch({ previous: { task: task.data(), receipt: receipt.data() }, candidate, launch, scope, objects, beforeSeal });
+}
+
+async function assertRepairHeartbeat(db, launch, now, needsInputs) {
+  const { uid, hostId, slotId } = launch.repairWorker;
+  const slot = (await db.doc(`factorySlots/${slotId}`).get()).data();
+  if (!freshHeartbeat(slot, now, maxAgeMs) || slot.hostId !== hostId || slot.repairWorkerUid !== uid ||
+      slot.repairProfile !== launch.source.profile || (needsInputs && slot.privateInputs !== true))
+    throw failure(403, "Manager repair requires a matching worker profile");
+}
+
+async function submitRepairReview(db, config, project, scope, candidate, launch, objects, now, submissionRef) {
+  const { contextId, messageId } = scope;
+  const { source, selection, repairWorker } = launch;
+  const reservation = { contextId, messageId, source, selection, repairWorker };
+  const validateWorker = () => assertRepairHeartbeat(db, launch, now, true);
+  const inputs = await repairInputs(db, config, project, scope, candidate, objects,
+    () => reserveSubmission(db, submissionRef, reservation, validateWorker));
+  return submitTask(db, { ...scope, launch, inputs, now, submissionRef, reservation,
+    validateInputs: async () => {
+      await validateWorker();
+      await validateStoredInputs(objects, scope, inputs);
+    } });
+}
+
+async function submitRepair(db, config, principal, uid, scope, objects, now) {
+  const project = enrolledProject(config, principal, scope.project);
+  const enrollment = project?.managerRepair;
+  if (!enrollment || uid !== enrollment.controllerUid || scope.rootId !== scope.project ||
+      !validRepairEnrollment(config, scope.project, project))
+    throw failure(403, "Manager repair requires protected project enrollment");
+  const { request, candidate } = repairBrief(scope, enrollment.approval);
+  const launch = repairLaunch(config, scope.project, project, scope.profile, request ?? candidate.request);
+  const submissionRef = repairSubmission(db, scope.profile, enrollment.approval.target);
+  if (candidate) return submitRepairReview(db, config, project, scope, candidate, launch, objects, now, submissionRef);
+  return submitTask(db, { ...scope, launch, now, submissionRef,
+    validateInputs: () => assertRepairHeartbeat(db, launch, now, false) });
 }
 
 async function controllerSnapshot(db, task, now) {
@@ -256,16 +327,19 @@ async function controllerSnapshot(db, task, now) {
   return snapshot;
 }
 
-async function heartbeat(db, { hostId, slotId }, input, now) {
+async function heartbeat(db, { hostId, slotId, repairProfile }, uid, input, now) {
+  if (input.repairProfile !== undefined && input.repairProfile !== repairProfile)
+    throw failure(403, "Worker profile is outside enrollment");
   const slot = db.doc(`factorySlots/${slotId}`);
   const previous = await db.runTransaction(async (tx) => {
     const prior = (await tx.get(slot)).data();
     if (prior && prior.hostId !== hostId) throw failure(409, "Factory slot belongs to another host");
     tx.set(slot, { hostId, available: input.available, capacity: input.capacity, observedAt: now,
-      quota: input.quota ?? null, privateInputs: input.privateInputs === true }, { merge: true });
+      quota: input.quota ?? null, privateInputs: input.privateInputs === true,
+      ...(repairProfile && { repairProfile: input.repairProfile ?? null, repairWorkerUid: uid }) }, { merge: true });
     return prior;
   });
-  if (!input.available) return { tasks: [] };
+  if (!input.available || (repairProfile && !input.repairProfile)) return { tasks: [] };
   const providers = ["codex"];
   if (hasClaudeHeadroom(input.quota, now)) providers.push("claude");
   if (previous?.lastProvider === "codex") providers.reverse();
@@ -305,18 +379,62 @@ function validManagerCompletion(binding) {
   return binding.invocation?.profile === managerProfile && names?.length === 1 && names[0] === "decision.json";
 }
 
-async function finishAttempt(db, binding, objects) {
+function validRepairCompletion(task, binding) {
+  const { profile } = task.source;
+  const artifact = profile === implementationProfile ? repairPatchName : repairReviewName;
+  return binding.invocation?.launch === "session" && binding.invocation.profile === profile &&
+    isDeepStrictEqual(binding.result?.artifacts, [artifact]);
+}
+
+function authorizedWorker(task, { uid, hostId, slotId }, principal) {
+  if (!task.repairWorker) return !principal.repairProfile;
+  return task.source.profile === principal.repairProfile && isDeepStrictEqual(task.repairWorker, { uid, hostId, slotId });
+}
+
+function matchesCurrentRepairLaunch(task, config) {
+  if (!task.repairWorker) return true;
+  const { project: name, profile } = task.source;
+  const project = config.projects[name];
+  if (!project?.managerRepair || !validRepairEnrollment(config, name, project)) return false;
+  const launch = repairLaunch(config, name, project, profile, task.source);
+  return isDeepStrictEqual(task.source, launch.source) && isDeepStrictEqual(task.selection, launch.selection) &&
+    isDeepStrictEqual(task.repairWorker, launch.repairWorker);
+}
+
+async function finishAttempt(db, binding, objects, authorize) {
   if (binding.outcome === "TASK_STATE_SUBMITTED") return { settled: await requeueUnstartedTask(db, binding) };
-  const task = await loadTask(db, binding.taskId, task => attemptOwner(task.attempt, binding) || attemptOwner(task.lastAttempt, binding));
+  const task = await loadTask(db, binding.taskId, task => authorize(task) &&
+    (attemptOwner(task.attempt, binding) || attemptOwner(task.lastAttempt, binding)));
   if (task.lastAttempt && !task.attempt) return { settled: true };
-  if (binding.outcome === "TASK_STATE_COMPLETED" && (task.source.project === managerProject || task.source.profile === managerProfile) &&
-      !validManagerCompletion(binding))
+  assertRepairReceipt(task, binding);
+  if (binding.outcome === "TASK_STATE_COMPLETED") assertCompletion(task, binding);
+  const result = binding.cleanupVerified ? await storedResult(objects, binding) : null;
+  if (binding.outcome === "TASK_STATE_COMPLETED" && task.source.profile === reviewProfile && result)
+    assertStoredReview(task, result.artifacts[0]);
+  return { settled: await settleAttempt(db, { ...binding, result }) };
+}
+
+function assertStoredReview(task, artifact) {
+  const expected = clearReviewJson(task.brief.messageId);
+  if (artifact.type !== repairReviewType || artifact.size !== Buffer.byteLength(expected) || artifact.sha256 !== hash(expected))
+    throw failure(400, "Manager review artifact differs from the admitted candidate verdict");
+}
+
+function assertRepairReceipt(task, binding) {
+  const profile = binding.invocation?.profile;
+  if (!repairProfile.safeParse(profile).success) return;
+  if (!task.repairWorker || task.source.profile !== profile || !independentRepairInvocation(task, binding))
+    throw failure(400, "Manager repair receipt requires a matching independent invocation");
+}
+
+function assertCompletion(task, binding) {
+  if (task.repairWorker && !validRepairCompletion(task, binding))
+    throw failure(400, "Manager repair completion requires the exact invocation profile and role artifact");
+  if ((task.source.project === managerProject || task.source.profile === managerProfile) && !validManagerCompletion(binding))
     throw failure(400, "Manager triage completion requires the packet profile and decision artifact");
-  if (binding.outcome === "TASK_STATE_COMPLETED" && task.source.profile === inspectionProfile &&
+  if (task.source.profile === inspectionProfile &&
       (binding.invocation?.profile !== inspectionProfile || binding.result?.artifacts?.length || binding.result?.pullRequests?.length))
     throw failure(400, "Inspection completion requires the scout profile and a text-only result");
-  const result = binding.cleanupVerified ? await storedResult(objects, binding) : null;
-  return { settled: await settleAttempt(db, { ...binding, result }) };
 }
 
 async function withAnswer(db, task) {
@@ -324,9 +442,9 @@ async function withAnswer(db, task) {
   return { task, answer };
 }
 
-async function workerInput(db, objects, binding, clock) {
+async function workerInput(db, objects, binding, clock, authorize) {
   const load = () => loadTask(db, binding.taskId, task =>
-    attemptOwner(task.attempt, binding) && task.attempt.inputWorkerUid === binding.uid);
+    authorize(task) && attemptOwner(task.attempt, binding) && task.attempt.inputWorkerUid === binding.uid);
   const read = async () => {
     const task = await load();
     if (task.state !== "TASK_STATE_WORKING" || task.cancelRequestedAt != null || task.attempt.leaseUntil <= clock())
@@ -343,33 +461,45 @@ async function workerInput(db, objects, binding, clock) {
 
 async function handleWorker(op, input, { db, principal, uid, objects, now, clock, config, log }) {
   const { hostId, slotId } = principal;
-  if (op === "heartbeat") return heartbeat(db, principal, input, now);
-  const binding = { ...input, hostId, slotId, uid, now, leaseMs, maxAgeMs };
-  if (op === "input") return workerInput(db, objects, binding, clock);
+  if (op === "heartbeat") return heartbeat(db, principal, uid, input, now);
+  const authorize = task => authorizedWorker(task, { uid, hostId, slotId }, principal);
+  const binding = { ...input, hostId, slotId, uid, now, leaseMs, maxAgeMs, authorize };
+  if (op === "input") return workerInput(db, objects, binding, clock, authorize);
   const notify = () => signal(db, Object.keys(config.users).filter((uid) => config.users[uid].role === "controller"), log);
   if (op === "finish") {
-    const result = await finishAttempt(db, binding, objects);
+    const result = await finishAttempt(db, { ...binding, clock }, objects, authorize);
     await notify();
     return result;
   }
   const owns = (task) => attemptOwner(task.attempt, binding);
   if (op === "claim") {
-    const result = await claimTask(db, binding);
+    const result = await claimTask(db, { ...binding, authorize: task => authorize(task) &&
+      input.repairProfile === principal.repairProfile && matchesCurrentRepairLaunch(task, config) });
     if (!result.attempt) return result;
     return { ...result, task: await loadTask(db, input.taskId, owns) };
   }
-  const task = await loadTask(db, input.taskId, (task) => owns(task) ||
-    (op === "inspect" && attemptOwner(task.lastAttempt, binding)));
+  const task = await loadTask(db, input.taskId, (task) => authorize(task) && (owns(task) ||
+    (op === "inspect" && attemptOwner(task.lastAttempt, binding))));
   if (op === "inspect") return withAnswer(db, task);
   if (op === "renew") return { renewed: await renewAttempt(db, binding), leaseMs };
   if (op === "upload") {
     if (task.source.profile === inspectionProfile) throw failure(403, "Inspection does not publish artifacts");
     if (task.cancelRequestedAt != null || task.attempt.leaseUntil <= now) throw failure(409, "Factory attempt cannot publish artifacts");
+    if (task.source.profile === reviewProfile) assertReviewUpload(task, input, clock);
     return upload(objects, input);
   }
+  if (task.repairWorker) throw failure(403, "Manager repair requires a single invocation");
   const result = await askQuestion(db, binding);
   await notify();
   return result;
+}
+
+function assertReviewUpload(task, input, clock) {
+  if (task.state !== "TASK_STATE_WORKING" || task.attempt.leaseUntil <= clock())
+    throw failure(409, "Factory review attempt cannot publish artifacts");
+  const expected = Buffer.from(clearReviewJson(task.brief.messageId)).toString("base64");
+  if (input.name !== repairReviewName || input.type !== repairReviewType || input.bytes !== expected)
+    throw failure(400, "Manager review requires the exact clear verdict and candidate digest");
 }
 
 async function parseBody(request, limit = bodyLimit) {

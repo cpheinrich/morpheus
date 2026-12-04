@@ -37,6 +37,30 @@ export async function fetchStudioRevision(mirror, revision, manager) {
   return snapshot;
 }
 
+export async function fetchRepairRevision(mirror, source) {
+  await assertManagerMirror(mirror, source.repo);
+  if (await git(["-C", mirror, "rev-parse", "--is-bare-repository"]) !== "true")
+    throw new Error("Manager repair requires a bare source mirror");
+  const branch = `refs/heads/${source.headRef}`;
+  const pull = `refs/pull/${source.pr}/head`;
+  const base = "refs/heads/main";
+  await git(["check-ref-format", branch]);
+  if (branch === base) throw new Error("Manager repair requires a separate head branch");
+  const upstream = await git(["-C", mirror, "ls-remote", "--symref", "--exit-code", "origin", "HEAD", base, branch, pull]);
+  assertRepairRemote(upstream, source, branch, pull, base);
+  const shallow = await git(["-C", mirror, "rev-parse", "--is-shallow-repository"]);
+  if (shallow !== "false") throw new Error("Manager repair requires a full source mirror");
+  await git(["-C", mirror, "fetch", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", source.revision, source.baseSha]);
+}
+
+export function assertRepairRemote(output, source, branch, pull, base) {
+  const pins = new Set(output.split("\n"));
+  if (pins.size !== 5 || !pins.has(`ref: ${base}\tHEAD`) || !pins.has(`${source.baseSha}\tHEAD`) ||
+      !pins.has(`${source.baseSha}\t${base}`) || !pins.has(`${source.revision}\t${branch}`) ||
+      !pins.has(`${source.revision}\t${pull}`))
+    throw new Error("Manager repair upstream pins differ from approved source");
+}
+
 export async function studioCheckout(root, { mirror, attemptId, comparisonRef, comparisonRevision } = {}, revision, resume) {
   if (!uuid.test(attemptId) || !isAbsolute(mirror ?? "") || !sha.test(revision))
     throw new Error("Invalid Studio checkout binding");

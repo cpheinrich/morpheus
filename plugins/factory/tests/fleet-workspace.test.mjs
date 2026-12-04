@@ -22,6 +22,7 @@ import { checkoutWorkspace } from "../src/fleet-workspace-checkout.mjs";
 import { fetchStudioRevision, fetchWorkspaceRevision } from "../src/fleet-source.mjs";
 import { managerProfile, managerProject } from "../src/fleet-manager-triage.mjs";
 import { inspectionProfile } from "../src/fleet-inspection.mjs";
+import { implementationProfile, managerRepairEnrollment, reviewProfile, validRepairEnrollment } from "../src/fleet-manager-repair.mjs";
 import { observeFactory } from "../src/host/reporting/factory.mjs";
 
 const git = (cwd, ...args) => execFileSync("/usr/bin/git", ["-C", cwd, ...args], {
@@ -141,7 +142,8 @@ async function service(t, f, objects = {}, inProcess = false) {
   const config = { projects: { app: project, library: project }, workspaces: { related: f.policy },
     users: { controller: { role: "controller", projects: ["app", "library"] }, worker: { role: "worker", hostId: "host", slotId: "slot" } } };
   db.docs.set("factorySlots/slot", { hostId: "host", capacity: 1, available: true, observedAt: 100 });
-  const handler = createFleetApi({ db, config, objects, verifyToken: async uid => ({ uid }), clock: () => now, log: () => {} });
+  const createHandler = () => createFleetApi({ db, config, objects, verifyToken: async uid => ({ uid }), clock: () => now, log: () => {} });
+  let handler = createHandler();
   let server;
   if (!inProcess) {
     server = createServer(handler);
@@ -160,7 +162,7 @@ async function service(t, f, objects = {}, inProcess = false) {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/v1`, { method: "POST", headers, body });
     return { status: response.status, value: await response.json() };
   }
-  return { db, call, config, setTime(value) { now = value; } };
+  return { db, call, config, setTime(value) { now = value; }, restart() { handler = createHandler(); } };
 }
 
 function privateInputStore(deniedOnce = true) {
@@ -184,6 +186,235 @@ function privateInputStore(deniedOnce = true) {
     return file.bytes;
   } };
 }
+
+const repairDigest = value => createHash("sha256").update(value).digest("hex");
+
+async function repairService(t) {
+  const objects = privateInputStore(false);
+  const api = await service(t, { config: { model: "gpt-6.1-sol" } }, objects, true);
+  const project = "repair-fixture";
+  const approval = { target: {
+    repo: "example/application", ownerId: 42, pr: 17, base: "main", baseSha: "a".repeat(40),
+    headRef: "fix/widget", head: "b".repeat(40),
+  }, allowedPaths: ["src/widget.txt"] };
+  const scheduled = { runId: "12345678901", scheduledAt: "2026-12-03T01:02:03Z", ...approval };
+  const worker = (slotId, repairProfile) => ({ role: "worker", hostId: slotId + "-host", slotId, repairProfile });
+  Object.assign(api.config.users, {
+    "repair-controller": { role: "controller", projects: [project] },
+    implementer: worker("implementation-slot", implementationProfile), reviewer: worker("review-slot", reviewProfile),
+  });
+  const enrollment = managerRepairEnrollment.parse({ controllerUid: "repair-controller", approval,
+    implementation: { workerUid: "implementer", provider: "codex" }, review: { workerUid: "reviewer", provider: "codex" } });
+  const repairProject = api.config.projects[project] = { ...api.config.projects.app, workspace: undefined,
+    workspaceKey: "repair-fixture", workspaceLease: "task", eligibleSlots: ["implementation-slot", "review-slot"], managerRepair: enrollment };
+  const request = (profile = implementationProfile, brief = scheduled) => {
+    const text = JSON.stringify(profile === implementationProfile ? { profile, request: brief } : { profile, candidate: brief });
+    return { rootId: project, project, revision: approval.target.head, text, messageId: repairDigest(text), profile };
+  };
+  const submit = (body = request(), uid = "repair-controller") => api.call("submit_manager_repair", body, uid);
+  const heartbeat = (uid, repairProfile) => api.call("heartbeat",
+    { available: true, capacity: 1, privateInputs: true, repairProfile }, uid);
+  return { ...api, objects, project, approval, scheduled, repairProject, request, submit, heartbeat };
+}
+
+test("repair enrollment pins the scoped controller, role profiles and exact canonical request", async t => {
+  const f = await repairService(t);
+  assert.equal(validRepairEnrollment(f.config, f.project, f.repairProject), true);
+  const { managerRepair } = f.repairProject;
+  assert.equal(managerRepairEnrollment.safeParse({ ...managerRepair, approval: f.scheduled }).success, false);
+  for (const change of [
+    config => { config.users.reviewer.repairProfile = implementationProfile; },
+    config => { config.users.reviewer.slotId = config.users.implementer.slotId; },
+    config => { config.projects.app.eligibleSlots = ["implementation-slot"]; },
+    config => { config.users["repair-controller"].projects.push("app"); },
+    config => { config.projects[f.project].inspectionController = "repair-controller"; },
+  ]) {
+    const config = structuredClone(f.config);
+    change(config);
+    assert.equal(validRepairEnrollment(config, f.project, config.projects[f.project]), false);
+  }
+  const request = f.request();
+  assert.equal((await f.submit()).status, 403, "operator config alone cannot activate legacy workers");
+  assert.equal((await f.heartbeat("worker", implementationProfile)).status, 403);
+  assert.equal((await f.heartbeat("implementer", implementationProfile)).status, 200);
+  assert.equal((await f.submit(request, "controller")).status, 403);
+  assert.equal((await f.submit({ ...request, rootId: "another" })).status, 403);
+  assert.equal((await f.submit({ ...request, revision: f.approval.target.baseSha })).status, 403);
+  assert.equal((await f.submit({ ...request, profile: reviewProfile })).status, 403);
+  assert.equal((await f.submit({ ...request, messageId: "arbitrary" })).status, 403);
+  const nonCanonical = request.text + " ";
+  assert.equal((await f.submit({ ...request, text: nonCanonical, messageId: repairDigest(nonCanonical) })).status, 403);
+  for (const change of [
+    approval => { approval.runId = "012345678901"; },
+    approval => { approval.scheduledAt = "2026-12-03T01:02:03+00:00"; },
+    approval => { approval.target.repo = "another/application"; },
+    approval => { approval.target.ownerId = 43; },
+    approval => { approval.target.pr = 18; },
+    approval => { approval.target.base = "release"; },
+    approval => { approval.target.baseSha = approval.target.head; },
+    approval => { approval.target.headRef = "fix/another"; },
+    approval => { approval.target.head = approval.target.baseSha; },
+    approval => { approval.allowedPaths.push("src/another.txt"); },
+  ]) {
+    const brief = JSON.parse(request.text);
+    change(brief.request);
+    const text = JSON.stringify(brief);
+    assert.equal((await f.submit({ ...request, text, messageId: repairDigest(text) })).status, 403, text);
+  }
+  for (const op of ["submit", "submit_manager_triage", "upload_input"]) {
+    const body = { ...request, name: "repair.patch", type: "application/octet-stream", bytes: "AA==" };
+    assert.equal((await f.call(op, body, "repair-controller")).status, 403, op);
+  }
+  assert.equal(f.objects.files.size, 0);
+  const submitted = await f.submit();
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.value));
+  const { task } = submitted.value;
+  assert.deepEqual(task.eligibleSlots, ["implementation-slot"]);
+  assert.equal(task.workspaceKey, `task-${task.id}`);
+  assert.equal(task.source.baseSha, f.approval.target.baseSha);
+  assert.equal(task.source.revision, f.approval.target.head);
+  assert.deepEqual(task.source.allowedPaths, f.approval.allowedPaths);
+  assert.equal(task.source.runId, f.scheduled.runId);
+  assert.equal(task.source.scheduledAt, f.scheduled.scheduledAt);
+  assert.equal((await f.heartbeat("implementer")).status, 200);
+  f.restart();
+  assert.deepEqual((await f.submit()).value, { task, replay: true });
+  for (const changed of [{ runId: "12345678902" }, { scheduledAt: "2026-12-03T01:02:04Z" }]) {
+    const result = await f.submit(f.request(implementationProfile, { ...f.scheduled, ...changed }));
+    assert.equal(result.status, 409);
+  }
+  const changedApproval = { ...f.approval, allowedPaths: ["src/other.txt"] };
+  f.repairProject.managerRepair = { ...managerRepair, approval: changedApproval };
+  assert.equal((await f.submit(f.request(implementationProfile, { ...f.scheduled, ...changedApproval }))).status, 409);
+  f.repairProject.managerRepair = managerRepair;
+  assert.equal([...f.db.docs.keys()].filter(key => key.startsWith("factorySubmissions/")).length, 1);
+  assert.deepEqual([...f.db.docs.keys()].filter(key => key.startsWith("factoryTasks/")), [`factoryTasks/${task.id}`]);
+  assert.equal(f.objects.files.size, 0);
+  const claim = { taskId: task.id, attemptId: randomUUID(), repairProfile: implementationProfile };
+  assert.deepEqual((await f.call("claim", claim, "implementer")).value, { reason: "not-preferred" });
+  assert.deepEqual((await f.call("claim", claim, "worker")).value, { reason: "unknown-task" });
+  assert.deepEqual((await f.call("claim", { ...claim, repairProfile: undefined }, "implementer")).value, { reason: "unknown-task" });
+  await f.heartbeat("implementer", implementationProfile);
+  const enrollment = f.repairProject.managerRepair;
+  delete f.repairProject.managerRepair;
+  assert.deepEqual((await f.call("claim", claim, "implementer")).value, { reason: "unknown-task" });
+  f.repairProject.managerRepair = enrollment;
+  f.config.users.implementer.hostId = "changed-host";
+  assert.equal((await f.submit()).status, 409, "same message cannot select a different worker identity");
+});
+
+async function settleRepairFixture(f, task, role, profile, patch, name) {
+  const attemptId = randomUUID();
+  const scope = { taskId: task.id, attemptId };
+  const claim = await f.call("claim", { ...scope, privateInputs: true, repairProfile: profile }, role);
+  assert.equal(claim.value.attempt?.id, attemptId, JSON.stringify(claim.value));
+  const type = profile === reviewProfile ? "application/json" : "application/octet-stream";
+  const upload = await f.call("upload", { ...scope, name, type, bytes: patch.toString("base64") }, role);
+  assert.equal(upload.status, 200);
+  const admissionId = randomUUID(), sessionId = randomUUID();
+  const finish = { ...scope, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId,
+    invocation: { launch: "session", admissionId, sessionId, profile }, result: { summary: "fixture", artifacts: [name] } };
+  return { scope, finish, artifact: upload.value };
+}
+
+test("review stages only the authenticated implementation's verified patch and requires an independent settlement", async t => {
+  const f = await repairService(t);
+  const patch = Buffer.from([0, 255, 2, 10]);
+  await f.heartbeat("implementer", implementationProfile);
+  await f.heartbeat("reviewer", reviewProfile);
+  const { task } = (await f.submit()).value;
+  const impl = await settleRepairFixture(f, task, "implementer", implementationProfile, patch, "repair.patch");
+  const { admissionId, sessionId } = impl.finish.invocation;
+  const { hostId, slotId } = f.config.users.implementer;
+  const candidate = { request: f.scheduled, tree: "c".repeat(40), head: "d".repeat(40), implementation: {
+    rootId: f.project, taskId: task.id, contextId: task.contextId, attemptId: impl.scope.attemptId,
+    admissionId, sessionId, hostId, slotId, artifact: {
+      name: impl.artifact.name, objectName: impl.artifact.objectName, type: impl.artifact.type,
+      size: impl.artifact.size, generation: impl.artifact.generation, sha256: impl.artifact.sha256,
+    },
+  } };
+  const review = f.request(reviewProfile, candidate);
+  assert.equal((await f.submit(review)).status, 403, "working implementation cannot feed review");
+  assert.equal((await f.call("finish", { ...impl.finish, invocation: { ...impl.finish.invocation, profile: undefined } }, "implementer")).status, 400);
+  assert.equal((await f.call("finish", impl.finish, "reviewer")).status, 404);
+  assert.deepEqual((await f.call("finish", impl.finish, "implementer")).value, { settled: true });
+  const receiptPath = `factoryReceipts/${task.id}`;
+  const receipt = f.db.docs.get(receiptPath);
+  assert.equal(receipt.profile, implementationProfile);
+  for (const change of [{ terminationVerified: false }, { profile: undefined }, { source: { ...receipt.source, revision: "e".repeat(40) } }]) {
+    f.db.docs.set(receiptPath, { ...receipt, ...change });
+    assert.equal((await f.submit(review)).status, 403);
+  }
+  f.db.docs.set(receiptPath, receipt);
+  const wrongTask = { ...candidate, implementation: { ...candidate.implementation, taskId: randomUUID() } };
+  assert.deepEqual(await f.submit(f.request(reviewProfile, wrongTask)),
+    { status: 403, value: { error: "Review requires the admitted Manager repair implementation" } });
+  for (const change of [{ runId: "12345678902" }, { scheduledAt: "2026-12-03T01:02:04Z" }]) {
+    const wrongRun = { ...candidate, request: { ...candidate.request, ...change } };
+    assert.equal((await f.submit(f.request(reviewProfile, wrongRun))).status, 403);
+  }
+  for (const change of [{ contextId: "e".repeat(64) }, { sessionId: randomUUID() },
+    { artifact: { ...candidate.implementation.artifact, generation: "18" } }]) {
+    const changed = { ...candidate, implementation: { ...candidate.implementation, ...change } };
+    assert.equal((await f.submit(f.request(reviewProfile, changed))).status, 403);
+  }
+  assert.equal(f.objects.files.size, 1, "refused reviews cannot stage an input");
+  const realPut = f.objects.put;
+  f.objects.put = async () => { throw new Error("synthetic sealing interruption"); };
+  assert.equal((await f.submit(review)).status, 500);
+  f.objects.put = realPut;
+  f.restart();
+  const changedReview = f.request(reviewProfile, { ...candidate, tree: "e".repeat(40) });
+  assert.equal((await f.submit(changedReview)).status, 409);
+  assert.equal(f.objects.files.size, 1);
+  assert.deepEqual([...f.db.docs.keys()].filter(key => key.startsWith("factoryTasks/")), [`factoryTasks/${task.id}`]);
+  const submitted = await f.submit(review);
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.value));
+  const reviewTask = submitted.value.task;
+  const [sealed] = reviewTask.inputs;
+  assert.equal(reviewTask.brief.text, review.text);
+  assert.deepEqual(reviewTask.eligibleSlots, ["review-slot"]);
+  assert.equal(sealed.objectName, `factory-inputs/${task.contextId}/${f.project}/${review.messageId}/repair.patch`);
+  assert.equal(sealed.sha256, repairDigest(patch));
+  assert.deepEqual((await f.submit(review)).value, { task: reviewTask, replay: true });
+  assert.equal((await f.submit(changedReview)).status, 409);
+  assert.equal(f.objects.files.size, 2);
+  const original = f.objects.files.get(impl.artifact.objectName);
+  original.info.generation = "18";
+  assert.equal((await f.submit(review)).status, 403, "original artifact generation is part of the review identity");
+  original.info.generation = impl.artifact.generation;
+  original.bytes = Buffer.from([0, 255, 3, 10]);
+  assert.equal((await f.submit(review)).status, 403, "metadata alone cannot attest bytes");
+  original.bytes = patch;
+  const sealedObject = f.objects.files.get(sealed.objectName);
+  sealedObject.info.generation = "18";
+  assert.equal((await f.submit(review)).status, 409, "a replay cannot select a replacement sealed generation");
+  sealedObject.info.generation = sealed.generation;
+  const clear = Buffer.from(JSON.stringify({ version: 1, verdict: "clear", candidateSha256: review.messageId }));
+  const runner = await settleRepairFixture(f, reviewTask, "reviewer", reviewProfile, clear, "review.json");
+  assert.equal((await f.call("upload", { ...runner.scope, name: "review.json", type: "application/json", bytes: "e30=" }, "reviewer")).status, 400);
+  const input = { ...runner.scope, name: "repair.patch" };
+  assert.equal((await f.call("input", input, "implementer")).status, 404);
+  assert.deepEqual((await f.call("input", input, "reviewer")).value, { input: sealed, bytes: patch.toString("base64") });
+  assert.equal((await f.call("finish", { ...runner.finish, invocation: { ...runner.finish.invocation, sessionId: sessionId.toUpperCase() } }, "reviewer")).status, 400);
+  assert.equal((await f.call("finish", { ...runner.finish, outcome: "TASK_STATE_FAILED",
+    invocation: { ...runner.finish.invocation, sessionId } }, "reviewer")).status, 400);
+  assert.equal((await f.call("finish", { ...runner.finish, admissionId, invocation: { ...runner.finish.invocation, admissionId } }, "reviewer")).status, 400);
+  assert.deepEqual((await f.call("finish", runner.finish, "reviewer")).value, { settled: true });
+  assert.equal(f.db.docs.get(`factoryReceipts/${reviewTask.id}`).profile, reviewProfile);
+});
+
+test("ordinary tasks cannot manufacture a repair receipt", async t => {
+  const api = await service(t, { config: { model: "gpt-6.1-sol" } }, privateInputStore(false), true);
+  api.config.projects.app.workspace = undefined;
+  const request = { project: "app", revision: "b".repeat(40), text: "ordinary", messageId: "ordinary" };
+  assert.equal((await api.call("submit_manager_repair", { ...request, profile: implementationProfile })).status, 403);
+  const { task } = (await api.call("submit", request)).value;
+  const worker = await settleRepairFixture(api, task, "worker", undefined, Buffer.from("ordinary"), "repair.patch");
+  assert.equal((await api.call("finish", { ...worker.finish, invocation: { ...worker.finish.invocation, profile: implementationProfile } }, "worker")).status, 400);
+  assert.deepEqual((await api.call("finish", worker.finish, "worker")).value, { settled: true });
+  assert.equal(api.db.docs.get(`factoryReceipts/${task.id}`).profile, undefined);
+});
 
 test("scoped controllers can use their own projects and cannot read or cancel another owner's task", async t => {
   const f = await fixture(t), api = await service(t, f);
