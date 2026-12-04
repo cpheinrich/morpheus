@@ -4,6 +4,7 @@ import { Decision, planDecision, planNoDecision, planRoute, planTriage, planTria
 import { renderDigest } from "../gh-manager/digest.js";
 import { applyEvidence, evidenceUrl } from "../gh-manager/evidence.js";
 import { configuredFleetPilot, configuredFleetTarget, fleetArtifactTarget, matchesFleetTarget, readFleetDecision, routeFleetPilot } from "../gh-manager/fleet-pilot.js";
+import { scheduledRepairWorkflow } from "../gh-manager/fleet-repair-controller.js";
 import { assertRepository, execute, publishEvidence, fetchLiveState, fetchMarker, fetchPreviewSources, fetchOpenPullRequests, fetchPolicy, postDigest } from "../gh-manager/github.js";
 import { GH_MANAGER_POLICY_PATH, GhManagerPolicy } from "../gh-manager/policy.js";
 import { resolvePreview } from "../gh-manager/preview.js";
@@ -91,20 +92,42 @@ export function ghManagerSweep(repoArg, out) {
     }
     const at = new Date();
     const prs = fetchOpenPullRequests(repo);
-    const { routed, target: fleetTarget } = routeFleetPilot(prs, sweep(prs, policy, at), pilot);
-    const file = { repo, at: at.toISOString(), policy, routed, fleetTarget };
+    const routes = sweep(prs, policy, at);
+    const reserved = reservedRepair(repo, prs, routes);
+    const { routed, target: fleetTarget } = routeFleetPilot(prs, routes, pilot, reserved);
+    const file = { repo, at: at.toISOString(), policy, routed, fleetTarget, fleetRepair: reserved };
     write(out, JSON.stringify(file, null, 2));
     for (const r of routed)
         console.error(`#${r.number} ${r.route}: ${r.reason} — ${r.detail}`);
     output("enabled", "true");
     output("artifact-target", fleetArtifactTarget(repo));
-    const sessions = routed.filter(r => r.route === "session");
+    const sessions = routed.filter(r => r.route === "session" && r.number !== reserved);
     output("sessions", JSON.stringify(sessions.filter(r => !r.fleet).map(r => r.number)));
     output("apply-sessions", JSON.stringify(sessions.map(r => r.number)));
     if (fleetTarget)
         output("fleet-request", JSON.stringify(fleetTarget));
+    if (reserved !== undefined)
+        output("fleet-repair-reserved", "true");
     output("model", policy.model);
     return 0;
+}
+function reservedRepair(repo, prs, routes) {
+    let workflow;
+    try {
+        workflow = scheduledRepairWorkflow(process.env);
+    }
+    catch {
+        throw new Error("Manager Fleet repair approval is unavailable or invalid");
+    }
+    const target = workflow?.config.approval.target;
+    if (target?.repo !== repo || target.headRef.toLowerCase() === target.base)
+        return undefined;
+    const pr = prs.find(row => row.number === target.pr);
+    const route = routes.find(row => row.number === target.pr);
+    if (pr?.authorId === target.ownerId && pr.isCrossRepository === false && pr.headRepository === repo &&
+        pr.baseRepository === repo && pr.baseRef === target.base && pr.headRefName === target.headRef &&
+        route?.headSha === target.head && route.route === "session" && route.reason === "needs-judgment")
+        return target.pr;
 }
 export function ghManagerRoutes(repoArg, sweepPath, outDir, dryRun) {
     const repo = assertRepository(repoArg ?? "");
@@ -139,7 +162,7 @@ export function ghManagerPrompt(repoArg, prArg, sweepPath, out) {
     const repo = assertRepository(repoArg ?? "");
     const number = Number(prArg);
     const file = readSweep(sweepPath);
-    const routed = file.routed.find(r => r.number === number && r.route === "session" && !r.fleet);
+    const routed = file.routed.find(r => r.number === number && r.route === "session" && !r.fleet && r.number !== file.fleetRepair);
     if (!routed)
         throw new Error(`#${prArg} was not routed to a session by this sweep`);
     const live = fetchLiveState(repo, number);
@@ -185,6 +208,8 @@ export function ghManagerApply(repoArg, prArg, sweepPath, decisionPath, out, dry
     const routed = file.routed.find(r => r.number === number);
     if (!routed)
         throw new Error(`#${prArg} is not in this sweep`);
+    if (number === file.fleetRepair)
+        return reportApply(repo, number, fleetWait("reserved for scheduled Fleet repair"), out, dryRun);
     const ctx = { policy: file.policy, attempts: routed.attempts, now: new Date(), runUrl: runUrl() };
     const pilot = configuredFleetPilot(repo, process.env);
     if (routed.fleet) {

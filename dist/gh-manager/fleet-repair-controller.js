@@ -1,18 +1,22 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { checkRepairCheckout } from "./fleet-repair-git.js";
-import { RepairApproval, RepairRunId, fleetRepairLiveHold, prepareFleetRepair, protectedRepairSource, repairImplementationBrief, repairMessageId, repairReviewBrief, verifyFleetRepair, } from "./fleet-repair.js";
+import { RepairApproval, RepairRunId, applyFleetRepair, fleetRepairLiveHold, prepareFleetRepair, protectedRepairSource, repairCandidateDigest, repairImplementationBrief, repairMessageId, repairReviewBrief, verifyFleetRepair, } from "./fleet-repair.js";
 const name = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const repository = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/);
 const sha = z.string().regex(/^[a-f0-9]{40}$/);
 const worker = z.strictObject({ uid: name, hostId: name, slotId: name });
 const role = worker.extend({ provider: z.literal("claude") });
-const Config = z.strictObject({
+const configShape = {
     project: name, controllerUid: name, approval: RepairApproval, implementation: role, review: role,
     callerRepository: repository, callerWorkflow: z.string().regex(/^\.github\/workflows\/[\w.-]+\.ya?ml$/),
-}).refine(config => config.implementation.uid !== config.review.uid &&
-    config.controllerUid !== config.implementation.uid && config.controllerUid !== config.review.uid &&
-    config.implementation.slotId !== config.review.slotId);
+};
+const Config = z.strictObject(configShape).refine(separateRoles);
+function separateRoles(config) {
+    return config.implementation.uid !== config.review.uid &&
+        config.controllerUid !== config.implementation.uid && config.controllerUid !== config.review.uid &&
+        config.implementation.slotId !== config.review.slotId;
+}
 const RunContext = z.object({
     eventName: z.literal("schedule"), repository, ref: z.literal("refs/heads/main"), sha, runId: RepairRunId,
 });
@@ -28,12 +32,34 @@ const Sweep = z.object({
         number: z.number().int().positive(), headSha: sha, route: z.string(), reason: z.string(), fleet: z.string().optional(),
     })),
 });
+const WorkflowConfig = z.strictObject({ ...configShape, callerSha: sha, toolingSha: sha }).refine(separateRoles);
+const WorkflowContext = RunContext.extend({ workflowRef: z.string(), attempt: RepairRunId, toolingSha: sha });
+export function scheduledRepairWorkflow(env) {
+    if (env.GH_MANAGER_FLEET_REPAIR !== "true" || env.GH_MANAGER_DRY_RUN !== "false" ||
+        env.GITHUB_EVENT_NAME !== "schedule")
+        return undefined;
+    const config = WorkflowConfig.parse(JSON.parse(env.GH_MANAGER_REPAIR_APPROVAL ?? "null"));
+    const context = WorkflowContext.safeParse({ eventName: env.GITHUB_EVENT_NAME, repository: env.GITHUB_REPOSITORY,
+        ref: env.GITHUB_REF, sha: env.GITHUB_SHA, workflowRef: env.GITHUB_WORKFLOW_REF,
+        runId: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT, toolingSha: env.MORPHEUS_SHA }).data;
+    const { callerSha, toolingSha, ...approval } = config;
+    if (context?.repository !== config.callerRepository || context.sha !== callerSha || context.toolingSha !== toolingSha ||
+        context.workflowRef !== `${config.callerRepository}/${config.callerWorkflow}@${context.ref}`)
+        return undefined;
+    return { config: approval, context };
+}
 function scheduledRequest(config, context, raw) {
     const run = GitHubRun.safeParse(raw).data;
     if (run?.id === context.runId && run.path === config.callerWorkflow && run.head_sha === context.sha &&
         run.repository.full_name === context.repository && run.head_repository.full_name === context.repository) {
         return { runId: run.id, scheduledAt: run.created_at, ...config.approval };
     }
+}
+const ActivePrivateRun = z.object({ run_attempt: z.literal(1), status: z.literal("in_progress"),
+    repository: z.object({ private: z.literal(true) }) });
+export function scheduledRepairRun({ config, context }, raw) {
+    if (context.attempt === "1" && ActivePrivateRun.safeParse(raw).success)
+        return scheduledRequest(config, context, raw);
 }
 function sweepAdmits(value, { repo, pr, head }) {
     const sweep = Sweep.safeParse(value).data;
@@ -126,6 +152,9 @@ async function submitRole(client, intent, signal, otherTaskId) {
     const submission = { ...scope, contextId: task.contextId };
     return { status: "completed", submission, intent, task: submitted };
 }
+function submittedBinding({ submission, intent, task }) {
+    return { submission, intent, matches: actual => matchesAcknowledgement(actual, task) };
+}
 function boundClient(client, ...roles) {
     return {
         async call(op, scope) {
@@ -136,7 +165,7 @@ function boundClient(client, ...roles) {
                 return client.call(op, scope);
             const value = await client.call("get", scope);
             const task = acknowledgedTask(value, binding.intent);
-            if (task?.state === completed && task.cancelRequestedAt == null && matchesAcknowledgement(task, binding.task) &&
+            if (task?.state === completed && task.cancelRequestedAt == null && task.id === binding.submission.taskId && binding.matches(task) &&
                 completedRole(value.task, binding.intent))
                 return value;
         },
@@ -147,7 +176,7 @@ async function reconcileRoles(checkout, request, config, client, readHold, signa
     if (implementation.status === "hold")
         return implementation;
     const input = { checkout, request, current: request.target, implementation: implementation.submission };
-    const prepared = await prepareFleetRepair(input, boundClient(client, implementation));
+    const prepared = await prepareFleetRepair(input, boundClient(client, submittedBinding(implementation)));
     if (prepared.status === "hold")
         return prepared;
     const refused = await readHold();
@@ -156,7 +185,7 @@ async function reconcileRoles(checkout, request, config, client, readHold, signa
     const review = await submitRole(client, roleIntent(config, request, "review", prepared.candidate), signal, implementation.submission.taskId);
     if (review.status === "hold")
         return review;
-    const result = await verifyFleetRepair(input, prepared.candidate, review.submission, boundClient(client, implementation, review));
+    const result = await verifyFleetRepair(input, prepared.candidate, review.submission, boundClient(client, submittedBinding(implementation), submittedBinding(review)));
     if (result.status === "hold")
         return result;
     const finalHold = await readHold();
@@ -164,6 +193,41 @@ async function reconcileRoles(checkout, request, config, client, readHold, signa
         return hold(finalHold);
     return { ...result, sealedPatch: review.task.inputs[0], admission: { project: config.project, request, implementation: implementation.submission,
             review: review.submission } };
+}
+const digest = (value) => repairMessageId(JSON.stringify(value));
+const Digest = z.string().regex(/^[a-f0-9]{64}$/);
+const WorkflowProof = z.strictObject({ version: z.literal(1), binding: Digest,
+    implementation: z.uuid(), review: z.uuid(), candidate: Digest, receipt: Digest, sealed: Digest });
+export function scheduledRepairProof(workflow, result) {
+    return WorkflowProof.parse({ version: 1, binding: digest([workflow, result.admission.request]),
+        implementation: result.admission.implementation.taskId, review: result.admission.review.taskId,
+        candidate: repairCandidateDigest(result.candidate), receipt: digest(result.review), sealed: digest(result.sealedPatch) });
+}
+function proofRole(intent, taskId, matches) {
+    return { intent, submission: { rootId: intent.body.rootId, contextId: intent.contextId, taskId }, matches };
+}
+/** Revalidate the acknowledged roles without submitting or replaying either task. */
+export async function applyScheduledFleetRepair(input, client) {
+    const { workflow, checkout, token, signal } = input;
+    const request = scheduledRepairRun(workflow, input.run);
+    const { config } = workflow;
+    const proof = WorkflowProof.safeParse(input.proof).data;
+    if (!request || !proof || proof.binding !== digest([workflow, request]))
+        return hold("outside-admission");
+    if (client.uid !== config.controllerUid || proof.implementation.toLowerCase() === proof.review.toLowerCase())
+        return hold("controller-mismatch");
+    if (signal?.aborted)
+        return hold("cancelled");
+    const implementation = proofRole(roleIntent(config, request, "implementation"), proof.implementation, () => true);
+    const prepared = await prepareFleetRepair({ checkout, request, current: request.target, implementation: implementation.submission }, boundClient(client, implementation));
+    if (prepared.status === "hold")
+        return prepared;
+    if (repairCandidateDigest(prepared.candidate) !== proof.candidate)
+        return hold("candidate-changed");
+    const review = proofRole(roleIntent(config, request, "review", prepared.candidate), proof.review, task => digest(task.inputs[0]) === proof.sealed);
+    return applyFleetRepair({ checkout, token, signal, expectedReview: proof.receipt, admission: {
+            project: config.project, request, implementation: implementation.submission, review: review.submission,
+        } }, prepared.candidate, boundClient(client, implementation, review));
 }
 /** Reconcile private Factory evidence for one scheduled repair. This adapter has no branch writer. */
 export async function requestScheduledFleetRepair(input, deps) {

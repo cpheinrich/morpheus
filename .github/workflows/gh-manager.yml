@@ -22,6 +22,8 @@ name: GitHub Manager
 #            branch, but nothing here makes it impossible. The runbook says so.
 #   fleet    optional controller for one enrolled owner triage. It receives
 #            bounded facts from sweep and sends no credential to the worker.
+#   fleet-repair and fleet-repair-apply verify the two enrolled Factory roles
+#            and apply one exact-head update on separate runners.
 #   apply    write token, no model. Checks each decision against live state,
 #            policy, and the commits the session really pushed, on a fresh
 #            runner the session never touched.
@@ -75,6 +77,10 @@ on:
         description: Exact target PR number selected for read-only Fleet triage.
         type: string
         default: ""
+      fleet-repair:
+        description: Reserve one approved owner PR for verified scheduled Fleet repair.
+        type: boolean
+        default: false
     secrets:
       app_id:
         required: true
@@ -85,6 +91,15 @@ on:
         required: true
       fleet_controller_json:
         description: Private Fleet controller configuration scoped to the enrolled project.
+        required: false
+      fleet_repair_approval_json:
+        description: Protected caller and tooling pins, Factory role identities, and exact repair approval.
+        required: false
+      fleet_repair_actions_read_token:
+        description: Read-only credential for Actions runs and artifacts in the private caller repository.
+        required: false
+      fleet_repair_controller_json:
+        description: Credential configuration for the separately enrolled Factory repair controller.
         required: false
 
 permissions:
@@ -99,6 +114,9 @@ jobs:
       sessions: ${{ steps.sweep.outputs.sessions }}
       apply-sessions: ${{ steps.sweep.outputs.apply-sessions }}
       fleet-request: ${{ steps.sweep.outputs.fleet-request }}
+      fleet-repair-reserved: ${{ steps.sweep.outputs.fleet-repair-reserved }}
+      sweep-id: ${{ steps.upload.outputs.artifact-id }}
+      sweep-digest: ${{ steps.upload.outputs.artifact-digest }}
       artifact-target: ${{ steps.sweep.outputs.artifact-target }}
       model: ${{ steps.sweep.outputs.model }}
     steps:
@@ -154,12 +172,17 @@ jobs:
           GH_MANAGER_FLEET_PROJECT: ${{ inputs.fleet-project }}
           GH_MANAGER_FLEET_OWNER_ID: ${{ inputs.fleet-owner-id }}
           GH_MANAGER_FLEET_PR: ${{ inputs.fleet-pilot-pr }}
+          GH_MANAGER_FLEET_REPAIR: ${{ inputs.fleet-repair }}
+          GH_MANAGER_DRY_RUN: ${{ inputs.dry-run }}
+          GH_MANAGER_REPAIR_APPROVAL: ${{ secrets.fleet_repair_approval_json }}
+          MORPHEUS_SHA: ${{ inputs.morpheus-sha }}
         run: |
           set -euo pipefail
           mkdir -p manager
           node tooling/dist/cli/index.js gh-manager sweep "$TARGET" --out manager/sweep.json
 
       - name: Keep the sweep for the later jobs
+        id: upload
         if: steps.sweep.outputs.enabled == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -409,6 +432,201 @@ jobs:
           path: ${{ runner.temp }}/manager-fleet-result.json
           if-no-files-found: error
           retention-days: 30
+
+  fleet-repair:
+    needs: sweep
+    if: github.event_name == 'schedule' && inputs.fleet-repair && !inputs.dry-run && needs.sweep.outputs.fleet-repair-reserved == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 27
+    outputs:
+      proof-id: ${{ steps.upload.outputs.artifact-id }}
+      proof-digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - name: Verify the protected tooling pin
+        env:
+          MORPHEUS_SHA: ${{ inputs.morpheus-sha }}
+          APPROVAL: ${{ secrets.fleet_repair_approval_json }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$MORPHEUS_SHA" | grep -Eq '^[0-9a-f]{40}$'
+          jq -e --arg sha "$MORPHEUS_SHA" '.toolingSha == $sha' <<< "$APPROVAL" >/dev/null
+
+      - name: Check out pinned Morpheus tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: cpheinrich/morpheus
+          ref: ${{ inputs.morpheus-sha }}
+          path: tooling
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify the tooling checkout
+        env:
+          MORPHEUS_SHA: ${{ inputs.morpheus-sha }}
+        run: test "$(git -C tooling rev-parse HEAD)" = "$MORPHEUS_SHA"
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: tooling/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.22.0"
+
+      - name: Install the locked Manager and Factory runtimes
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          pnpm install --prod --frozen-lockfile --ignore-scripts
+          pnpm --dir plugins/factory install --prod --frozen-lockfile --ignore-scripts
+
+      - name: Mint a read-only token for the target
+        id: read-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          app-id: ${{ secrets.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+          owner: ${{ inputs.target-owner }}
+          repositories: ${{ inputs.target-name }}
+          permission-contents: read
+          permission-pull-requests: read
+          permission-issues: read
+          permission-checks: read
+          permission-statuses: read
+
+      - name: Verify both scheduled Fleet roles
+        id: request
+        env:
+          TARGET: ${{ inputs.target-repository }}
+          MORPHEUS_SHA: ${{ inputs.morpheus-sha }}
+          GH_MANAGER_FLEET_REPAIR: ${{ inputs.fleet-repair }}
+          GH_MANAGER_DRY_RUN: ${{ inputs.dry-run }}
+          GH_MANAGER_REPAIR_APPROVAL: ${{ secrets.fleet_repair_approval_json }}
+          REPAIR_CONTROLLER_JSON: ${{ secrets.fleet_repair_controller_json }}
+          REPAIR_ACTIONS_TOKEN: ${{ secrets.fleet_repair_actions_read_token }}
+          REPAIR_READ_TOKEN: ${{ steps.read-token.outputs.token }}
+          REPAIR_ARTIFACT_ID: ${{ needs.sweep.outputs.sweep-id }}
+          REPAIR_ARTIFACT_NAME: ${{ format('sweep-{0}', needs.sweep.outputs.artifact-target) }}
+          REPAIR_ARTIFACT_DIGEST: ${{ needs.sweep.outputs.sweep-digest }}
+        run: |
+          set -euo pipefail
+          umask 077
+          config="$(mktemp "$RUNNER_TEMP/manager-repair-controller.XXXXXXXX")"
+          trap 'rm -f "$config"' EXIT
+          printf '%s' "$REPAIR_CONTROLLER_JSON" > "$config"
+          unset REPAIR_CONTROLLER_JSON
+          timeout --kill-after=5s 1200s node tooling/.github/actions/gh-manager/fleet-repair.mjs request "$config" "$RUNNER_TEMP/proof.json"
+
+      - name: Keep private repair proof
+        id: upload
+        if: steps.request.outputs.verified == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ format('fleet-repair-{0}-{1}-{2}', github.run_id, github.run_attempt, needs.sweep.outputs.artifact-target) }}
+          path: ${{ runner.temp }}/proof.json
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Record when repair proof is unavailable
+        if: ${{ !cancelled() && steps.upload.outputs.artifact-id == '' }}
+        run: echo 'Manager Fleet repair remains reserved for this run.' >> "$GITHUB_STEP_SUMMARY"
+
+  fleet-repair-apply:
+    needs: [sweep, fleet-repair]
+    if: github.event_name == 'schedule' && inputs.fleet-repair && !inputs.dry-run && github.run_attempt == '1' && needs.fleet-repair.result == 'success' && needs.fleet-repair.outputs.proof-id != '' && needs.fleet-repair.outputs.proof-digest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify the protected tooling pin
+        env:
+          MORPHEUS_SHA: ${{ inputs.morpheus-sha }}
+          APPROVAL: ${{ secrets.fleet_repair_approval_json }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$MORPHEUS_SHA" | grep -Eq '^[0-9a-f]{40}$'
+          jq -e --arg sha "$MORPHEUS_SHA" '.toolingSha == $sha' <<< "$APPROVAL" >/dev/null
+
+      - name: Check out pinned Morpheus tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: cpheinrich/morpheus
+          ref: ${{ inputs.morpheus-sha }}
+          path: tooling
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify the tooling checkout
+        env:
+          MORPHEUS_SHA: ${{ inputs.morpheus-sha }}
+        run: test "$(git -C tooling rev-parse HEAD)" = "$MORPHEUS_SHA"
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: tooling/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.22.0"
+
+      - name: Install the locked Manager and Factory runtimes
+        working-directory: tooling
+        run: |
+          set -euo pipefail
+          pnpm install --prod --frozen-lockfile --ignore-scripts
+          pnpm --dir plugins/factory install --prod --frozen-lockfile --ignore-scripts
+
+      - name: Mint a read-only token for the target
+        id: read-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          app-id: ${{ secrets.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+          owner: ${{ inputs.target-owner }}
+          repositories: ${{ inputs.target-name }}
+          permission-contents: read
+          permission-pull-requests: read
+          permission-issues: read
+          permission-checks: read
+          permission-statuses: read
+
+      - name: Mint the protected repair writer
+        id: write-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          app-id: ${{ secrets.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+          owner: ${{ inputs.target-owner }}
+          repositories: ${{ inputs.target-name }}
+          permission-contents: write
+          permission-pull-requests: read
+          permission-issues: read
+          permission-checks: read
+          permission-statuses: read
+
+      - name: Revalidate and apply the verified repair
+        id: apply
+        env:
+          TARGET: ${{ inputs.target-repository }}
+          MORPHEUS_SHA: ${{ inputs.morpheus-sha }}
+          GH_MANAGER_FLEET_REPAIR: ${{ inputs.fleet-repair }}
+          GH_MANAGER_DRY_RUN: ${{ inputs.dry-run }}
+          GH_MANAGER_REPAIR_APPROVAL: ${{ secrets.fleet_repair_approval_json }}
+          REPAIR_CONTROLLER_JSON: ${{ secrets.fleet_repair_controller_json }}
+          REPAIR_ACTIONS_TOKEN: ${{ secrets.fleet_repair_actions_read_token }}
+          REPAIR_READ_TOKEN: ${{ steps.read-token.outputs.token }}
+          REPAIR_WRITE_TOKEN: ${{ steps.write-token.outputs.token }}
+          REPAIR_ARTIFACT_ID: ${{ needs.fleet-repair.outputs.proof-id }}
+          REPAIR_ARTIFACT_NAME: ${{ format('fleet-repair-{0}-{1}-{2}', github.run_id, github.run_attempt, needs.sweep.outputs.artifact-target) }}
+          REPAIR_ARTIFACT_DIGEST: ${{ needs.fleet-repair.outputs.proof-digest }}
+        run: |
+          set -euo pipefail
+          umask 077
+          config="$(mktemp "$RUNNER_TEMP/manager-repair-controller.XXXXXXXX")"
+          trap 'rm -f "$config"' EXIT
+          printf '%s' "$REPAIR_CONTROLLER_JSON" > "$config"
+          unset REPAIR_CONTROLLER_JSON
+          timeout --kill-after=5s 480s node tooling/.github/actions/gh-manager/fleet-repair.mjs apply "$config"
+
 
   apply:
     needs: [sweep, session, fleet]

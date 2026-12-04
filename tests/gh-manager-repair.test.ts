@@ -9,7 +9,8 @@ import {
   verifyFleetRepair, type GuardedFleetRepair, type RepairCandidate, type RepairFleetClient, type RepairRequest, type RepairSubmission,
 } from "../src/gh-manager/fleet-repair.js";
 import { buildRepairReviewEvidence } from "../src/gh-manager/fleet-repair-git.js";
-import { requestScheduledFleetRepair } from "../src/gh-manager/fleet-repair-controller.js";
+import { applyScheduledFleetRepair, requestScheduledFleetRepair, scheduledRepairProof, scheduledRepairRun,
+  scheduledRepairWorkflow } from "../src/gh-manager/fleet-repair-controller.js";
 import type { LiveRepairState } from "../src/gh-manager/fleet-repair.js";
 
 const scheduledAt = "2026-12-02T12:00:00Z";
@@ -713,6 +714,68 @@ describe("guarded scheduled Fleet apply", () => {
     expect(calls).toEqual([]);
     expect(gitState(fixture)).toEqual(before);
   });
+});
+
+function workflowFixture(f: ReturnType<typeof controllerFixture>) {
+  const { repository, ref, sha, runId } = f.caller;
+  const run = { ...f.run, run_attempt: 1, status: "in_progress", repository: { ...f.run.repository, private: true } };
+  const workflow = scheduledRepairWorkflow({
+    GH_MANAGER_FLEET_REPAIR: "true", GH_MANAGER_DRY_RUN: "false", GITHUB_EVENT_NAME: "schedule",
+    GITHUB_REPOSITORY: repository, GITHUB_REF: ref, GITHUB_SHA: sha, GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_WORKFLOW_REF: `${repository}/${f.config.callerWorkflow}@${ref}`, MORPHEUS_SHA: sha,
+    GH_MANAGER_REPAIR_APPROVAL: JSON.stringify({ ...f.config, callerSha: sha, toolingSha: sha }),
+  });
+  if (!workflow) throw new Error("fixture must match the protected caller");
+  return { workflow, run };
+}
+
+describe("protected scheduled repair proof", () => {
+  it("requires the current first private natural schedule attempt", () => {
+    const f = controllerFixture();
+    const { workflow, run } = workflowFixture(f);
+    expect(scheduledRepairRun(workflow, run)).toEqual(f.fixture.request);
+    for (const change of [
+      { id: 124 }, { run_attempt: 2 }, { event: "workflow_dispatch" }, { status: "completed" },
+      { path: ".github/workflows/other.yml" }, { repository: { ...run.repository, private: false } },
+    ]) expect(scheduledRepairRun(workflow, { ...run, ...change })).toBeUndefined();
+    expect(scheduledRepairRun({ ...workflow, context: { ...workflow.context, attempt: "2" } }, run)).toBeUndefined();
+  });
+
+  it.each(["verified", "stale-proof", "sealed-replaced", "review-replaced", "cancelled", "pending"])(
+    "attempts the expected-head write only with verified proof (%s)", async scenario => {
+      const f = controllerFixture();
+      const { workflow, run } = workflowFixture(f);
+      const verified = await f.execute();
+      if (verified.status !== "verified") throw new Error(verified.reason);
+      const proof = scheduledRepairProof(workflow, verified);
+      const fixture = await applyFixture();
+      const { calls } = await stubApply(fixture);
+      const before = gitState(fixture);
+      const review = f.find({ rootId: f.config.project, taskId: proof.review })!;
+      if (scenario === "stale-proof") proof.binding = "b".repeat(64);
+      if (scenario === "sealed-replaced") review.snapshot.task.inputs![0]!.generation = "556";
+      if (scenario === "review-replaced") review.snapshot.receipt.sessionId = id(99);
+      if (scenario === "cancelled") Object.assign(review.snapshot.task, { cancelRequestedAt: scheduledAt });
+      if (scenario === "pending") review.snapshot.task.state = "TASK_STATE_WORKING";
+      f.submit.mockClear();
+      const applied = await applyScheduledFleetRepair({ workflow, run, proof, checkout: f.fixture.checkout,
+        token: fixture.input.token }, { uid: f.config.controllerUid, call: f.call });
+      expect(f.submit).not.toHaveBeenCalled();
+      if (scenario === "verified") {
+        const { target } = f.fixture.request;
+        const url = `https://github.com/${target.repo}.git`;
+        const ref = `refs/heads/${target.headRef}`;
+        const read = ["ls-remote", "--exit-code", "--refs", "--", url, ref];
+        expect(applied).toMatchObject({ status: "applied", observedHead: verified.candidate.head });
+        expect(calls).toEqual([read, ["push", "--no-verify", "--no-follow-tags", `--force-with-lease=${ref}:${target.head}`,
+          "--", url, `${verified.candidate.head}:${ref}`], read]);
+      } else {
+        expect(applied).toEqual({ status: "hold", reason: scenario === "stale-proof" ? "outside-admission" : "review-unverified" });
+        expect(calls).toEqual([]);
+        expect(gitState(fixture)).toEqual(before);
+      }
+    },
+  );
 });
 
 describe("scheduled Fleet repair verification", () => {

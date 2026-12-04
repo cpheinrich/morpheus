@@ -289,6 +289,46 @@ describe("Fleet pilot CLI boundaries", () => {
     expect(output.some(line => line.startsWith("fleet-request="))).toBe(false);
   });
 
+  it.each([
+    { name: "approved", matches: true },
+    { name: "existing triage preset", matches: true, pilot: true },
+    { name: "dry run", env: { GH_MANAGER_DRY_RUN: "true" } },
+    { name: "manual event", env: { GITHUB_EVENT_NAME: "workflow_dispatch" } },
+    { name: "wrong caller pin", env: { GITHUB_SHA: moved } },
+    { name: "moved head", facts: { headSha: moved } },
+    { name: "wrong owner", facts: { authorId: 404 } },
+    { name: "budget exhausted", budget: 0 },
+  ])("reserves only an exact budgeted repair ($name)", ({ matches, env, facts, budget, pilot }) => {
+    const approval = {
+      callerRepository: "example/operations", callerWorkflow: ".github/workflows/manager.yml", callerSha: head, toolingSha: head,
+      project: "repair", controllerUid: "controller", implementation: { uid: "impl", hostId: "a", slotId: "a", provider: "claude" },
+      review: { uid: "review", hostId: "b", slotId: "b", provider: "claude" },
+      approval: { target: { repo, ownerId: 101, pr: 17, base: "main", baseSha: head, headRef: "profile-summary", head },
+        allowedPaths: ["src/result.ts"] },
+    };
+    const out = join(directory, "repair-outputs");
+    for (const [key, value] of Object.entries({ GITHUB_OUTPUT: out, GH_MANAGER_FLEET_REPAIR: "true", GH_MANAGER_DRY_RUN: "false",
+      GH_MANAGER_FLEET_PILOT: String(pilot === true), GH_MANAGER_FLEET_PR: pilot ? "18" : "17",
+      GITHUB_REPOSITORY: "example/operations", GITHUB_REF: "refs/heads/main", GITHUB_SHA: head,
+      GITHUB_WORKFLOW_REF: "example/operations/.github/workflows/manager.yml@refs/heads/main", GITHUB_RUN_ID: "123",
+      GITHUB_RUN_ATTEMPT: "1", MORPHEUS_SHA: head, GH_MANAGER_REPAIR_APPROVAL: JSON.stringify(approval), ...env })) vi.stubEnv(key, value);
+    if (budget !== undefined) vi.mocked(fetchPolicy).mockReturnValue({ ...policy, maxSessionsPerRun: budget });
+    vi.mocked(fetchOpenPullRequests).mockReturnValue([pr({ title: "Ready owner change", isDraft: false, ...facts }),
+      ...(pilot ? [pr({ number: 18 })] : []), pr({ number: 20, authorId: 202 })]);
+    ghManagerSweep(repo, sweepFile);
+    const output = readFileSync(out, "utf8").split("\n");
+    const sessions = budget === 0 ? "[]" : matches ? "[20]" : "[17,20]";
+    expect(output).toContain(`sessions=${sessions}`);
+    expect(output).toContain(`apply-sessions=${pilot ? "[18,20]" : sessions}`);
+    if (pilot) expect(output).toContain(`fleet-request=${JSON.stringify({ ...target, pr: 18 })}`);
+    expect(output.includes("fleet-repair-reserved=true")).toBe(matches === true);
+    if (matches) {
+      expect(() => ghManagerPrompt(repo, "17", sweepFile, undefined)).toThrow("was not routed to a session");
+      expect(apply()).toEqual({ number: 17, verdict: "wait", overridden: "reserved for scheduled Fleet repair", did: [] });
+      expect(execute).not.toHaveBeenCalled();
+    }
+  });
+
   it("uses the second repository's trusted caller configuration and live identity at apply", () => {
     const facts = { headRepository: second.repo, baseRepository: second.repo, authorId: second.ownerId };
     vi.stubEnv("GH_MANAGER_FLEET_PROJECT", second.project);

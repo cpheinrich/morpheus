@@ -76,7 +76,7 @@ export interface PrepareFleetRepair {
     current: RepairRequest["target"] | undefined;
     implementation: RepairSubmission;
 }
-type HoldReason = GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" | "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear" | "outside-admission" | "live-state-unavailable" | "policy-changed";
+type HoldReason = GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" | "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear" | "outside-admission" | "live-state-unavailable" | "policy-changed" | "cancelled";
 export declare function protectedRepairSource(request: RepairRequest, project: string, kind: "implementation" | "review"): {
     runId: string;
     scheduledAt: string;
@@ -118,9 +118,11 @@ export interface GuardedFleetRepair {
     };
     /** Installation token for this admitted sandbox, supplied by the protected caller. */
     token: string;
+    expectedReview?: string;
+    signal?: AbortSignal | undefined;
 }
 export type LiveRepairState = NonNullable<ReturnType<typeof fetchFleetRepairState>>;
-export declare function fleetRepairLiveHold(request: RepairRequest, live: LiveRepairState | undefined, now: Date, basePolicy?: string): HoldReason | undefined;
+export declare function fleetRepairLiveHold(request: RepairRequest, live: LiveRepairState | undefined, now: Date, basePolicy: string): HoldReason | undefined;
 /** Reconstruct, independently verify and attempt one exact-head update in the same process. */
 export declare function applyFleetRepair(input: GuardedFleetRepair, prepared: RepairCandidate, client: RepairFleetClient): Promise<{
     readonly status: "hold";

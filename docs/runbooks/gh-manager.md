@@ -379,12 +379,12 @@ one tool-free Claude turn. A clear result requires current attempt authority and
 See the [Factory task contract](../../plugins/factory/src/host/docs/fleet-task-contract.md#scheduled-manager-repair-workers)
 for host qualification and installed package requirements.
 
-#### Dormant controller adapter
+#### Protected scheduled workflow
 
 `requestScheduledFleetRepair` in `dist/gh-manager/fleet-repair-controller.js` verifies both roles
 and returns `verified` with the private candidate, acknowledged task IDs, review identity and
-sealed input descriptor, or `hold` with a reason. The adapter has no GitHub write credential
-or workflow entry. Its protected caller must supply these inputs and dependencies.
+sealed input descriptor, or `hold` with a reason. The reusable Manager workflow calls it from
+the dedicated read-only `fleet-repair` job.
 
 - Set `enabled` explicitly and supply `dryRun` separately. Load `config` from protected
   operations configuration. It pins the caller repository and workflow path, the dedicated Factory
@@ -410,19 +410,31 @@ or workflow entry. Its protected caller must supply these inputs and dependencie
   candidate and authenticated implementation artifact identity. The service alone seals the patch
   into the review task's input. Keep the task bindings and descriptors private.
 
-The reusable workflow still needs a separately disabled-by-default repair path with protected
-workflow and tooling checkouts. When enabled, reserve only the exact admitted needs-judgment
-PR from the ordinary write-capable session for that run, including when repair is held. Preserve
-the existing triage and collaborator paths. Carry same-run private evidence to a separate protected
-apply job. Re-establish the approval and authenticated role and sealed input bindings there.
-Mint a target-only contents-write installation token at that boundary and pass it only to
-`applyFleetRepair`. Report applied only with fresh candidate-head confirmation and the exact
-independent receipts. The private operations caller requires its own exact review.
+The `fleet-repair` input defaults to `false`. A separately reviewed private operations caller may
+enable it for the current natural GitHub schedule. Pass `fleet_repair_approval_json` with the
+adapter's config plus `callerSha` (the exact protected operations revision) and `toolingSha`
+(the reviewed Morpheus tooling revision). The caller pins the reusable workflow to that same
+Morpheus revision. Pass `fleet_repair_actions_read_token` with Actions read access to the private
+caller repository and `fleet_repair_controller_json` for the dedicated Factory controller. The
+target's existing installation supplies the read-only token and a separate protected apply token.
 
-Keep activation held pending N04 transitive ownership and pinned package qualification,
-N05 empty-patch disposition coverage, and N06 lease expiry and cancellation regressions.
-Qualify the dedicated least-privilege accounts and their provider, UID, source and private receipt
-bindings before a genuine eligible scheduled owner repair under normal branch checks.
+The sweep reserves one exact owner PR after ranking and budget selection. The reservation removes
+it from native session and apply inputs for the run, including when Factory holds or fails. The
+read-only controller verifies the authenticated private run and reads the sweep artifact by the
+sweep job's exact artifact ID and digest. Only attempt one can request or apply repair. Ordinary
+triage and collaborator routes follow their existing jobs.
+
+The controller uploads only bounded task IDs and digests under a run-specific private artifact
+name. The `fleet-repair-apply` job reads the controller's exact artifact ID and archive digest,
+checks the run and proof binding, and rereads both authenticated Factory receipts and the sealed
+input descriptor. It uses a disposable bare source fetch and the guarded expected-head writer.
+The run summary records the observed disposition and links to the private proof. Apply reports
+success after the candidate head is confirmed on the target branch.
+
+Before activation, qualify the operator-owned pinned package and the N04–N06 protections on the
+actual dedicated hosts. Confirm each dedicated account's provider, UID, host, slot, scope and
+private receipt access, and verify the Actions run and artifact metadata on the protected caller.
+The first live acceptance is a genuine eligible scheduled owner repair under normal branch checks.
 
 ## Audit trail
 

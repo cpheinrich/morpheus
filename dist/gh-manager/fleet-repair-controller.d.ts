@@ -1,4 +1,46 @@
 import { type LiveRepairState, type RepairCandidate, type RepairFleetClient, type RepairRequest, type RepairSubmission } from "./fleet-repair.js";
+export declare function scheduledRepairWorkflow(env: NodeJS.ProcessEnv): {
+    config: {
+        project: string;
+        controllerUid: string;
+        approval: {
+            target: {
+                repo: string;
+                ownerId: number;
+                pr: number;
+                base: "main";
+                baseSha: string;
+                headRef: string;
+                head: string;
+            };
+            allowedPaths: string[];
+        };
+        implementation: {
+            uid: string;
+            hostId: string;
+            slotId: string;
+            provider: "claude";
+        };
+        review: {
+            uid: string;
+            hostId: string;
+            slotId: string;
+            provider: "claude";
+        };
+        callerRepository: string;
+        callerWorkflow: string;
+    };
+    context: {
+        eventName: "schedule";
+        repository: string;
+        ref: "refs/heads/main";
+        sha: string;
+        runId: string;
+        workflowRef: string;
+        attempt: string;
+        toolingSha: string;
+    };
+} | undefined;
 type Scope = Pick<RepairSubmission, "rootId" | "taskId">;
 type Kind = "implementation" | "review";
 type RoleRequest = {
@@ -33,8 +75,76 @@ interface ScheduledRepairDependencies {
     connect(): Promise<RepairController>;
     now(): Date;
 }
+type Workflow = NonNullable<ReturnType<typeof scheduledRepairWorkflow>>;
+export declare function scheduledRepairRun({ config, context }: Workflow, raw: unknown): {
+    target: {
+        repo: string;
+        ownerId: number;
+        pr: number;
+        base: "main";
+        baseSha: string;
+        headRef: string;
+        head: string;
+    };
+    allowedPaths: string[];
+    runId: string;
+    scheduledAt: string;
+} | undefined;
+type VerifiedRepair = Extract<Awaited<ReturnType<typeof requestScheduledFleetRepair>>, {
+    status: "verified";
+}>;
+export declare function scheduledRepairProof(workflow: Workflow, result: VerifiedRepair): {
+    version: 1;
+    binding: string;
+    implementation: string;
+    review: string;
+    candidate: string;
+    receipt: string;
+    sealed: string;
+};
+/** Revalidate the acknowledged roles without submitting or replaying either task. */
+export declare function applyScheduledFleetRepair(input: {
+    workflow: Workflow;
+    run: unknown;
+    proof: unknown;
+    checkout: string;
+    token: string;
+    signal?: AbortSignal;
+}, client: RepairFleetClient & {
+    uid: string;
+}): Promise<{
+    readonly status: "hold";
+    readonly reason: "cancelled" | import("./fleet-repair-git.js").GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" | "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear" | "outside-admission" | "live-state-unavailable" | "policy-changed";
+} | {
+    candidate: RepairCandidate;
+    candidateSha256: string;
+    review: import("./fleet-repair.js").ResultIdentity;
+    status: "hold";
+    reason: "head-changed";
+    observedHead: string | null;
+} | {
+    candidate: RepairCandidate;
+    candidateSha256: string;
+    review: import("./fleet-repair.js").ResultIdentity;
+    status: "applied";
+    observedHead: string;
+    reason?: undefined;
+} | {
+    candidate: RepairCandidate;
+    candidateSha256: string;
+    review: import("./fleet-repair.js").ResultIdentity;
+    status: "hold";
+    reason: "update-unconfirmed";
+    observedHead: string | null;
+} | {
+    readonly status: "hold";
+    readonly reason: "controller-mismatch";
+}>;
 /** Reconcile private Factory evidence for one scheduled repair. This adapter has no branch writer. */
 export declare function requestScheduledFleetRepair(input: ScheduledRepairInput, deps: ScheduledRepairDependencies): Promise<{
+    readonly status: "hold";
+    readonly reason: "cancelled" | import("./fleet-repair-git.js").GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" | "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear" | "outside-admission" | "live-state-unavailable" | "policy-changed";
+} | {
     readonly status: "hold";
     readonly reason: "submission-mismatch";
 } | {
@@ -46,9 +156,6 @@ export declare function requestScheduledFleetRepair(input: ScheduledRepairInput,
 } | {
     readonly status: "hold";
     readonly reason: "task-not-completed";
-} | {
-    readonly status: "hold";
-    readonly reason: "cancelled" | (import("./fleet-repair-git.js").GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" | "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear" | "outside-admission" | "live-state-unavailable" | "policy-changed");
 } | {
     sealedPatch: {
         name: "repair.patch";

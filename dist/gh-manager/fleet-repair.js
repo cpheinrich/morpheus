@@ -140,11 +140,13 @@ function reviewClears(bytes, candidate) {
         return false;
     }
 }
-async function verifyCandidate(candidate, prepared, reviewTask, client, project) {
+async function verifyCandidate(candidate, prepared, reviewTask, client, project, expectedReview) {
     if (!isDeepStrictEqual(prepared, candidate))
         return hold("candidate-changed");
     const review = await readResult(client, reviewTask, repairReviewBrief(candidate), candidate.request.target.head, "review", project ? protectedRepairSource(candidate.request, project, "review") : undefined);
     if (!review)
+        return hold("review-unverified");
+    if (expectedReview !== undefined && hash(JSON.stringify(review.identity)) !== expectedReview)
         return hold("review-unverified");
     const invocationKeys = ["taskId", "admissionId", "attemptId", "sessionId"];
     if (invocationKeys.some(key => review.identity[key].toLowerCase() === candidate.implementation[key].toLowerCase()))
@@ -172,7 +174,7 @@ export function fleetRepairLiveHold(request, live, now, basePolicy) {
     const policy = parsePolicy(live.policy);
     if (!policy.enabled || !policy.actions.repair || !policy.actions.review || policy.maxSessionsPerRun === 0)
         return "policy-disabled";
-    if (basePolicy !== undefined && live.policy.trim() !== basePolicy)
+    if (live.policy.trim() !== basePolicy)
         return "policy-changed";
     if (facts.isDraft !== false || facts.autoMerge || facts.mergeable === "UNKNOWN" ||
         protectedLabels.some(label => facts.labels.includes(label)))
@@ -199,13 +201,15 @@ export async function applyFleetRepair(input, prepared, client) {
         return result;
     const { store, candidate } = result;
     try {
-        const verified = await verifyCandidate(candidate, prepared, review, client, project);
+        const verified = await verifyCandidate(candidate, prepared, review, client, project, input.expectedReview);
         if (verified.status === "hold")
             return verified;
         const live = fetchFleetRepairState(request.target.repo, request.target.pr, token);
         const refused = fleetRepairLiveHold(request, live, new Date(), store.basePolicy());
         if (refused)
             return hold(refused);
+        if (input.signal?.aborted)
+            return hold("cancelled");
         const write = store.write(token);
         return { ...write, candidate, candidateSha256: repairCandidateDigest(candidate), review: verified.review };
     }
