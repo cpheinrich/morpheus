@@ -5,6 +5,7 @@ import UIKit
 struct ScreenCommentGesture: UIViewRepresentable {
     let configuration: ScreenQAConfiguration
     var live: ScreenQALiveSession? = nil
+    var showsLive = false
     var onStartLive: () -> Void = {}
     let enabled: Bool
     let showsHeader: Bool
@@ -101,6 +102,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
         }
 
         func detach() {
+            if let live = configuration?.live, live.window === window { live.window = nil }
             restoreModalInsets()
             headerWindow?.isHidden = true
             headerWindow = nil
@@ -221,7 +223,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
         private func overlay(configuration: ScreenCommentGesture) -> ScreenCommentOverlay {
             return ScreenCommentOverlay(
                 configuration: configuration.configuration,
-                live: configuration.live,
+                live: configuration.showsLive ? configuration.live : nil,
                 onStartLive: configuration.onStartLive,
                 session: configuration.session, tab: configuration.tab,
                 topInset: window?.safeAreaInsets.top ?? 0,

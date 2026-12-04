@@ -127,7 +127,9 @@ so the call can continue across screens. Existing pin, Review, and Send All acti
 toolbar. Screen sampling pauses while placing a pin or showing the QA editor, Review, or exit prompt.
 
 ```swift
-let liveQA = ScreenQALiveSessionConfiguration(
+import AVFAudio
+
+var liveQA = ScreenQALiveSessionConfiguration(
     isAvailable: mayStartLiveQA,
     capture: { screenName, _ in screenName == "Account" ? .exclude : .allow },
     start: { request in
@@ -138,18 +140,21 @@ let liveQA = ScreenQALiveSessionConfiguration(
             setMuted: { muted, event in try await call.setMuted(muted, event: event) },
             end: { event in await call.end(event: event) })
     })
+liveQA.canStart = { await AVAudioApplication.requestRecordPermission() }
 ```
 
 `service` and `call` in this example belong to the host. The shared package handles the UI,
 capture, and lifecycle. The host handles authorization, permissions, audio, diagnostics, transport,
-and storage. Scene deactivation cancels a connecting call or ends an active call, including when
-iOS presents a microphone permission or authentication prompt. Ask for permission and complete
-authentication before `start`. To request microphone permission from the Live button itself, set
-`canStart` on the configuration. Keep `isAvailable` tied to account eligibility, and have the
-callback request permission and return false while a prompt is needed. The next tap can connect
-once permission is granted. Hosts that request permission elsewhere can keep `isAvailable` false
-until ready. `start` receives a
-package-generated UUID and the active account ID. Return a transport
+and storage. Keep `isAvailable` tied to account eligibility and set `NSMicrophoneUsageDescription`
+in the app. Use `ScreenQAConfiguration.isForeground` for the host's foreground state. The optional
+`canStart` callback awaits permission and returns true when granted or false when denied. After
+approval, the same tap can connect once the original window and scene are active and the account
+is still eligible. Backgrounding, leaving QA mode, losing the host view, and changes to account or
+eligibility discard the pending start. Keep `canStart` limited to authorization and open the
+transport and audio in `start`. Hosts that handle authorization elsewhere can omit `canStart` and
+offer Live when ready. Once connecting or live, scene deactivation ends the attempt or call.
+
+`start` receives a package-generated UUID and the active account ID. Return a transport
 when the call is ready, initially unmuted, or throw. A throwing start cleans up any resources it
 opened. If cancellation races with a successful start, the package ends the returned transport
 without starting capture. An optional connection stream reports `.reconnecting` while the host
