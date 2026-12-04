@@ -324,8 +324,25 @@ test("broad graph search omits native HTTP routes without lines and keeps cited 
   ], truncated: true });
 });
 
+test("broad graph search omits the external Python builtin and keeps cited results", async t => {
+  const rows = [
+    ["fixture.sample.GET", "Function", "sample.ts", "1-2", -10],
+    ["builtins.dict.get", "Method", "stdlib/builtins.pyi", "15-17", -9],
+    ["__grpc__Fixture/Get", "Route", "fixture.proto", "3-3", -8],
+  ];
+  const fake = await fakeGraph(t, { index_status: ready, search_graph: { total: rows.length, has_more: false, rows } });
+  assert.deepEqual(await runFake(fake), { findings: [
+    { path: "sample.ts", from: 1, to: 2, symbol: "sample.GET", label: "Function" },
+    { path: "fixture.proto", from: 3, to: 3, symbol: "/__grpc__Fixture/Get", label: "Route" },
+  ], truncated: true });
+});
+
 for (const [name, row, error] of [
   ["foreign source symbol", ["foreign.sample.GET", "Function", "sample.ts", "1-2", -10], /outside the project/],
+  ["foreign builtin method", ["builtins.other.get", "Method", "stdlib/builtins.pyi", "15-17", -9], /outside the project/],
+  ["builtin name on a non-method", ["builtins.dict.get", "Function", "stdlib/builtins.pyi", "15-17", -9], /outside the project/],
+  ["builtin name on a tracked path", ["builtins.dict.get", "Method", "sample.ts", "1-2", -9], /outside the project/],
+  ["project symbol on an untracked path", ["fixture.builtins.dict.get", "Method", "stdlib/builtins.pyi", "15-17", -9], /outside the snapshot/],
   ["native name on a non-route node", ["__grpc__Fixture/Get", "Function", "fixture.proto", "3-3", -8], /outside the project/],
   ["unknown route namespace", ["foreign.Fixture/Get", "Route", "fixture.proto", "3-3", -8], /outside the project/],
   ["gRPC route outside the snapshot", ["__grpc__Fixture/Get", "Route", "other.proto", "3-3", -8], /outside the snapshot/],

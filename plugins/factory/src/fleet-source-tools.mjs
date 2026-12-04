@@ -125,12 +125,18 @@ function graphFinding(snapshot, projectPrefix, [qn, label, path, lines]) {
   return [{ qn, finding }];
 }
 
-function graphMatches(snapshot, project, raw) {
+function graphMatches(snapshot, project, raw, { omitExternalBuiltin = false } = {}) {
   const result = matchResponse.parse(raw);
   const rows = result.rows ?? result.groups?.flatMap(({ qn_prefix, file, rows }) =>
     rows.map(([name, label, lines]) => [qualifiedName(qn_prefix, name), label, file, lines])) ?? [];
   if ((result.total > 0 && !rows.length) || rows.length > 32) throw new Error("Unexpected graph response");
-  return { truncated: result.has_more, matches: rows.flatMap(row => graphFinding(snapshot, `${project}.`, row)) };
+  const projectPrefix = `${project}.`;
+  // Native 0.10.8 can include this Python builtin alongside project definitions in a broad search.
+  const sourceRows = omitExternalBuiltin ? rows.filter(([qn, label, file, lines]) =>
+    !(qn === "builtins.dict.get" && label === "Method" && file && lines &&
+      !qn.startsWith(projectPrefix) && !snapshot.files.has(file))) : rows;
+  return { truncated: result.has_more || sourceRows.length < rows.length,
+    matches: sourceRows.flatMap(row => graphFinding(snapshot, projectPrefix, row)) };
 }
 
 async function graphTrace(call, snapshot, project, input) {
@@ -165,7 +171,7 @@ export async function querySourceGraph(server, snapshot, revision, input, signal
     if (index.git.head_sha !== revision) throw new Error("Graph revision differs from snapshot");
     if (input.action === "graph_trace") return graphTrace(call, snapshot, entry.name, input);
     const { matches, truncated } = graphMatches(snapshot, entry.name, await call("search_graph", { project: entry.name, query: input.query,
-      limit: maxFindings, format: "json" }));
+      limit: maxFindings, format: "json" }), { omitExternalBuiltin: true });
     return { findings: matches.map(({ finding }) => finding), truncated };
   });
 }
