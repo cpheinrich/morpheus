@@ -3611,6 +3611,15 @@ private detached worktree metadata over the same read-only objects. Supervisors 
 refs independently, so inspection does not acquire a development slot or start
 a model. The voice relay can start while the source provider is preparing.
 
+The same source-reader route can opt enrolled projects into Context record and
+Codebase Memory queries. After the existing revision check, the service
+materializes a separate detached snapshot and verifies the source blobs before
+querying the installed read-only MCP tools. Operators can raise the per-blob and
+per-snapshot byte budgets within fixed ceilings. Replies carry project, exact
+revision and repository-relative source lines. Preparation and expiry run
+outside the request handler. Cached results still require the current mirror ref grant.
+See the [deep source contract](plugins/factory/README.md#pinned-context-and-graph).
+
 Operator-enrolled related workspaces extend the same launch binding. Both interactive
 and service controllers supply an exact source revision for every declared repository;
 the service fixes the complete set, profile, comparison refs and credential-companion

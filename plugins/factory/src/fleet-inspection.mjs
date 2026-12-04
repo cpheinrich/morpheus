@@ -87,15 +87,19 @@ export async function prepareInspection(config, source, directory, step, signal)
   signal?.throwIfAborted();
   const { binary } = config.fleetInspection;
   step.summary = "Codebase Memory 0.10.8 is missing or is not an operator-protected executable.";
-  if (await realpath(binary) !== binary || !(await lstat(binary)).isFile() || !await operatorControls(binary))
-    throw new Error("Unsafe Codebase Memory executable");
-  await access(binary, constants.R_OK | constants.X_OK);
+  await assertInspectionExecutable(binary);
   step.summary = "Inspection checkout requires a regular morpheus.json for pinned Morpheus Context.";
   const contextArgs = requiredContextMcpArgs(config.cwd);
   signal?.throwIfAborted();
   step.summary = "Codebase Memory could not create a private inspection runtime.";
   step.runtime = await createInspectionRuntime(basename(directory));
   return [...contextArgs, ...await indexInspection(binary, config.cwd, source.revision, step.runtime, step, signal)];
+}
+
+export async function assertInspectionExecutable(binary) {
+  if (await realpath(binary) !== binary || !(await lstat(binary)).isFile() || !await operatorControls(binary))
+    throw new Error("Unsafe source inspection executable");
+  await access(binary, constants.R_OK | constants.X_OK);
 }
 
 async function waitForDaemon(run, daemon, signal) {
@@ -137,6 +141,14 @@ async function indexWithDaemon(binary, options, run, root, sha, signal) {
 }
 
 export async function indexInspection(binary, root, sha, runtime, step, signal) {
+  const server = await prepareInspectionGraph(binary, root, sha, runtime, step, signal);
+  return codexMcpArgs("codebase_memory", {
+    ...server, required: true, startup_timeout_sec: 20, env_vars: [], enabled_tools: scoutTools,
+    ...Object.fromEntries(scoutTools.map(name => [`tools.${name}.approval_mode`, "approve"])),
+  });
+}
+
+export async function prepareInspectionGraph(binary, root, sha, runtime, step, signal) {
   signal?.throwIfAborted();
   if (await realpath(runtime) !== runtime || within(runtime, root) || within(root, runtime))
     throw new Error("Unsafe inspection cache location");
@@ -154,12 +166,10 @@ export async function indexInspection(binary, root, sha, runtime, step, signal) 
   await run(["config", "set", "auto_watch", "false"]);
   await indexWithDaemon(binary, options, run, root, sha, signal);
   await verifyRoot(root, sha, signal);
-  return codexMcpArgs("codebase_memory", {
-    command: "/usr/bin/env", cwd: root, required: true, startup_timeout_sec: 20, env_vars: [],
+  return {
+    command: "/usr/bin/env", cwd: root,
     args: ["-i", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), binary, "--tool-profile=scout"],
-    enabled_tools: scoutTools,
-    ...Object.fromEntries(scoutTools.map(name => [`tools.${name}.approval_mode`, "approve"])),
-  });
+  };
 }
 
 export function inspectionCodexArgs() {

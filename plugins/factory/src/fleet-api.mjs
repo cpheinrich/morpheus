@@ -17,6 +17,7 @@ import { clearReviewJson, implementationProfile, independentRepairInvocation, re
   repairReviewName, repairReviewType, repairSource, repairSubmission, repairWorker, reviewProfile, stageRepairPatch,
   validRepairEnrollment } from "./fleet-manager-repair.mjs";
 import { warmSourceOperation } from "./fleet-warm-source.mjs";
+import { deepSourceOperation } from "./fleet-source-tools.mjs";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const digest = /^[0-9a-f]{64}$/;
@@ -527,7 +528,7 @@ async function authenticate(request, verifyToken, config) {
 
 const roles = {
   controller, worker, viewer: { work: z.strictObject({ op: z.literal("work") }) },
-  source_reader: { inspect_source: warmSourceOperation },
+  source_reader: { inspect_source: z.union([warmSourceOperation, deepSourceOperation]) },
 };
 
 function parseOperation(body, role) {
