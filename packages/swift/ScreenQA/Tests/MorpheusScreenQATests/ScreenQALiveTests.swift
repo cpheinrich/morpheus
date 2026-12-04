@@ -63,6 +63,144 @@ import UIKit
         .init(screenName: "Projects", size: CGSize(width: 390, height: 420), policy: .allow)
     }
 
+    private final class AuthorizationFixture {
+        let session = ScreenQALiveSession()
+        var eligible = true
+        var requests: [String] = []
+        var started: [String] = []
+        var finished: [String: Bool] = [:]
+        private var approvals: [String: CheckedContinuation<Bool, Never>] = [:]
+
+        func tap(_ account: String = "original") {
+            var configuration = ScreenQALiveSessionConfiguration { request in
+                self.requests.append(request.accountID)
+                return ScreenQALiveTransport(send: { _ in }, setMuted: { _, _ in }, end: { _ in })
+            }
+            configuration.canStart = {
+                let granted = await withCheckedContinuation { continuation in
+                    self.approvals[account] = continuation
+                    self.started.append(account)
+                }
+                self.finished[account] = Task.isCancelled
+                return granted
+            }
+            session.start(accountID: account, configuration: configuration,
+                          eligible: { self.eligible }, context: { nil }, capture: { _ in nil })
+        }
+
+        func answer(_ account: String, granted: Bool) {
+            approvals.removeValue(forKey: account)?.resume(returning: granted)
+        }
+
+        func cleanUp() {
+            session.stop()
+            for approval in approvals.values { approval.resume(returning: false) }
+            approvals.removeAll()
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func oneLiveTapConnectsAfterApprovalAndSceneReactivation(approveWhileInactive: Bool) async throws {
+        let fixture = AuthorizationFixture()
+        defer { fixture.cleanUp() }
+        fixture.eligible = false
+        fixture.tap("ineligible")
+        fixture.eligible = true
+        fixture.tap()
+        try await waitFor { fixture.started == ["original"] }
+        #expect(fixture.session.state == .ready)
+        fixture.tap("duplicate")
+        fixture.eligible = false
+        fixture.session.sceneActivationChanged(.foregroundInactive)
+        if approveWhileInactive {
+            fixture.answer("original", granted: true)
+            try await waitFor { fixture.finished["original"] == false }
+            // UIKit may announce activation before the host refreshes foreground eligibility.
+            fixture.session.sceneActivationChanged(.foregroundActive)
+            #expect(fixture.session.state == .ready)
+            #expect(fixture.requests.isEmpty)
+        }
+        fixture.eligible = true
+        fixture.session.sceneActivationChanged(.foregroundActive)
+        if !approveWhileInactive {
+            #expect(fixture.session.state == .ready)
+            fixture.answer("original", granted: true)
+        }
+        fixture.session.sceneActivationChanged(.foregroundActive)
+        try await waitFor { fixture.session.state == .live }
+        #expect(fixture.started == ["original"])
+        #expect(fixture.requests == ["original"])
+    }
+
+    @Test func denialLeavesTheNextAttemptToAnExplicitTap() async throws {
+        let fixture = AuthorizationFixture()
+        defer { fixture.cleanUp() }
+        fixture.tap()
+        try await waitFor { fixture.started == ["original"] }
+        fixture.answer("original", granted: false)
+        try await waitFor { fixture.finished["original"] == false }
+        fixture.session.sceneActivationChanged(.foregroundActive)
+        #expect(fixture.session.state == .ready)
+        #expect(fixture.requests.isEmpty)
+
+        fixture.tap("retry")
+        try await waitFor { fixture.started == ["original", "retry"] }
+        fixture.answer("retry", granted: true)
+        try await waitFor { fixture.session.state == .live }
+        #expect(fixture.requests == ["retry"])
+    }
+
+    @Test func backgroundCancelsAnApprovalAlreadyWaitingForAnActiveScene() async throws {
+        let fixture = AuthorizationFixture()
+        defer { fixture.cleanUp() }
+        fixture.tap()
+        try await waitFor { fixture.started == ["original"] }
+        fixture.eligible = false
+        fixture.session.sceneActivationChanged(.foregroundInactive)
+        fixture.answer("original", granted: true)
+        try await waitFor { fixture.finished["original"] == false }
+        fixture.session.sceneActivationChanged(.background)
+        fixture.eligible = true
+        fixture.session.sceneActivationChanged(.foregroundActive)
+        #expect(fixture.session.state == .ready)
+        #expect(fixture.requests.isEmpty)
+    }
+
+    enum StartInvalidation: CaseIterable {
+        case ownerOrModeExit, windowLoss, background
+    }
+
+    @Test(arguments: StartInvalidation.allCases)
+    func aLateApprovalCannotStartOrReplaceTheNextAttempt(invalidation: StartInvalidation) async throws {
+        let fixture = AuthorizationFixture()
+        defer { fixture.cleanUp() }
+        let window = UIWindow()
+        fixture.session.window = window
+        fixture.tap()
+        try await waitFor { fixture.started == ["original"] }
+        switch invalidation {
+        case .ownerOrModeExit: fixture.session.stop()
+        case .windowLoss: fixture.session.window = nil
+        case .background: fixture.session.sceneActivationChanged(.background)
+        }
+
+        fixture.session.window = window
+        fixture.session.sceneActivationChanged(.foregroundActive)
+        fixture.tap("replacement")
+        try await waitFor { fixture.started == ["original", "replacement"] }
+        fixture.answer("original", granted: true)
+        try await waitFor { fixture.finished["original"] != nil }
+        #expect(fixture.finished["original"] == true)
+        #expect(fixture.session.state == .ready)
+        #expect(fixture.requests.isEmpty)
+
+        fixture.tap("duplicate")
+        fixture.answer("replacement", granted: true)
+        try await waitFor { fixture.session.state == .live }
+        #expect(fixture.started == ["original", "replacement"])
+        #expect(fixture.requests == ["replacement"])
+    }
+
     @Test func suppressesDuplicateButDetectsSmallTextChange() async throws {
         let original = try canvas(7)
         let repeated = try canvas(7)
@@ -232,7 +370,7 @@ import UIKit
         session.start(accountID: "fixture", configuration: configuration,
                       eligible: { true }, context: { context }, capture: capture)
         try await waitFor { resume != nil }
-        session.stop()
+        session.sceneActivationChanged(.foregroundInactive)
         #expect(session.state == .stopping)
         try render(session, name: "stopping")
         resume?.resume()

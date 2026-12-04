@@ -1118,8 +1118,8 @@ Grant read/traverse access only to the declared canonical bare mirrors. The
 reader's scratch directory is canonical, owned by that account, and mode
 `0700`. Omit `scratch` and `branches` for main-only access. A pin reachable
 from the direct main ref is read from its Git objects. Each exact off-main pin
-must be explicitly enrolled and reachable from its named direct ref. Reads and
-searches of that pin use a short-lived, metadata-only detached worktree in
+must be explicitly enrolled and reachable from its named direct ref. Reads,
+searches, and listings of that pin use a short-lived, metadata-only detached worktree in
 private scratch. Git reads the shared mirror's objects through an alternate.
 The worktree leaves candidate files unmaterialized, and the reader removes its
 private Git metadata after use. After an abrupt process kill, remove any remaining
@@ -1141,11 +1141,17 @@ checks the current main ref and the exact requested commit on every request.
 
 Send `{ "op": "inspect_source", "project": "fixture", "revision": "<40-character SHA>",
 "request": { "action": "status" } }` to `POST /v1`. `search` requires a literal
-`query`. `read` requires a repository-relative `path` and accepts a one-based
-`line` for a short window around the requested line. The response echoes `project`
-and `revision`, has `status` of `available`, `preparing`, or `unavailable`, and
-returns up to 20 `findings` with `path`, `line`, and `text`. An empty set can
-mean zero matches or a file outside the read limits. A busy mirror or a pending
+`query`. `read` requires a repository-relative `path`, including README and other
+Markdown paths. It accepts a one-based `line` for a short window around that line or
+an inclusive one-based `from` and `to` spanning at most 20 lines.
+`{ "action": "list", "prefix": "docs/" }` returns up to 100 regular-file `paths`
+in Git tree order. The optional prefix is literal, case-sensitive, and relative
+to the repository. It can end in a slash for a directory or include a partial filename.
+Use narrower directory prefixes to inspect large trees within the service's output limits.
+Every response echoes `project` and `revision` and has `status` of `available`,
+`preparing`, or `unavailable`. The other actions return up to 20 `findings` with
+`path`, `line`, and `text`. An empty set can mean zero matches or a file outside
+the read limits. A busy mirror or a pending
 enrolled ref can return `preparing` and the caller can check again while voice is
 active. Scope refusals return HTTP 403. Before enabling a consumer, qualify both
 main and an approved preview SHA through the configured HTTPS ingress and verify

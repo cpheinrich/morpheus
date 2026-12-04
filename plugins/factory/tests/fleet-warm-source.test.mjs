@@ -28,6 +28,9 @@ async function fixture(t) {
   git(root, "init", "--initial-branch=main", "upstream");
   git(upstream, "config", "user.name", "Fixture");
   git(upstream, "config", "user.email", "fixture@example.test");
+  await mkdir(join(upstream, "docs"));
+  await writeFile(join(upstream, "README.md"), "# Pinned README\n");
+  await writeFile(join(upstream, "docs", "notes.md"), "# Notes\n\nPinned guidance\n");
   await writeFile(join(upstream, "source file.txt"), "intro\n  needle [literal]\n");
   await writeFile(join(upstream, "-options.txt"), "-n flag is source\n");
   await writeFile(join(upstream, "binary"), "\0needle [literal]");
@@ -40,10 +43,13 @@ async function fixture(t) {
   const pinned = git(upstream, "rev-parse", "HEAD");
   git(upstream, "update-index", "--add", "--cacheinfo", `160000,${pinned},submodule`);
   await writeFile(join(upstream, "source file.txt"), "new main tip\n");
+  await writeFile(join(upstream, "docs", "notes.md"), "# Notes\n\nNew guidance\n");
   git(upstream, "commit", "-am", "Advance main");
   const main = git(upstream, "rev-parse", "HEAD");
   git(upstream, "switch", "-c", "authorized");
   await writeFile(join(upstream, "source file.txt"), "approved branch only\n");
+  await writeFile(join(upstream, "docs", "branch.md"), "# Preview only\n");
+  git(upstream, "add", "docs/branch.md");
   git(upstream, "commit", "-am", "Branch pin");
   const approved = git(upstream, "rev-parse", "HEAD");
   git(upstream, "switch", "-c", "other", "main");
@@ -75,9 +81,49 @@ test("main reads the exact pin from the existing bare mirror with literal search
   assert.deepEqual(await inspect(pinned, { action: "search", query: "-n" }), result(pinned, "available", [
     { path: "-options.txt", line: 1, text: "-n flag is source" },
   ]));
+  assert.deepEqual(await inspect(pinned, { action: "read", path: "README.md", from: 1, to: 1 }),
+    result(pinned, "available", [{ path: "README.md", line: 1, text: "# Pinned README" }]));
+  assert.deepEqual(await inspect(pinned, { action: "read", path: "docs/notes.md", from: 2, to: 4 }),
+    result(pinned, "available", [{ path: "docs/notes.md", line: 2, text: "" },
+      { path: "docs/notes.md", line: 3, text: "Pinned guidance" }]));
   assert.deepEqual(await inspect(main, { action: "search", query: "needle" }), result(main, "available"));
   assert.equal(git(mirror, "worktree", "list", "--porcelain"), before);
   assert.deepEqual(await readdir(scratch), []);
+});
+
+test("list returns bounded regular paths from each admitted commit", async t => {
+  const { scratch, mirror, upstream, pinned, main, approved, other, route, operation } = await fixture(t);
+  const reader = createWarmSourceReader({ fixture: route });
+  const list = (revision, prefix) => reader(operation(revision, { action: "list", prefix }));
+  const before = git(mirror, "worktree", "list", "--porcelain");
+  assert.deepEqual(await list(main), { project: "fixture", revision: main, status: "available",
+    paths: ["-options.txt", "README.md", "binary", "docs/notes.md", "oversize", "source file.txt"] });
+  assert.deepEqual(await list(pinned, "docs/no"),
+    { project: "fixture", revision: pinned, status: "available", paths: ["docs/notes.md"] });
+  assert.deepEqual(await list(main, "docs/missing/"),
+    { project: "fixture", revision: main, status: "available", paths: [] });
+  assert.deepEqual(await list(approved, "docs/"),
+    { project: "fixture", revision: approved, status: "available", paths: ["docs/branch.md", "docs/notes.md"] });
+  assert.deepEqual(await list(other),
+    { project: "fixture", revision: other, status: "unavailable", paths: [] });
+  for (const prefix of ["../", "/", ".git/", "docs//", "docs/../", "docs\\notes", "docs/\n"])
+    await assert.rejects(list(main, prefix));
+  assert.equal(git(mirror, "worktree", "list", "--porcelain"), before);
+  assert.deepEqual(await readdir(scratch), []);
+
+  git(upstream, "switch", "main");
+  const names = Array.from({ length: 101 }, (_, n) => `docs/file-${String(n).padStart(3, "0")}.md`);
+  await Promise.all(names.map(path => writeFile(join(upstream, path), "Fixture\n")));
+  await writeFile(join(upstream, "docs", "literal*.md"), "Fixture\n");
+  await writeFile(join(upstream, "docs", "literal-a.md"), "Fixture\n");
+  git(upstream, "add", "docs");
+  git(upstream, "commit", "-m", "Bounded listing fixture");
+  const refreshed = git(upstream, "rev-parse", "HEAD");
+  git(mirror, "fetch", upstream, "refs/heads/main:refs/heads/main");
+  assert.deepEqual(await list(refreshed, "docs/file-"),
+    { project: "fixture", revision: refreshed, status: "available", paths: names.slice(0, 100) });
+  assert.deepEqual(await list(refreshed, "docs/literal*"),
+    { project: "fixture", revision: refreshed, status: "available", paths: ["docs/literal*.md"] });
 });
 
 test("admission checks project, exact commit, enrolled refs, and repository-local paths", async t => {
@@ -95,6 +141,10 @@ test("admission checks project, exact commit, enrolled refs, and repository-loca
   for (const path of ["../outside", "/etc/passwd", ".git/config", "dir/../../x", "dir\\outside", "dir//file"])
     await assert.rejects(reader(operation(pinned, { action: "read", path })));
   await assert.rejects(reader(operation(pinned, { action: "read", path: "source file.txt", line: 0 })));
+  for (const range of [{ from: 1 }, { to: 2 }, { from: 2, to: 1 }, { from: 1, to: 21 }, { line: 1, from: 1, to: 1 }])
+    await assert.rejects(reader(operation(pinned, { action: "read", path: "README.md", ...range })));
+  assert.deepEqual(await reader(operation(pinned, { action: "read", path: "README.md", from: 1, to: 20 })),
+    result(pinned, "available", [{ path: "README.md", line: 1, text: "# Pinned README" }]));
   await assert.rejects(reader({ ...operation(pinned, status), mirror }));
   for (const path of ["link", "local-link", "binary", "oversize", "missing", "submodule", "source*"])
     assert.deepEqual(await reader(operation(main, { action: "read", path })), result(main, "available"));
@@ -184,22 +234,27 @@ test("Fleet /v1 gives dedicated Firebase identities only their source operation 
     return [response.status, await response.json()];
   };
   const request = operation(pinned, { action: "search", query: "[literal]" });
+  const listing = operation(pinned, { action: "list", prefix: "docs/" });
   for (const token of [undefined, "invalid"])
     assert.equal((await post(token, request))[0], 401);
   for (const token of ["unenrolled", "controller", "worker", "viewer", "otherVoice"])
     assert.equal((await post(token, request))[0], 403);
   assert.equal((await post("voice", operation(pinned, status, "second")))[0], 403);
+  assert.equal((await post("otherVoice", listing))[0], 403);
   assert.equal((await post("voice", { op: "submit", project: "fixture", revision: pinned }))[0], 403);
   assert.equal((await post("voice", { op: "download", taskId: "task", rootId: "root", name: "file" }))[0], 403);
   assert.equal((await post("voice", { ...request, mirror }))[0], 400);
   assert.equal((await post("voice", { ...request, request: { ...request.request, path: "source file.txt" } }))[0], 400);
   assert.equal((await post("voice", { ...request, request: { action: "read", path: "../outside" } }))[0], 400);
+  assert.equal((await post("voice", { ...listing, request: { action: "list", prefix: "docs/", checkout: "elsewhere" } }))[0], 400);
   assert.equal((await post("voice", { ...request, extra: "x".repeat(4096) }))[0], 413);
   assert.deepEqual(calls, []);
   assert.deepEqual(await post("voice", request), [200, result(pinned, "available", [
     { path: "source file.txt", line: 2, text: "  needle [literal]" },
   ])]);
-  assert.deepEqual(calls, [request]);
+  assert.deepEqual(await post("voice", listing), [200,
+    { project: "fixture", revision: pinned, status: "available", paths: ["docs/notes.md"] }]);
+  assert.deepEqual(calls, [request, listing]);
 });
 
 const signedIdentity = { uid: "voice-uid", auth_time: 12, firebase: { sign_in_provider: "password" } };
