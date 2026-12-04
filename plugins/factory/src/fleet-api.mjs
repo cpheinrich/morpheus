@@ -12,6 +12,7 @@ import { hasClaudeHeadroom, quotaObservation } from "./fleet-quota.mjs";
 import { assertInputBytes, inputManifest, inputName, inputUploadFields, uploadInput, validateStoredInputs } from "./fleet-inputs.mjs";
 import { managerProject, managerProfile, managerRequest } from "./fleet-manager-triage.mjs";
 import { inspectionProfile } from "./fleet-inspection.mjs";
+import { warmSourceOperation } from "./fleet-warm-source.mjs";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const digest = /^[0-9a-f]{64}$/;
@@ -371,12 +372,12 @@ async function handleWorker(op, input, { db, principal, uid, objects, now, clock
   return result;
 }
 
-async function parseBody(request) {
+async function parseBody(request, limit = bodyLimit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > bodyLimit) throw failure(413, "Factory request is too large");
+    if (size > limit) throw failure(413, "Factory request is too large");
     chunks.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(chunks)); }
@@ -394,7 +395,10 @@ async function authenticate(request, verifyToken, config) {
   return { uid, principal };
 }
 
-const roles = { controller, worker, viewer: { work: z.strictObject({ op: z.literal("work") }) } };
+const roles = {
+  controller, worker, viewer: { work: z.strictObject({ op: z.literal("work") }) },
+  source_reader: { inspect_source: warmSourceOperation },
+};
 
 function parseOperation(body, role) {
   const schemas = Object.hasOwn(roles, role) ? roles[role] : {};
@@ -405,14 +409,25 @@ function parseOperation(body, role) {
   return { op, input: input.data };
 }
 
-export function createFleetApi({ db, verifyToken, config, objects, clock = Date.now, log = console.error }) {
+function inspectWarmSource(inspectSource, principal, input) {
+  if (!principal.projects.includes(input.project)) throw failure(403, "Project is outside source enrollment");
+  if (!inspectSource) throw failure(503, "Factory source inspection is unavailable");
+  return inspectSource(input);
+}
+
+export function createFleetApi({ db, verifyToken, config, objects, inspectSource, clock = Date.now, log = console.error }) {
   return async function api(request, response) {
     response.setHeader("Content-Type", "application/json");
     response.setHeader("Cache-Control", "no-store");
     try {
       if (request.method !== "POST" || request.url !== "/v1") throw failure(404, "Unknown Factory endpoint");
       const { uid, principal } = await authenticate(request, verifyToken, config);
-      const { op, input } = parseOperation(await parseBody(request), principal.role);
+      const sourceReader = principal.role === "source_reader";
+      const { op, input } = parseOperation(await parseBody(request, sourceReader ? 4096 : bodyLimit), principal.role);
+      if (sourceReader) {
+        response.end(JSON.stringify(await inspectWarmSource(inspectSource, principal, input)));
+        return;
+      }
       if (principal.role === "viewer") {
         if (!Object.hasOwn(config.projects, principal.project))
           throw failure(403, "Factory viewer project is not enrolled");
