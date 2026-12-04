@@ -377,10 +377,52 @@ authenticated implementation patch for the separately enrolled review worker. Th
 pinned Manager candidate builder, confirms both Git identities, and sends only the repair diff to
 one tool-free Claude turn. A clear result requires current attempt authority and verified cleanup.
 See the [Factory task contract](../../plugins/factory/src/host/docs/fleet-task-contract.md#scheduled-manager-repair-workers)
-for host qualification and installed package requirements. Protected caller wiring, scheduled
-dispatch and genuine commissioning remain separate. This tooling has no workflow entry or default
-enablement. Review notes N04 through N06 remain pinned to the repair roadmap for role
-qualification and regression coverage before activation.
+for host qualification and installed package requirements.
+
+#### Dormant controller adapter
+
+`requestScheduledFleetRepair` in `dist/gh-manager/fleet-repair-controller.js` verifies both roles
+and returns `verified` with the private candidate, acknowledged task IDs, review identity and
+sealed input descriptor, or `hold` with a reason. The adapter has no GitHub write credential
+or workflow entry. Its protected caller must supply these inputs and dependencies.
+
+- Set `enabled` explicitly and supply `dryRun` separately. Load `config` from protected
+  operations configuration. It pins the caller repository and workflow path, the dedicated Factory
+  project and authenticated controller UID, the two Standard Claude role UIDs, hosts and slots, and
+  the existing repair approval target and ordered paths. The Factory service must independently
+  enforce the same approval and enrollment.
+- Supply `runContext` from GitHub's executing context (`eventName`, `repository`, `ref`, `sha`,
+  `runId`). Use an authenticated Actions run GET in `readRun` for that repository and ID,
+  with Actions read permission in the operations repository. GitHub's natural schedule has no
+  intended slot timestamp in its event payload. The adapter uses the verified run's UTC
+  `created_at`, which stays stable across attempts of that run. It checks the event, workflow,
+  repository, main ref and commit. The protected caller still owns the protected workflow and
+  tooling pins.
+- Pass the same-run sweep JSON and a disposable read-only source checkout with the original head
+  checked out and the approved base present. Use the target's read-only installation token for
+  `fetchFleetRepairState` in `readLive`. An exact needs-judgment route must survive both the
+  budgeted sweep and fresh GitHub reads, including after review. Only the approved target is
+  considered for repair.
+- Adapt the installed Factory client with `submitFleetTask` using `submit_manager_repair`,
+  `waitForFleetTask` with a bounded deadline, and authenticated `get` and `download` operations.
+  The adapter closes that connection. The same run gives the same message for an unchanged brief.
+  Factory owns no-duplicate admission across controller retries. The review request carries the
+  candidate and authenticated implementation artifact identity. The service alone seals the patch
+  into the review task's input. Keep the task bindings and descriptors private.
+
+The reusable workflow still needs a separately disabled-by-default repair path with protected
+workflow and tooling checkouts. When enabled, reserve only the exact admitted needs-judgment
+PR from the ordinary write-capable session for that run, including when repair is held. Preserve
+the existing triage and collaborator paths. Carry same-run private evidence to a separate protected
+apply job. Re-establish the approval and authenticated role and sealed input bindings there.
+Mint a target-only contents-write installation token at that boundary and pass it only to
+`applyFleetRepair`. Report applied only with fresh candidate-head confirmation and the exact
+independent receipts. The private operations caller requires its own exact review.
+
+Keep activation held pending N04 transitive ownership and pinned package qualification,
+N05 empty-patch disposition coverage, and N06 lease expiry and cancellation regressions.
+Qualify the dedicated least-privilege accounts and their provider, UID, source and private receipt
+bindings before a genuine eligible scheduled owner repair under normal branch checks.
 
 ## Audit trail
 

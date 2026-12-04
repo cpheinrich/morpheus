@@ -9,6 +9,8 @@ import {
   verifyFleetRepair, type GuardedFleetRepair, type RepairCandidate, type RepairFleetClient, type RepairRequest, type RepairSubmission,
 } from "../src/gh-manager/fleet-repair.js";
 import { buildRepairReviewEvidence } from "../src/gh-manager/fleet-repair-git.js";
+import { requestScheduledFleetRepair } from "../src/gh-manager/fleet-repair-controller.js";
+import type { LiveRepairState } from "../src/gh-manager/fleet-repair.js";
 
 const scheduledAt = "2026-12-02T12:00:00Z";
 const date = { GIT_AUTHOR_DATE: scheduledAt, GIT_COMMITTER_DATE: scheduledAt };
@@ -162,6 +164,263 @@ function gitState({ checkout, origin }: Pick<ReturnType<typeof setup>, "checkout
     objects: git(checkout, "count-objects", "-v"), origin: git(origin, "show-ref"),
   };
 }
+
+type ControllerInput = Parameters<typeof requestScheduledFleetRepair>[0];
+type ControllerDeps = Parameters<typeof requestScheduledFleetRepair>[1];
+type ControllerClient = Awaited<ReturnType<ControllerDeps["connect"]>>;
+type RoleBody = Parameters<ControllerClient["submit"]>[0];
+type TaskScope = Parameters<ControllerClient["wait"]>[0];
+
+function controllerFixture() {
+  const fixture = setup();
+  const { request, checkout, patch } = fixture;
+  const { target, allowedPaths, runId } = request;
+  const { repo, pr, ownerId, head, headRef, base, baseSha } = target;
+  const callerRepository = "example/operations";
+  const callerWorkflow = ".github/workflows/manager.yml";
+  const project = "example-repair";
+  const controllerUid = "manager-controller";
+  const implementation = { uid: "implementer", hostId: "mac-a", slotId: "slot-a", provider: "claude" };
+  const reviewer = { uid: "reviewer", hostId: "mac-b", slotId: "slot-b", provider: "claude" };
+  const config = { project, controllerUid, approval: { target: { ...target }, allowedPaths: [...allowedPaths] },
+    implementation, review: reviewer, callerRepository, callerWorkflow };
+  const caller = { eventName: "schedule", repository: callerRepository, ref: "refs/heads/main", sha: "a".repeat(40), runId };
+  const run = {
+    id: Number(runId), event: "schedule", path: callerWorkflow, head_branch: "main", head_sha: caller.sha, created_at: scheduledAt,
+    repository: { full_name: callerRepository }, head_repository: { full_name: callerRepository },
+  };
+  const sweep = { repo, routed: [{ number: pr, headSha: head, route: "session", reason: "needs-judgment" }] };
+  const input = { checkout, enabled: true, dryRun: false, config, runContext: caller, sweep } satisfies ControllerInput;
+  const live: LiveRepairState = { open: true, baseSha, policy: git(checkout, "show", `${baseSha}:.github/morpheus-gh-manager.json`), facts: {
+    number: pr, title: "Owner change", author: "owner", authorId: ownerId, authorAssociation: "OWNER",
+    headRepository: repo, baseRepository: repo, baseRef: base, headRefName: headRef, headSha: head,
+    isDraft: false, isCrossRepository: false, autoMerge: false, mergeable: "MERGEABLE", checks: [], labels: [],
+    createdAt: "2026-11-20T12:00:00Z", headCommittedAt: "2026-11-20T12:00:00Z",
+  } };
+  const contextId = hash(Buffer.from(`${controllerUid}\0${project}`));
+  const makeRole = (body: RoleBody) => controllerRole(fixture, body, { project, contextId, implementation, reviewer, patch });
+  const roles = new Map<string, ReturnType<typeof makeRole>>();
+  const submit = vi.fn(async (body: RoleBody) => {
+    let role = roles.get(body.messageId);
+    if (!role) {
+      role = makeRole(body);
+      roles.set(body.messageId, role);
+    }
+    return structuredClone({ task: role.snapshot.task });
+  });
+  const find = (scope: TaskScope) => [...roles.values()].find(role => role.snapshot.task.id === scope.taskId && scope.rootId === project);
+  const wait = vi.fn(async (scope: TaskScope): Promise<unknown> => structuredClone(find(scope)?.snapshot));
+  const call = vi.fn(async (op: "get" | "download", scope: TaskScope) => {
+    const role = find(scope);
+    return structuredClone(op === "get" ? role?.snapshot : role?.file);
+  });
+  const close = vi.fn(async () => {});
+  const readLive = vi.fn(async (): Promise<LiveRepairState | undefined> => structuredClone(live));
+  const readRun = vi.fn(async (): Promise<unknown> => structuredClone(run));
+  const connect = vi.fn(async () => ({ uid: controllerUid, submit, wait, call, close }));
+  const deps = { readRun, readLive, connect, now: () => new Date(scheduledAt) };
+  return { fixture, input, config, caller, run, sweep, live, deps, submit, wait, call, close, find, roles,
+    execute: () => requestScheduledFleetRepair(input, deps) };
+}
+
+function controllerRole(fixture: ReturnType<typeof setup>, body: RoleBody, options: {
+  project: string; contextId: string; implementation: { uid: string; hostId: string; slotId: string; provider: string };
+  reviewer: { uid: string; hostId: string; slotId: string; provider: string }; patch: Buffer;
+}) {
+  const { request } = fixture;
+  const { head: revision, ...target } = request.target;
+  const { project, contextId, patch } = options;
+  const reviewing = body.profile === "manager-repair-review-v1";
+  const { provider, ...worker } = reviewing ? options.reviewer : options.implementation;
+  const result = reviewing ? review(JSON.parse(body.text).candidate as RepairCandidate)
+    : fleetResult(10, repairImplementationBrief(request), revision, patchName, patch);
+  const { task, receipt } = result.snapshot;
+  const type = reviewing ? "application/json" : "text/x-diff";
+  task.result.artifacts[0]!.type = type;
+  result.file.artifact.type = type;
+  const source = { project, revision, checkout: "git", profile: receipt.profile, ...target,
+    allowedPaths: request.allowedPaths, runId: request.runId, scheduledAt: request.scheduledAt };
+  const selection = { provider, gateway: "standard", model: "synthetic" };
+  const { hostId, slotId } = worker;
+  const lastAttempt = { ...task.lastAttempt, hostId, slotId };
+  const inputs = reviewing ? [{
+    name: patchName, type: "text/x-diff", size: patch.length, sha256: hash(patch), generation: "555",
+    objectName: `factory-inputs/${contextId}/${project}/${body.messageId}/repair.patch`,
+  }] : undefined;
+  const snapshot = { task: { ...task, source, contextId, selection, inputs, lastAttempt, repairWorker: worker, eligibleSlots: [slotId] },
+    receipt: { ...receipt, source, selection, hostId, slotId } };
+  return { snapshot, file: result.file };
+}
+
+describe("dormant scheduled repair controller", () => {
+  it("binds the run and both acknowledged roles, then verifies the same sealed patch on replay", async () => {
+    const f = controllerFixture();
+    const before = gitState(f.fixture);
+    const result = await f.execute();
+    expect(result.status).toBe("verified");
+    if (result.status !== "verified") throw new Error(result.reason);
+    const { admission, candidate, sealedPatch } = result;
+    const { request, checkout, patch } = f.fixture;
+    expect(admission.request).toEqual(request);
+    const rebuilt = buildRepairReviewEvidence(checkout, request, patch);
+    if ("hold" in rebuilt) throw new Error(rebuilt.hold);
+    expect({ tree: candidate.tree, head: candidate.head }).toEqual({ tree: rebuilt.tree, head: rebuilt.head });
+    expect(sealedPatch).toMatchObject({ name: patchName, generation: "555", sha256: hash(patch), size: patch.length });
+    const texts = [repairImplementationBrief(request), repairReviewBrief(candidate)];
+    const profiles = ["manager-repair-implementation-v1", "manager-repair-review-v1"];
+    expect(f.submit.mock.calls.map(([body]) => body)).toEqual(texts.map((text, index) => ({
+      project: f.config.project, rootId: f.config.project, text, messageId: repairMessageId(text), revision: request.target.head,
+      profile: profiles[index],
+    })));
+    const rootId = f.config.project;
+    const implementationScope = { rootId, taskId: id(10) };
+    const reviewScope = { rootId, taskId: id(20) };
+    expect(f.wait.mock.calls).toEqual([[implementationScope], [reviewScope]]);
+    expect(f.call.mock.calls).toEqual([
+      ["get", implementationScope], ["download", { ...implementationScope, name: patchName }],
+      ["get", implementationScope], ["download", { ...implementationScope, name: patchName }],
+      ["get", reviewScope], ["download", { ...reviewScope, name: reviewName }],
+    ]);
+    expect(f.deps.readRun).toHaveBeenCalledExactlyOnceWith(f.config.callerRepository, request.runId);
+    expect(f.deps.readLive.mock.calls).toHaveLength(3);
+    expect(await f.execute()).toEqual(result);
+    expect(f.roles.size).toBe(2);
+    expect(f.submit.mock.calls.slice(2)).toEqual(f.submit.mock.calls.slice(0, 2));
+    expect(f.close.mock.calls).toEqual([[], []]);
+    expect(gitState(f.fixture)).toEqual(before);
+  });
+
+  it.each([{ enabled: false }, { dryRun: true }])("holds without reads, submissions or writes for %o", async flags => {
+    const f = controllerFixture();
+    const before = gitState(f.fixture);
+    expect(await requestScheduledFleetRepair({ ...f.input, ...flags }, f.deps)).toEqual({ status: "hold", reason: "disabled" });
+    expect(f.deps.readRun.mock.calls).toEqual([]);
+    expect(f.deps.connect.mock.calls).toEqual([]);
+    expect(gitState(f.fixture)).toEqual(before);
+  });
+
+  it.each([
+    { route: "skip", reason: "session-budget" }, { route: "session", reason: "triage", fleet: "triage" },
+    { route: "merge", reason: "reviewed-and-green" }, { route: "session", reason: "confirm-before-merge" },
+    { headSha: "b".repeat(40) }, { number: 32 },
+  ])("leaves ordinary Manager routes alone for %o", async change => {
+    const f = controllerFixture();
+    Object.assign(f.sweep.routed[0]!, change);
+    const before = structuredClone(f.sweep);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "outside-route" });
+    expect(f.sweep).toEqual(before);
+    expect(f.deps.connect.mock.calls).toEqual([]);
+  });
+
+  it.each([
+    { id: 124 }, { event: "workflow_dispatch" }, { head_branch: "feature" }, { head_sha: "b".repeat(40) },
+    { created_at: "2026-12-02T12:00:00-05:00" }, { path: ".github/workflows/another.yml" },
+    { head_repository: { full_name: "example/fork" } },
+  ])("denies a switched or missing authenticated schedule fact %o", async change => {
+    const f = controllerFixture();
+    Object.assign(f.run, change);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "outside-schedule" });
+    expect(f.deps.readLive.mock.calls).toEqual([]);
+    expect(f.deps.connect.mock.calls).toEqual([]);
+  });
+
+  it.each([
+    { authorId: 10, authorAssociation: "COLLABORATOR", authorPermission: "write" },
+    { headRepository: "other/product", isCrossRepository: true }, { baseRepository: "other/product" },
+    { headRefName: "other-owner-change" }, { number: 32 }, { headSha: "c".repeat(40) },
+  ])("holds when fresh GitHub facts change approved scope %o", async change => {
+    const f = controllerFixture();
+    Object.assign(f.live.facts, change);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "stale-pr" });
+    expect(f.deps.connect.mock.calls).toEqual([]);
+  });
+
+  it("holds on an unauthenticated controller, a moved base and stale local checkout", async () => {
+    const f = controllerFixture();
+    const client = await f.deps.connect();
+    f.deps.connect.mockResolvedValueOnce({ ...client, uid: "other-controller" });
+    expect(await f.execute()).toEqual({ status: "hold", reason: "controller-mismatch" });
+    expect(f.close.mock.calls).toEqual([[]]);
+    f.live.baseSha = "c".repeat(40);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "stale-pr" });
+    git(f.fixture.checkout, "switch", "--detach", f.fixture.request.target.baseSha);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "stale-checkout" });
+    expect(f.submit.mock.calls).toEqual([]);
+  });
+
+  it.each([
+    ["pending", { pending: true }, "pending"],
+    ["cancelled", { state: "TASK_STATE_CANCELED" }, "cancelled"],
+    ["cancel requested", { cancelRequestedAt: 123 }, "cancelled"],
+    ["failed", { state: "TASK_STATE_FAILED" }, "task-not-completed"],
+    ["substituted", { id: id(99) }, "task-mismatch"],
+  ] as const)("does not advance after a %s implementation", async (_case, change, reason) => {
+    const f = controllerFixture();
+    f.wait.mockImplementationOnce(async scope => ({ ...change, task: { ...f.find(scope)?.snapshot.task, ...change } }));
+    expect(await f.execute()).toEqual({ status: "hold", reason });
+    expect(f.submit.mock.calls).toHaveLength(1);
+    expect(f.call.mock.calls).toEqual([]);
+  });
+
+  it.each(["attempt", "termination", "role", "provider", "source"] as const)("holds before review without implementation %s proof", async missing => {
+    const f = controllerFixture();
+    f.call.mockImplementationOnce(async (_op, scope) => {
+      const snapshot = structuredClone(f.find(scope)!.snapshot);
+      if (missing === "attempt") snapshot.task.lastAttempt.hostId = "another-host";
+      if (missing === "termination") snapshot.receipt.terminationVerified = false;
+      if (missing === "role") snapshot.task.repairWorker.uid = "another-uid";
+      if (missing === "provider") snapshot.task.selection.provider = "codex";
+      if (missing === "source") snapshot.task.source.allowedPaths = ["src/other.txt"];
+      return snapshot;
+    });
+    expect(await f.execute()).toEqual({ status: "hold", reason: "implementation-unverified" });
+    expect(f.submit.mock.calls).toHaveLength(1);
+  });
+
+  it.each(["generation", "digest", "slot", "session", "verdict"] as const)("holds when independent review changes %s evidence", async modified => {
+    const f = controllerFixture();
+    const originalCall = f.call.getMockImplementation()!;
+    f.call.mockImplementation(async (op, scope) => {
+      if (op !== "get" || scope.taskId !== id(20)) return originalCall(op, scope);
+      const snapshot = structuredClone(f.find(scope)!.snapshot);
+      if (modified === "generation") snapshot.task.inputs![0]!.generation = "556";
+      if (modified === "digest") snapshot.task.inputs![0]!.sha256 = "b".repeat(64);
+      if (modified === "slot") snapshot.task.lastAttempt.slotId = f.config.implementation.slotId;
+      if (modified === "session") snapshot.receipt.sessionId = id(13);
+      if (modified === "verdict") snapshot.receipt.terminationVerified = false;
+      return snapshot;
+    });
+    const reason = modified === "session" ? "non-independent-review" : "review-unverified";
+    expect(await f.execute()).toEqual({ status: "hold", reason });
+    expect(f.submit.mock.calls).toHaveLength(2);
+  });
+
+  it("holds a moved head between roles or after both receipts", async () => {
+    const f = controllerFixture();
+    const stale = { ...f.live, facts: { ...f.live.facts, headSha: "d".repeat(40) } };
+    f.deps.readLive.mockResolvedValueOnce(f.live).mockResolvedValueOnce(stale);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "stale-pr" });
+    expect(f.submit.mock.calls).toHaveLength(1);
+    f.submit.mockClear();
+    f.deps.readLive.mockResolvedValueOnce(f.live).mockResolvedValueOnce(f.live).mockResolvedValueOnce(stale);
+    expect(await f.execute()).toEqual({ status: "hold", reason: "stale-pr" });
+    expect(f.submit.mock.calls).toHaveLength(2);
+  });
+
+  it("holds if the caller is cancelled during the final live read", async () => {
+    const f = controllerFixture();
+    const abort = new AbortController();
+    f.deps.readLive.mockResolvedValueOnce(f.live).mockResolvedValueOnce(f.live).mockImplementationOnce(async () => {
+      abort.abort();
+      return f.live;
+    });
+    expect(await requestScheduledFleetRepair({ ...f.input, signal: abort.signal }, f.deps)).toEqual({
+      status: "hold", reason: "cancelled",
+    });
+    expect(f.wait.mock.calls.map(([scope]) => scope.taskId)).toEqual([id(10), id(20)]);
+    expect(f.close.mock.calls).toEqual([[]]);
+  });
+});
 
 async function applyFixture() {
   const fixture = setup();

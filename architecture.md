@@ -1687,7 +1687,11 @@ the verified Git object and rereads live eligibility, base and policy before tar
 same-repository feature ref. Git checks the lease for the exact original head atomically.
 One read of that ref after the push attempt establishes the observed head. The base and policy
 checks are snapshots and the protected GitHub path retains normal exact-head review and required
-CI. The writer ships without protected caller or scheduler wiring.
+CI. The dormant controller adapter uses the same Manager sweep and fresh PR reads to
+admit one exact owner PR from protected configuration. It binds canonical briefs to
+an authenticated GitHub schedule run and verifies both Factory acknowledgements,
+the enrolled roles and the sealed patch manifest before returning verified evidence.
+The workflow binding and guarded write run separately from this adapter.
 The separate Morpheus-only Security import review workflow reuses the Manager's private caller
 and model credential, but gives its reviewer a read-only repository token. It accepts only a
 Security App-attested import candidate, records a separate App-owned result for the exact head,

@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { type GitRepairHold } from "./fleet-repair-git.js";
-declare const Request: z.ZodObject<{
-    runId: z.ZodString;
-    scheduledAt: z.ZodISODateTime;
+import { fetchFleetRepairState } from "./github.js";
+export declare const RepairRunId: z.ZodString;
+export declare const RepairApproval: z.ZodObject<{
     target: z.ZodObject<{
         repo: z.ZodString;
         ownerId: z.ZodNumber;
@@ -13,6 +13,20 @@ declare const Request: z.ZodObject<{
         head: z.ZodString;
     }, z.core.$strict>;
     allowedPaths: z.ZodArray<z.ZodString>;
+}, z.core.$strict>;
+declare const Request: z.ZodObject<{
+    target: z.ZodObject<{
+        repo: z.ZodString;
+        ownerId: z.ZodNumber;
+        pr: z.ZodNumber;
+        base: z.ZodLiteral<"main">;
+        baseSha: z.ZodString;
+        headRef: z.ZodString;
+        head: z.ZodString;
+    }, z.core.$strict>;
+    allowedPaths: z.ZodArray<z.ZodString>;
+    runId: z.ZodString;
+    scheduledAt: z.ZodISODateTime;
 }, z.core.$strict>;
 export type RepairRequest = z.infer<typeof Request>;
 export declare function repairImplementationBrief(request: RepairRequest): string;
@@ -41,7 +55,7 @@ declare const Artifact: z.ZodObject<{
     generation: z.ZodString;
     sha256: z.ZodString;
 }, z.core.$strict>;
-interface ResultIdentity extends RepairSubmission {
+export interface ResultIdentity extends RepairSubmission {
     attemptId: string;
     admissionId: string;
     sessionId: string;
@@ -63,6 +77,21 @@ export interface PrepareFleetRepair {
     implementation: RepairSubmission;
 }
 type HoldReason = GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" | "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear" | "outside-admission" | "live-state-unavailable" | "policy-changed";
+export declare function protectedRepairSource(request: RepairRequest, project: string, kind: "implementation" | "review"): {
+    runId: string;
+    scheduledAt: string;
+    allowedPaths: string[];
+    repo: string;
+    ownerId: number;
+    pr: number;
+    base: "main";
+    baseSha: string;
+    headRef: string;
+    project: string;
+    revision: string;
+    checkout: string;
+    profile: "manager-repair-implementation-v1" | "manager-repair-review-v1";
+};
 export declare function prepareFleetRepair(input: PrepareFleetRepair, client: RepairFleetClient): Promise<{
     readonly status: "hold";
     readonly reason: HoldReason;
@@ -90,6 +119,8 @@ export interface GuardedFleetRepair {
     /** Installation token for this admitted sandbox, supplied by the protected caller. */
     token: string;
 }
+export type LiveRepairState = NonNullable<ReturnType<typeof fetchFleetRepairState>>;
+export declare function fleetRepairLiveHold(request: RepairRequest, live: LiveRepairState | undefined, now: Date, basePolicy?: string): HoldReason | undefined;
 /** Reconstruct, independently verify and attempt one exact-head update in the same process. */
 export declare function applyFleetRepair(input: GuardedFleetRepair, prepared: RepairCandidate, client: RepairFleetClient): Promise<{
     readonly status: "hold";
