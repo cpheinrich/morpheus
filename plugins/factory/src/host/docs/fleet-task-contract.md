@@ -81,12 +81,20 @@ the task. Interrupted cleanup keeps the attempt held through the existing lease 
 
 For the review role, set `fleetManagerRepair.candidateKit` in the protected worker file
 to the absolute canonical path of the operator-installed, pinned Morpheus package.
-The installation must include `package.json`, the compiled `dist` tree and the resolved
-production dependencies in `node_modules`. The package, its dependency links and their
-targets must remain under operator control. Qualification imports
-`dist/gh-manager/fleet-repair-git.js` from that installation and requires its
-`buildRepairReviewEvidence` export. It advertises the review profile and private-input
-capability only after qualification.
+Use a Node release with synchronous module resolution hooks, such as Node 22.15 or later
+in the 22.x line. Install the pinned `package.json`, compiled `dist` tree and resolved
+production dependencies together. The builder's compiled files and reachable dependency
+packages must be root-owned with protected parent directories and no write access for the
+executor account. A self-contained pnpm `node_modules/.pnpm` layout is supported. Each
+dependency link must resolve entirely within the kit. Missing targets, link loops, and
+unsupported file types fail qualification.
+
+The executor verifies this inventory before it loads `dist/gh-manager/fleet-repair-git.js`
+and checks Node's import resolutions against the inventory. The review profile and
+private-input capability are advertised only after qualification succeeds. Before enrolling
+a host, the operator must verify the release pin and qualify the actual installation as the
+dedicated macOS executor, using its approved Node, sandbox, mirror and Standard Claude route.
+Synthetic fixtures cover the package checks and settlement behavior.
 
 The review attempt reads one sealed `repair.patch` through the supervisor. The executor
 checks its manifest generation and the authenticated implementation artifact's byte
