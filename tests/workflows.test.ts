@@ -2512,7 +2512,7 @@ describe("ios-testflight-upload action", () => {
     expect(tooling?.run).toContain("shasum -a 256 --check");
     expect(tooling?.run).not.toContain("brew install asccli");
     expect(tooling?.run).not.toContain("--build-from-source");
-    expect(tooling?.run).toContain("brew install getsentry/tools/sentry-cli");
+    expect(tooling?.run).not.toContain("brew install getsentry/tools/sentry-cli");
   });
 
   it("archives unsigned, and can never mint an Apple certificate", async () => {
