@@ -62,7 +62,7 @@ export interface PrepareFleetRepair {
     current: RepairRequest["target"] | undefined;
     implementation: RepairSubmission;
 }
-type HoldReason = GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" | "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear";
+type HoldReason = GitRepairHold | "invalid-request" | "stale-pr" | "implementation-unverified" | "candidate-changed" | "review-unverified" | "non-independent-review" | "review-not-clear" | "outside-admission" | "live-state-unavailable" | "policy-changed";
 export declare function prepareFleetRepair(input: PrepareFleetRepair, client: RepairFleetClient): Promise<{
     readonly status: "hold";
     readonly reason: HoldReason;
@@ -77,5 +77,50 @@ export declare function verifyFleetRepair(input: PrepareFleetRepair, prepared: R
     readonly status: "verified";
     readonly candidate: RepairCandidate;
     readonly review: ResultIdentity;
+}>;
+export interface GuardedFleetRepair {
+    checkout: string;
+    /** Controller-owned sandbox admission and acknowledged tasks from the protected submission path. */
+    admission: {
+        project: string;
+        request: RepairRequest;
+        implementation: RepairSubmission;
+        review: RepairSubmission;
+    };
+    /** Installation token for this admitted sandbox, supplied by the protected caller. */
+    token: string;
+}
+/** Reconstruct, independently verify and attempt one exact-head update in the same process. */
+export declare function applyFleetRepair(input: GuardedFleetRepair, prepared: RepairCandidate, client: RepairFleetClient): Promise<{
+    readonly status: "hold";
+    readonly reason: HoldReason;
+} | {
+    candidate: RepairCandidate;
+    candidateSha256: string;
+    review: ResultIdentity;
+    status: "hold";
+    reason: "candidate-changed";
+    observedHead?: undefined;
+} | {
+    candidate: RepairCandidate;
+    candidateSha256: string;
+    review: ResultIdentity;
+    status: "hold";
+    reason: "head-changed";
+    observedHead: string | null;
+} | {
+    candidate: RepairCandidate;
+    candidateSha256: string;
+    review: ResultIdentity;
+    status: "applied";
+    observedHead: string;
+    reason?: undefined;
+} | {
+    candidate: RepairCandidate;
+    candidateSha256: string;
+    review: ResultIdentity;
+    status: "hold";
+    reason: "update-unconfirmed";
+    observedHead: string | null;
 }>;
 export {};

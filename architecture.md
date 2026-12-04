@@ -1682,9 +1682,12 @@ before sending a bounded repair diff to one tool-free Standard Claude turn. Trus
 clear artifact only for the verified session and a live attempt with verified termination.
 Before apply it reconstructs the same candidate and checks an independent clear review from
 authenticated Factory task, termination and artifact reads. Both results bind to the scheduled
-admission, target, original head, base, patch digest and candidate. Live eligibility, the expected
-head update and required CI remain with the existing protected GitHub path. Candidate tooling
-ships without scheduler or apply wiring.
+admission, target, original head, base, patch digest and candidate. The guarded writer retains
+the verified Git object and rereads live eligibility, base and policy before targeting one
+same-repository feature ref. Git checks the lease for the exact original head atomically.
+One read of that ref after the push attempt establishes the observed head. The base and policy
+checks are snapshots and the protected GitHub path retains normal exact-head review and required
+CI. The writer ships without protected caller or scheduler wiring.
 The separate Morpheus-only Security import review workflow reuses the Manager's private caller
 and model credential, but gives its reviewer a read-only repository token. It accepts only a
 Security App-attested import candidate, records a separate App-owned result for the exact head,

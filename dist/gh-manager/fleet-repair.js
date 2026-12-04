@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { buildRepairCandidate } from "./fleet-repair-git.js";
-import { SAFE_REF } from "./sweep.js";
+import { buildRepairCandidate, openRepairCandidate } from "./fleet-repair-git.js";
+import { fetchFleetRepairState } from "./github.js";
+import { DORMANT_LABEL, INCOMPLETE_LABEL, NEEDS_HUMAN_LABEL, STALE_LABEL, parsePolicy } from "./policy.js";
+import { SAFE_REF, routePullRequest } from "./sweep.js";
 const Name = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const Sha = z.string().regex(/^[a-f0-9]{40}$/);
 const Digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -51,10 +53,11 @@ const Snapshot = z.object({
     }),
 });
 const hold = (reason) => ({ status: "hold", reason });
-function matchesTask(task, submission, brief, head) {
+function matchesTask(task, submission, brief, head, source) {
     return task.id === submission.taskId && task.contextId === submission.contextId &&
         task.source.project === submission.rootId && task.source.revision === head &&
-        task.brief.text === brief && task.brief.messageId === repairMessageId(brief);
+        task.brief.text === brief && task.brief.messageId === repairMessageId(brief) &&
+        (source === undefined || isDeepStrictEqual(task.source, source));
 }
 function matchesReceipt({ task, receipt }, profile) {
     const last = task.lastAttempt;
@@ -62,7 +65,7 @@ function matchesReceipt({ task, receipt }, profile) {
         receipt.slotId === last.slotId && task.eligibleSlots.includes(last.slotId) && receipt.profile === profile &&
         isDeepStrictEqual(receipt.source, task.source) && isDeepStrictEqual(receipt.selection, task.selection);
 }
-async function readResult(client, rawSubmission, brief, head, kind) {
+async function readResult(client, rawSubmission, brief, head, kind, expectedSource) {
     const submission = Submission.safeParse(rawSubmission).data;
     if (!submission)
         return undefined;
@@ -72,7 +75,7 @@ async function readResult(client, rawSubmission, brief, head, kind) {
     try {
         // Read provenance and bytes through authenticated Fleet operations, as in scheduled triage.
         const snapshot = Snapshot.safeParse(await client.call("get", scope)).data;
-        if (!snapshot || !matchesTask(snapshot.task, submission, brief, head) ||
+        if (!snapshot || !matchesTask(snapshot.task, submission, brief, head, expectedSource) ||
             !matchesReceipt(snapshot, `manager-repair-${kind}-v1`))
             return undefined;
         const [artifact] = snapshot.task.result.artifacts;
@@ -93,6 +96,20 @@ async function readResult(client, rawSubmission, brief, head, kind) {
     catch {
         return undefined;
     }
+}
+function protectedSource(request, project, kind) {
+    const { target: { head: revision, ...target }, allowedPaths, runId, scheduledAt } = request;
+    return { project, revision, checkout: "git", profile: `manager-repair-${kind}-v1`, ...target, runId, scheduledAt, allowedPaths };
+}
+async function openImplementation(checkout, request, submission, client, project) {
+    const implementation = await readResult(client, submission, repairImplementationBrief(request), request.target.head, "implementation", protectedSource(request, project, "implementation"));
+    if (!implementation)
+        return hold("implementation-unverified");
+    const store = openRepairCandidate(checkout, request, implementation.bytes, "/usr/bin/git");
+    if ("hold" in store)
+        return hold(store.hold);
+    const candidate = { request, ...store.candidate, implementation: implementation.identity };
+    return { status: "prepared", candidate, store };
 }
 export async function prepareFleetRepair(input, client) {
     const request = Request.safeParse(input.request).data;
@@ -119,14 +136,10 @@ function reviewClears(bytes, candidate) {
         return false;
     }
 }
-export async function verifyFleetRepair(input, prepared, reviewTask, client) {
-    const result = await prepareFleetRepair(input, client);
-    if (result.status === "hold")
-        return result;
-    const { candidate } = result;
+async function verifyCandidate(candidate, prepared, reviewTask, client, project) {
     if (!isDeepStrictEqual(prepared, candidate))
         return hold("candidate-changed");
-    const review = await readResult(client, reviewTask, repairReviewBrief(candidate), candidate.request.target.head, "review");
+    const review = await readResult(client, reviewTask, repairReviewBrief(candidate), candidate.request.target.head, "review", project ? protectedSource(candidate.request, project, "review") : undefined);
     if (!review)
         return hold("review-unverified");
     const invocationKeys = ["taskId", "admissionId", "attemptId", "sessionId"];
@@ -135,5 +148,68 @@ export async function verifyFleetRepair(input, prepared, reviewTask, client) {
     if (!reviewClears(review.bytes, candidate))
         return hold("review-not-clear");
     return { status: "verified", candidate, review: review.identity };
+}
+export async function verifyFleetRepair(input, prepared, reviewTask, client) {
+    const result = await prepareFleetRepair(input, client);
+    return result.status === "hold" ? result : verifyCandidate(result.candidate, prepared, reviewTask, client);
+}
+const protectedLabels = [NEEDS_HUMAN_LABEL, INCOMPLETE_LABEL, DORMANT_LABEL, STALE_LABEL];
+function matchesLiveTarget({ facts, open, baseSha }, target) {
+    return open === true && facts.isCrossRepository === false && facts.baseRepository === target.repo &&
+        isDeepStrictEqual(target, { repo: facts.headRepository, pr: facts.number, ownerId: facts.authorId,
+            base: facts.baseRef, baseSha, head: facts.headSha, headRef: facts.headRefName });
+}
+function liveRepairHold(request, token, basePolicy) {
+    const live = fetchFleetRepairState(request.target.repo, request.target.pr, token);
+    if (!live)
+        return "live-state-unavailable";
+    const { facts } = live;
+    if (!matchesLiveTarget(live, request.target))
+        return "stale-pr";
+    const policy = parsePolicy(live.policy);
+    if (!policy.enabled || !policy.actions.repair || !policy.actions.review || policy.maxSessionsPerRun === 0)
+        return "policy-disabled";
+    if (live.policy.trim() !== basePolicy)
+        return "policy-changed";
+    if (facts.isDraft !== false || facts.autoMerge || facts.mergeable === "UNKNOWN" ||
+        protectedLabels.some(label => facts.labels.includes(label)))
+        return "stale-pr";
+    const route = routePullRequest(facts, policy, new Date());
+    if (route.route !== "session" || route.reason !== "needs-judgment")
+        return "stale-pr";
+}
+/** Reconstruct, independently verify and attempt one exact-head update in the same process. */
+export async function applyFleetRepair(input, prepared, client) {
+    const { checkout, token } = input;
+    if (!input.admission)
+        return hold("outside-admission");
+    const { project, implementation, review, request: rawRequest } = input.admission;
+    const request = Request.safeParse(rawRequest).data;
+    if (!request)
+        return hold("invalid-request");
+    if (!Name.safeParse(project).success || implementation?.rootId !== project || review?.rootId !== project ||
+        request.target.headRef.toLowerCase() === request.target.base || typeof token !== "string" || !/^[A-Za-z0-9_-]+$/.test(token)) {
+        return hold("outside-admission");
+    }
+    const result = await openImplementation(checkout, request, implementation, client, project);
+    if (result.status === "hold")
+        return result;
+    const { store, candidate } = result;
+    try {
+        const verified = await verifyCandidate(candidate, prepared, review, client, project);
+        if (verified.status === "hold")
+            return verified;
+        const refused = liveRepairHold(request, token, store.basePolicy());
+        if (refused)
+            return hold(refused);
+        const write = store.write(token);
+        return { ...write, candidate, candidateSha256: repairCandidateDigest(candidate), review: verified.review };
+    }
+    catch {
+        return hold("live-state-unavailable");
+    }
+    finally {
+        store.close();
+    }
 }
 //# sourceMappingURL=fleet-repair.js.map

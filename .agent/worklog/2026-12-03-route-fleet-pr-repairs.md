@@ -6,6 +6,20 @@ tags: [engineering, devops, factory]
 
 # Prepare verification for scheduled Fleet PR repairs
 
+## Guarded writer milestone
+
+The dormant Manager apply entry point retains the independently verified candidate in the
+isolated Git store. It rereads the enrolled sandbox target, author authority, default branch
+and base, policy, PR eligibility and exact feature head. One lease-bound push can update only
+that feature ref to the verified single child. One read of the ref after the attempt records
+the candidate, original or other SHA, or an unavailable observation.
+
+Protected caller integration, exact-candidate independent review and genuine commissioning
+remain controller-owned. N04 (transitive kit qualification), N05 (empty-patch result coverage)
+and N06 (review expiration and cancellation regressions) stay on this claim before activation.
+
+## Candidate verification
+
 The first candidate reconstructs a repair from verified private patch bytes and checks a distinct
 independent review invocation for the same candidate. It reuses the existing Manager policy and
 leaves scheduled dispatch and apply disabled. The protected integration still needs trusted

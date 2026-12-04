@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  prepareFleetRepair, repairCandidateDigest, repairImplementationBrief, repairMessageId, repairReviewBrief,
-  verifyFleetRepair, type RepairCandidate, type RepairFleetClient, type RepairRequest, type RepairSubmission,
+  applyFleetRepair, prepareFleetRepair, repairCandidateDigest, repairImplementationBrief, repairMessageId, repairReviewBrief,
+  verifyFleetRepair, type GuardedFleetRepair, type RepairCandidate, type RepairFleetClient, type RepairRequest, type RepairSubmission,
 } from "../src/gh-manager/fleet-repair.js";
 import { buildRepairReviewEvidence } from "../src/gh-manager/fleet-repair-git.js";
 
@@ -17,8 +17,14 @@ const id = (n: number) => `abc00000-0000-4000-8000-${String(n).padStart(12, "0")
 const patchName = "repair.patch";
 const reviewName = "review.json";
 const temporary: string[] = [];
+const realExec = vi.hoisted(() => vi.importActual<typeof import("node:child_process")>("node:child_process"));
+vi.mock("node:child_process", async () => {
+  const actual = await realExec;
+  return { ...actual, execFileSync: vi.fn(actual.execFileSync) };
+});
 
 afterEach(() => {
+  vi.mocked(execFileSync).mockReset();
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
@@ -149,13 +155,213 @@ async function prepare(fixture: ReturnType<typeof setup>): Promise<RepairCandida
   return result.candidate;
 }
 
-function gitState({ checkout, origin }: ReturnType<typeof setup>) {
+function gitState({ checkout, origin }: Pick<ReturnType<typeof setup>, "checkout" | "origin">) {
   return {
     head: git(checkout, "rev-parse", "HEAD"), refs: git(checkout, "show-ref"),
     files: git(checkout, "status", "--porcelain"), index: git(checkout, "ls-files", "--stage"),
     objects: git(checkout, "count-objects", "-v"), origin: git(origin, "show-ref"),
   };
 }
+
+async function applyFixture() {
+  const fixture = setup();
+  const { request, implementation, origin, checkout } = fixture;
+  const { repo, pr, ownerId, headRef, head, baseSha } = request.target;
+  git(origin, "update-ref", "refs/heads/main", baseSha);
+  git(origin, "tag", "existing", baseSha);
+  git(origin, "symbolic-ref", "HEAD", "refs/heads/main");
+  const candidate = await prepare(fixture);
+  const verdict = review(candidate);
+  for (const result of [implementation, verdict]) {
+    const { head: revision, ...target } = request.target;
+    Object.assign(result.snapshot.task.source, {
+      revision, ...target, profile: result.snapshot.receipt.profile,
+      runId: request.runId, scheduledAt, allowedPaths: request.allowedPaths,
+    });
+  }
+  const input: GuardedFleetRepair = {
+    checkout, token: "synthetic_installation_token",
+    admission: { request, project: implementation.submission.rootId, implementation: implementation.submission, review: verdict.submission },
+  };
+  const pull = {
+    number: pr, title: "Owner change", state: "open", draft: false, created_at: "2026-11-20T12:00:00Z",
+    user: { id: ownerId, login: "owner" }, author_association: "OWNER",
+    head: { sha: head, ref: headRef, repo: { full_name: repo, id: 123 } },
+    base: { sha: baseSha, ref: "main", repo: { full_name: repo, id: 123 } },
+    labels: [] as { name: string }[], auto_merge: null as unknown, mergeable: true,
+  };
+  const repository = { id: 123, full_name: repo, default_branch: "main", archived: false, disabled: false };
+  const base = { ref: "refs/heads/main", object: { sha: baseSha, type: "commit" } };
+  const policyPath = `repos/${repo}/contents/.github/morpheus-gh-manager.json?ref=${baseSha}`;
+  const api = new Map<string, unknown>([
+    [`repos/${repo}`, repository], [`repos/${repo}/pulls/${pr}`, pull], [`repos/${repo}/git/ref/heads/main`, base],
+    [policyPath, git(checkout, "show", `${baseSha}:.github/morpheus-gh-manager.json`)],
+    [`repos/${repo}/commits/${head}`, { commit: { committer: { date: pull.created_at } }, author: null, parents: [] }],
+    [`repos/${repo}/commits/${head}/check-runs?per_page=100`, [[{ check_runs: [] }]]],
+    [`repos/${repo}/commits/${head}/status?per_page=100`, [[{ statuses: [] }]]],
+    [`repos/${repo}/issues/${pr}/comments?per_page=100`, [[]]],
+  ]);
+  return { ...fixture, input, candidate, verdict, pull, repository, base, api, policyPath };
+}
+
+type ApplyFixture = Awaited<ReturnType<typeof applyFixture>>;
+
+async function stubApply(fixture: ApplyFixture, options: {
+  beforePush?: () => void; loseResponse?: boolean; skipPush?: boolean; failReadback?: boolean;
+} = {}) {
+  const { execFileSync: realGit } = await realExec;
+  const url = `https://github.com/${fixture.request.target.repo}.git`;
+  const calls: string[][] = [];
+  const reads: string[] = [];
+  vi.mocked(execFileSync).mockImplementation((file, argv, config) => {
+    const args = argv as string[];
+    const env = (config as { env: NodeJS.ProcessEnv }).env;
+    if (file === "gh") {
+      expect(args.slice(0, 3)).toEqual(["api", "--hostname", "github.com"]);
+      expect(env["GH_TOKEN"]).toBe(fixture.input.token);
+      const path = args.at(-1)!;
+      reads.push(path);
+      const value = fixture.api.get(path);
+      if (value === undefined) throw new Error("synthetic unavailable GET");
+      return typeof value === "string" ? value : JSON.stringify(value);
+    }
+    if (!args.includes(url)) return realGit(file, args, config);
+    expect(file).toBe("/usr/bin/git");
+    expect(env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
+    expect(env["GIT_CONFIG_GLOBAL"]).toBe("/dev/null");
+    expect(env["GIT_CONFIG_KEY_0"]).toBe("http.https://github.com/.extraHeader");
+    expect(env["GIT_CONFIG_VALUE_0"]).toBe(`Authorization: Basic ${Buffer.from(`x-access-token:${fixture.input.token}`).toString("base64")}`);
+    expect(args.slice(2, 6)).toEqual(["-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false"]);
+    expect(args.join(" ")).not.toContain(fixture.input.token);
+    calls.push(args.slice(6));
+    if (args.includes("push")) {
+      options.beforePush?.();
+      if (options.skipPush) return Buffer.alloc(0);
+    }
+    if (options.failReadback && calls.length === 3) throw new Error("synthetic unavailable ref read");
+    const result = realGit(file, args.map(arg => arg === url ? fixture.origin : arg), config);
+    if (args.includes("push") && options.loseResponse) throw new Error("synthetic lost push response");
+    return result;
+  });
+  const { client } = transport(fixture.implementation, fixture.verdict);
+  return { calls, reads, apply: () => applyFleetRepair(fixture.input, fixture.candidate, client) };
+}
+
+describe("guarded scheduled Fleet apply", () => {
+  const ref = "refs/heads/owner-change";
+  const readRef = (fixture: ApplyFixture) => git(fixture.origin, "rev-parse", ref).trim();
+
+  it("writes only the verified child and holds a repeat even when the PR API still reports the old head", async () => {
+    const fixture = await applyFixture();
+    const { candidate, request, origin } = fixture;
+    const sibling = join(dirname(origin), "other-origin");
+    git(dirname(origin), "clone", "--bare", origin, sibling);
+    git(fixture.checkout, "remote", "set-url", "origin", sibling);
+    const before = gitState(fixture);
+    const siblingBefore = git(sibling, "show-ref");
+    const { apply, calls, reads } = await stubApply(fixture);
+    expect(await apply()).toMatchObject({
+      status: "applied", candidate, candidateSha256: repairCandidateDigest(candidate), observedHead: candidate.head,
+    });
+    const url = `https://github.com/${request.target.repo}.git`;
+    const read = ["ls-remote", "--exit-code", "--refs", "--", url, ref];
+    expect(calls).toEqual([read, ["push", "--no-verify", "--no-follow-tags",
+      `--force-with-lease=${ref}:${request.target.head}`, "--", url, `${candidate.head}:${ref}`], read]);
+    expect(reads.at(-1)).toBe(fixture.policyPath);
+    expect(git(origin, "rev-list", "--parents", "-n", "1", ref).trim()).toBe(`${candidate.head} ${request.target.head}`);
+    expect(git(origin, "rev-parse", `${ref}^{tree}`).trim()).toBe(candidate.tree);
+    expect(gitState(fixture)).toEqual({ ...before, origin: before.origin.replace(`${request.target.head} ${ref}`, `${candidate.head} ${ref}`) });
+    expect(git(sibling, "show-ref")).toBe(siblingBefore);
+    expect(await apply()).toMatchObject({ status: "hold", reason: "head-changed", observedHead: candidate.head });
+    expect(calls.slice(3)).toEqual([read]);
+  });
+
+  it.each(["advance", "reset", "delete"] as const)("never writes after a raced %s", async kind => {
+    const fixture = await applyFixture();
+    const { request, origin, checkout } = fixture;
+    const next = kind === "advance"
+      ? git(checkout, "commit-tree", `${request.target.head}^{tree}`, "-p", request.target.head, "-m", "Concurrent advance").trim()
+      : kind === "reset" ? request.target.baseSha : null;
+    let raced: ReturnType<typeof gitState> | undefined;
+    const { apply, calls } = await stubApply(fixture, { beforePush() {
+      if (kind === "advance") git(checkout, "push", origin, `${next}:${ref}`);
+      else if (next) git(origin, "update-ref", ref, next);
+      else git(origin, "update-ref", "-d", ref);
+      raced = gitState(fixture);
+    } });
+    expect(await apply()).toMatchObject({ status: "hold", reason: "update-unconfirmed", observedHead: next });
+    expect(gitState(fixture)).toEqual(raced);
+    expect(calls.map(args => args[0])).toEqual(["ls-remote", "push", "ls-remote"]);
+  });
+
+  it.each([
+    [{ loseResponse: true }, "applied", "candidate"],
+    [{ skipPush: true }, "hold", "original"],
+    [{ failReadback: true }, "hold", "unknown"],
+  ] as const)("reports the observed ref with transport behavior %j", async (options, status, observed) => {
+    const fixture = await applyFixture();
+    const old = fixture.request.target.head;
+    const { apply, calls } = await stubApply(fixture, options);
+    const result = await apply();
+    expect(result).toMatchObject({
+      status, observedHead: observed === "original" ? old : observed === "unknown" ? null : fixture.candidate.head,
+    });
+    if (status === "hold") expect(result).toMatchObject({ reason: "update-unconfirmed" });
+    expect(readRef(fixture)).toBe(observed === "original" ? old : fixture.candidate.head);
+    expect(calls.map(args => args[0])).toEqual(["ls-remote", "push", "ls-remote"]);
+  });
+
+  it.each<[string, string, (fixture: ApplyFixture) => void]>([
+    ["wrong sandbox", "outside-admission", f => { f.input.admission.project = "other"; }],
+    ["default ref destination", "outside-admission", f => { f.request.target.headRef = "main"; }],
+    ["another destination", "live-state-unavailable", f => { f.repository.full_name = "example/sibling"; }],
+    ["another repository ID under the same name", "live-state-unavailable", f => { f.repository.id++; }],
+    ["fork", "stale-pr", f => { f.pull.head.repo.full_name = "example/fork"; }],
+    ["another PR", "stale-pr", f => {
+      f.pull.number++;
+      f.api.set(`repos/${f.request.target.repo}/issues/${f.pull.number}/comments?per_page=100`, [[]]);
+    }],
+    ["different ref", "stale-pr", f => { f.pull.head.ref = "another-ref"; }],
+    ["changed default branch", "live-state-unavailable", f => { f.repository.default_branch = "trunk"; }],
+    ["changed base", "stale-pr", f => {
+      f.base.object.sha = f.pull.base.sha = f.request.target.head;
+      f.api.set(f.policyPath.replace(f.request.target.baseSha, f.base.object.sha), f.api.get(f.policyPath));
+    }],
+    ["disabled policy", "policy-disabled", f => { f.api.set(f.policyPath, '{"version":1,"actions":{"repair":false}}'); }],
+    ["changed policy", "policy-changed", f => { f.api.set(f.policyPath, '{"version":1,"protectedPaths":["src"]}'); }],
+    ["missing policy", "live-state-unavailable", f => { f.api.delete(f.policyPath); }],
+    ["different author ID", "stale-pr", f => { f.pull.user.id++; }],
+    ["revoked authority", "stale-pr", f => { f.pull.author_association = "NONE"; }],
+    ["draft", "stale-pr", f => { f.pull.draft = true; }],
+    ["queued merge", "stale-pr", f => { f.pull.auto_merge = {}; }],
+    ["missing auto-merge state", "live-state-unavailable", f => { f.pull.auto_merge = undefined; }],
+    ["hold label", "stale-pr", f => { f.pull.labels.push({ name: "manager:needs-human" }); }],
+    ["wrong original head", "stale-pr", f => {
+      const prefix = `repos/${f.request.target.repo}/commits/`;
+      for (const [path, data] of f.api) {
+        if (path.startsWith(prefix + f.request.target.head)) f.api.set(path.replace(f.request.target.head, f.request.target.baseSha), data);
+      }
+      f.pull.head.sha = f.request.target.baseSha;
+    }],
+    ["wrong proposed parent", "candidate-changed", f => {
+      f.candidate.head = git(f.checkout, "commit-tree", `${f.request.target.head}^{tree}`, "-p", f.request.target.baseSha, "-m", "Wrong parent").trim();
+    }],
+    ["wrong proposed tree", "candidate-changed", f => { f.candidate.tree = "d".repeat(40); }],
+    ["wrong implementation receipt", "implementation-unverified", f => { f.implementation.snapshot.receipt.profile = "other"; }],
+    ["wrong review receipt", "review-unverified", f => { f.verdict.snapshot.receipt.sessionId = "invalid"; }],
+    ["wrong protected receipt scope", "review-unverified", f => { Object.assign(f.verdict.snapshot.task.source, { ownerId: 10 }); }],
+    ["wrong review digest", "review-not-clear", f => { f.verdict.file = review(f.candidate, "f".repeat(64)).file;
+      f.verdict.snapshot.task.result.artifacts = [f.verdict.file.artifact]; }],
+  ])("holds for %s with no Git transport or ref changes", async (_case, reason, change) => {
+    const fixture = await applyFixture();
+    change(fixture);
+    const before = gitState(fixture);
+    const { apply, calls } = await stubApply(fixture);
+    expect(await apply()).toEqual({ status: "hold", reason });
+    expect(calls).toEqual([]);
+    expect(gitState(fixture)).toEqual(before);
+  });
+});
 
 describe("scheduled Fleet repair verification", () => {
   it("reconstructs review evidence from the same deterministic candidate and only its repair delta", async () => {

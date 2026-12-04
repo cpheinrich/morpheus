@@ -316,7 +316,7 @@ the same repository basename isolated.
 
 ### Scheduled Fleet repair candidate tooling
 
-The pinned Manager tooling exposes `prepareFleetRepair` and `verifyFleetRepair` from
+The pinned Manager tooling exposes `prepareFleetRepair`, `verifyFleetRepair` and `applyFleetRepair` from
 `dist/gh-manager/fleet-repair.js`. The private caller must establish scheduled admission,
 the eligible same-repository owner's PR, a bounded set of exact repair paths, and the checked-out
 original head and base. Use GitHub's exact repository name, numeric author ID, PR number, head
@@ -350,17 +350,35 @@ policy rules. Protected or out-of-scope paths, symlinks or gitlinks in the repai
 conflicts, and PRs requiring candidate visual evidence hold. Review-required visual paths need
 an evaluated evidence route before they can use scheduled repair.
 
-The future protected apply must reconstruct and compare the exact candidate in its own disposable
-checkout, re-read GitHub eligibility and policy immediately before an expected-head branch
-update, and preserve the ordinary exact-head review record and required CI checks before merge.
+`applyFleetRepair` takes the protected controller's sandbox admission, acknowledged implementation
+and review tasks, installation token, and disposable checkout. It retains one reconstructed Git
+object through receipt verification and the write decision. The caller supplies admission from
+its protected configuration and authenticated acknowledgments. The candidate brief cannot supply
+the destination or credential. The tool checks both receipts against the exact enrolled project,
+run, repository, PR, owner ID, base, original head, branch and repair paths.
+
+Immediately before apply it rereads the canonical GitHub repository, default branch and base SHA,
+same-repository PR identity and numeric author authority, the Manager route and holds, and policy
+at that base. The policy must still match the one used to build the candidate. It also reads the
+exact remote branch. One Git push sends the verified single child to that fully qualified feature
+ref with an explicit lease for its original SHA. The head lease is atomic and also refuses a
+concurrent reset to an ancestor or a branch deletion. Base, policy and eligibility are live
+snapshots. Ordinary exact-head review and required CI remain in force.
+
+After any push attempt, the tool reads that same ref once and reports the SHA it observed.
+An observed candidate records success. An observed old or different SHA, or an unavailable read,
+holds. The tool issues no replay. Git uses the canonical HTTPS URL, disables hooks, redirects
+and ambient configuration, and passes credentials in the child environment.
+
 The private controller submits the candidate through the protected service. The service seals the
 authenticated implementation patch for the separately enrolled review worker. The worker runs the
 pinned Manager candidate builder, confirms both Git identities, and sends only the repair diff to
 one tool-free Claude turn. A clear result requires current attempt authority and verified cleanup.
 See the [Factory task contract](../../plugins/factory/src/host/docs/fleet-task-contract.md#scheduled-manager-repair-workers)
-for host qualification and installed package requirements. Scheduled dispatch, protected branch
-update and genuine commissioning remain separate. This tooling has no workflow entry or default
-enablement.
+for host qualification and installed package requirements. Protected caller wiring, scheduled
+dispatch and genuine commissioning remain separate. This tooling has no workflow entry or default
+enablement. Review notes N04 through N06 remain pinned to the repair roadmap for role
+qualification and regression coverage before activation.
 
 ## Audit trail
 
