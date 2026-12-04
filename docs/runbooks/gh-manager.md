@@ -353,9 +353,13 @@ an evaluated evidence route before they can use scheduled repair.
 The future protected apply must reconstruct and compare the exact candidate in its own disposable
 checkout, re-read GitHub eligibility and policy immediately before an expected-head branch
 update, and preserve the ordinary exact-head review record and required CI checks before merge.
-The private controller must carry the candidate and patch to review with authenticated, immutable
-inputs. Worker admission, private input transport, branch update and genuine scheduled
-commissioning are separate integration work. This tooling has no workflow entry or default
+The private controller submits the candidate through the protected service. The service seals the
+authenticated implementation patch for the separately enrolled review worker. The worker runs the
+pinned Manager candidate builder, confirms both Git identities, and sends only the repair diff to
+one tool-free Claude turn. A clear result requires current attempt authority and verified cleanup.
+See the [Factory task contract](../../plugins/factory/src/host/docs/fleet-task-contract.md#scheduled-manager-repair-workers)
+for host qualification and installed package requirements. Scheduled dispatch, protected branch
+update and genuine commissioning remain separate. This tooling has no workflow entry or default
 enablement.
 
 ## Audit trail

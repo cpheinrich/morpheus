@@ -15,11 +15,13 @@ const positive = z.number().int().positive();
 const target = z.strictObject({
   repo: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9._-]+$/).max(150),
   ownerId: positive, pr: positive, base: z.literal("main"), baseSha: sha,
-  headRef: z.string().regex(/^[A-Za-z0-9._/-]+$/), head: sha,
+  headRef: z.string().max(255).regex(/^[A-Za-z0-9._/-]+$/), head: sha,
 });
+const path = z.string().max(4096).regex(/^[A-Za-z0-9._/-]+$/).refine(value =>
+  value.split("/").every(part => part && ![".", "..", ".git"].includes(part.toLowerCase())));
 export const repairApproval = z.strictObject({
   target,
-  allowedPaths: z.array(z.string().max(4096).regex(/^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^\0\r\n]+$/)).min(1).max(100),
+  allowedPaths: z.array(path).min(1).max(100).refine(paths => new Set(paths).size === paths.length),
 });
 const request = z.strictObject({
   runId: z.string().regex(/^[1-9][0-9]{0,127}$/), scheduledAt: z.iso.datetime({ precision: 0 }), ...repairApproval.shape,
@@ -30,6 +32,11 @@ export const managerRepairEnrollment = z.strictObject({
 });
 
 const patch = "repair.patch";
+export const repairPatchName = patch;
+export const repairPatchType = "text/x-diff";
+export const repairReviewName = "review.json";
+export const repairReviewType = "application/json";
+export const clearReviewJson = candidateSha256 => JSON.stringify({ version: 1, verdict: "clear", candidateSha256 });
 const artifact = z.strictObject({
   name: z.literal(patch), objectName: z.string().max(600), type: z.string().regex(/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/).max(100),
   size: positive.max(8 * 1024 * 1024), generation: z.string().regex(/^[1-9][0-9]{0,31}$/), sha256: digest,
@@ -107,6 +114,8 @@ function implementationMatches(previous, claim, request, launch, scope) {
   return implementationReceiptMatches(task, receipt, claim, launch.repairWorker);
 }
 
+export const implementationPatchObject = ({ taskId, attemptId }) => `factory/${taskId}/${attemptId}/${patch}`;
+
 function implementationReceiptMatches(task, receipt, claim, worker) {
   const last = task.lastAttempt;
   return receipt?.taskId === task.id && receipt.state === task.state && receipt.launch === "session" &&
@@ -116,7 +125,7 @@ function implementationReceiptMatches(task, receipt, claim, worker) {
     receipt.hostId === last.hostId && receipt.slotId === last.slotId &&
     ["attemptId", "admissionId", "sessionId", "hostId", "slotId"].every(key => receipt[key] === claim[key]) &&
     isDeepStrictEqual(task.result?.artifacts, [claim.artifact]) &&
-    claim.artifact.objectName === `factory/${task.id}/${last.id}/${patch}`;
+    claim.artifact.objectName === implementationPatchObject(claim);
 }
 
 export async function stageRepairPatch({ previous, candidate, launch, scope, objects, beforeSeal }) {

@@ -15,12 +15,13 @@ const reviewLimit = 16 * 1024;
 
 const Target = z.strictObject({
   repo: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]*\/(?!\.{1,2}$)[a-zA-Z0-9._-]+$/).max(150),
-  ownerId: Positive, pr: Positive, base: z.literal("main"), baseSha: Sha, headRef: z.string().regex(SAFE_REF), head: Sha,
+  ownerId: Positive, pr: Positive, base: z.literal("main"), baseSha: Sha, headRef: z.string().max(255).regex(SAFE_REF), head: Sha,
 });
-const Path = z.string().max(4096).regex(/^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^\0\r\n]+$/);
+const Path = z.string().max(4096).regex(/^[A-Za-z0-9._/-]+$/).refine(value =>
+  value.split("/").every(part => part && ![".", "..", ".git"].includes(part.toLowerCase())));
 const Request = z.strictObject({
-  runId: Name, scheduledAt: z.iso.datetime({ precision: 0 }), target: Target,
-  allowedPaths: z.array(Path).min(1).max(100),
+  runId: z.string().regex(/^[1-9][0-9]{0,127}$/), scheduledAt: z.iso.datetime({ precision: 0 }), target: Target,
+  allowedPaths: z.array(Path).min(1).max(100).refine(paths => new Set(paths).size === paths.length),
 });
 export type RepairRequest = z.infer<typeof Request>;
 

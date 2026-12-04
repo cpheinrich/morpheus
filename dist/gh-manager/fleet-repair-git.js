@@ -8,7 +8,7 @@ const gitEnv = {
     PATH: process.env.PATH, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0",
 };
-const runGit = (cwd, args, env = gitEnv, input) => execFileSync("git", ["-C", cwd, ...args], {
+const runGit = (cwd, args, env = gitEnv, input, executable = "git") => execFileSync(executable, ["-C", cwd, ...args], {
     env, input, stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
 });
 const utf8 = (bytes) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -63,15 +63,15 @@ function buildCandidate(git, request, patch) {
         return { hold };
     return { tree, head: text(git, "commit-tree", tree, "-p", head, "-m", "Apply scheduled Manager repair") };
 }
-export function buildRepairCandidate(checkout, request, patch) {
+function withCandidate(checkout, request, patch, read, executable) {
     try {
-        const source = args => runGit(checkout, args);
+        const source = args => runGit(checkout, args, gitEnv, undefined, executable);
         if (text(source, "rev-parse", "--verify", "HEAD") !== request.target.head)
             return { hold: "stale-checkout" };
         const objects = text(source, "rev-parse", "--path-format=absolute", "--git-path", "objects");
         const scratch = mkdtempSync(join(tmpdir(), "morpheus-manager-repair-"));
         try {
-            runGit(scratch, ["init", "--bare", "--template=", "--object-format=sha1"]);
+            runGit(scratch, ["init", "--bare", "--template=", "--object-format=sha1"], gitEnv, undefined, executable);
             const env = {
                 ...gitEnv, GIT_OBJECT_DIRECTORY: join(scratch, "objects"), GIT_INDEX_FILE: join(scratch, "index"),
                 // Git's alternates syntax quotes each entry as a C string if it begins with a quote.
@@ -80,7 +80,9 @@ export function buildRepairCandidate(checkout, request, patch) {
                 GIT_AUTHOR_EMAIL: "manager@users.noreply.github.com", GIT_COMMITTER_EMAIL: "manager@users.noreply.github.com",
                 GIT_AUTHOR_DATE: request.scheduledAt, GIT_COMMITTER_DATE: request.scheduledAt,
             };
-            return buildCandidate((args, input) => runGit(scratch, args, env, input), request, patch);
+            const git = (args, input) => runGit(scratch, args, env, input, executable);
+            const candidate = buildCandidate(git, request, patch);
+            return "hold" in candidate ? candidate : read(git, candidate);
         }
         finally {
             rmSync(scratch, { recursive: true, force: true });
@@ -89,5 +91,17 @@ export function buildRepairCandidate(checkout, request, patch) {
     catch {
         return { hold: "git-unavailable" };
     }
+}
+export function buildRepairCandidate(checkout, request, patch) {
+    return withCandidate(checkout, request, patch, (_git, candidate) => candidate);
+}
+export function buildRepairReviewEvidence(checkout, request, patch) {
+    return withCandidate(checkout, request, patch, (git, candidate) => {
+        const diff = git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+            "--full-index", "--text", "--src-prefix=a/", "--dst-prefix=b/", request.target.head, candidate.head, "--"]);
+        if (diff.length > 48 * 1024 || diff.includes(0))
+            throw new Error("Unsupported Manager review diff");
+        return { ...candidate, diff: utf8(diff) };
+    }, "/usr/bin/git");
 }
 //# sourceMappingURL=fleet-repair-git.js.map

@@ -6,7 +6,7 @@ import { artifactCountFailure } from "./fleet-artifacts.mjs";
 import { pullRequestsInEvidence } from "./fleet-display.mjs";
 import { fleetDiagnostic, invocationReceipt, notLaunched } from "./fleet-receipt.mjs";
 import { leaseMs, legacyLeaseMs } from "./fleet-claims.mjs";
-import { implementationProfile } from "./fleet-manager-repair.mjs";
+import { repairProfile as repairProfiles, reviewProfile } from "./fleet-manager-repair.mjs";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const states = ["claiming", "preparing", "running", "waiting", "finishing"];
@@ -122,9 +122,11 @@ function finishIdentity(record) {
 // termination are the caller's responsibility. The runner never replays a spawn.
 export function createFleetRunner({ call, execute, prepare, recover = async () => false, cleanupInputs, journalPath, capacity = () => 1, quotaObservation, checkLaunchQuota, repairProfile }) {
   if (!isAbsolute(journalPath)) throw new Error("Factory runner journal path must be absolute.");
-  if (repairProfile !== undefined && repairProfile !== implementationProfile)
+  if (repairProfile !== undefined && !repairProfiles.safeParse(repairProfile).success)
     throw new Error("Factory runner does not support this repair profile.");
-  const capabilities = repairProfile ? { repairProfile } : cleanupInputs ? { privateInputs: true } : {};
+  const capabilities = repairProfile
+    ? { repairProfile, ...(repairProfile === reviewProfile && { privateInputs: true }) }
+    : cleanupInputs ? { privateInputs: true } : {};
   let busy = false;
   let stopping = false;
   let active;
@@ -176,7 +178,9 @@ export function createFleetRunner({ call, execute, prepare, recover = async () =
   }
 
   async function finish(record, outcome, result, cleanupVerified, invocation) {
-    if (cleanupVerified && invocation) {
+    // A restarted review cannot re-establish the exact sealed-input proof.
+    const clearReview = outcome === "TASK_STATE_COMPLETED" && invocation?.profile === reviewProfile;
+    if (cleanupVerified && invocation && !clearReview) {
       // A process can die after the receipt is ready but before Firestore commits.
       const next = { ...record, phase: "finishing", settlement: { outcome, result, invocation } };
       await writeJournal(journalPath, next);

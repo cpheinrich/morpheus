@@ -8,8 +8,9 @@ import { isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { downloadTaskInputs } from "./fleet-inputs.mjs";
 import { managerProfile } from "./fleet-manager-triage.mjs";
-import { implementationProfile } from "./fleet-manager-repair.mjs";
-import { assertRepairRoute, repairComparisonRef, repairPatchName, repairPatchType, repairWorkerConfig } from "./fleet-repair-worker.mjs";
+import { clearReviewJson, repairPatchName, repairPatchType, repairReviewName, repairReviewType, reviewProfile,
+  independentRepairInvocation } from "./fleet-manager-repair.mjs";
+import { assertRepairRoute, repairComparisonRef, repairWorkerConfig } from "./fleet-repair-worker.mjs";
 
 const maxLine = 12 * 1024 * 1024;
 const noLaunch = (admissionId) => ({ terminationVerified: true, invocation: notLaunched(admissionId), result: { outcome: "failed", summary: "Studio did not start the worker." } });
@@ -44,8 +45,10 @@ async function readExecution(stdout, stop) {
 async function publish(call, output, task, signal, canPublish = () => true, admissionId) {
   const { artifacts, outcome } = output;
   const permitted = () => !signal.aborted && canPublish();
-  if (task.repairWorker && !validRepairOutput(output, task, admissionId, permitted))
-    return { ...outcome, result: { outcome: "failed", summary: "Studio did not receive a verified repair patch." } };
+  if (task.repairWorker && !validRepairOutput(output, task, admissionId, permitted)) {
+    if (!artifacts.length && outcome.result?.outcome === "failed") return outcome;
+    return { ...outcome, result: { outcome: "failed", summary: "Studio did not receive a verified Manager repair result." } };
+  }
   const deadline = outcome.diagnosticCode === "deadline_reached";
   if (!permitted() || !artifacts.length || (outcome.result?.outcome !== "completed" && !deadline)) return outcome;
   const names = [];
@@ -65,10 +68,14 @@ async function publish(call, output, task, signal, canPublish = () => true, admi
 function validRepairOutput({ artifacts, outcome }, task, admissionId, permitted) {
   const { terminationVerified, invocation, diagnosticCode, result } = outcome;
   const proof = invocationReceipt.safeParse(invocation).data;
-  return permitted() && terminationVerified === true && !diagnosticCode && proof?.launch === "session" &&
-    proof.admissionId === admissionId && proof.profile === implementationProfile && task.source.profile === implementationProfile &&
-    result?.outcome === "completed" && artifacts.length === 1 &&
-    artifacts[0].name === repairPatchName && artifacts[0].type === repairPatchType;
+  if (!permitted() || terminationVerified !== true || diagnosticCode || proof?.launch !== "session" ||
+      proof.admissionId !== admissionId || proof.profile !== task.source.profile ||
+      result?.outcome !== "completed" || artifacts.length !== 1) return false;
+  const [file] = artifacts;
+  if (proof.profile !== reviewProfile) return file.name === repairPatchName && file.type === repairPatchType;
+  const expected = Buffer.from(clearReviewJson(task.brief.messageId)).toString("base64");
+  return proof.sessionId === outcome.sessionId && file.name === repairReviewName && file.type === repairReviewType &&
+    file.bytes === expected && independentRepairInvocation(task, { invocation: proof, attemptId: task.attempt.id });
 }
 
 function startExecutor(config) {
@@ -120,7 +127,8 @@ function checkoutFor(config, task) {
 
 function taskMetadata(task) {
   const { source, selection, repairWorker, brief, answerId, questionId, inputs } = task;
-  return { source, selection, ...(repairWorker && { repairWorker, brief, answerId, questionId, inputs }) };
+  return { source, selection, ...(repairWorker && { repairWorker, brief, answerId, questionId, inputs }),
+    ...(source.profile === reviewProfile && { id: task.id, contextId: task.contextId, attempt: { id: task.attempt.id } }) };
 }
 
 async function executionInput(config, call, { task, admissionId, resume, prompt, signal }) {
@@ -146,7 +154,7 @@ export function createStudioExecutor(config, call, checkQuota) {
       const output = await invoke(config, { op: "qualify-repair", enrollment: repair, gatewayBaseUrl: config.claudeGatewayBaseUrl },
         AbortSignal.timeout(5000));
       if (output?.outcome?.qualified !== true) throw new Error("Studio repair worker qualification failed");
-      return implementationProfile;
+      return repair.profile;
     },
     async prepare(task, signal) {
       if (signal.aborted) return false;
@@ -212,7 +220,7 @@ export function createStudioExecutor(config, call, checkQuota) {
     },
     async recover(admissionId, task, restore) {
       let recovery;
-      if (restore?.canPublish()) {
+      if (restore?.canPublish() && task.source.profile !== reviewProfile) {
         try {
           assertRepairRoute(repair, task);
           recovery = { source: task.source, checkout: checkoutFor(config, task),

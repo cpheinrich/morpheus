@@ -1676,6 +1676,10 @@ session path and original Morpheus submission identity carry forward.
 The scheduled repair candidate tooling is an opt-in integration point for that protected caller.
 It derives a reproducible child commit and tree from a private patch in temporary Git storage
 and checks the Manager's path and visual evidence rules against the exact base and PR changes.
+The separately enrolled Factory review worker uses the same builder from a pinned operator
+installation. It independently verifies both Git identities from a sealed implementation patch
+before sending a bounded repair diff to one tool-free Standard Claude turn. Trusted code emits a
+clear artifact only for the verified session and a live attempt with verified termination.
 Before apply it reconstructs the same candidate and checks an independent clear review from
 authenticated Factory task, termination and artifact reads. Both results bind to the scheduled
 admission, target, original head, base, patch digest and candidate. Live eligibility, the expected

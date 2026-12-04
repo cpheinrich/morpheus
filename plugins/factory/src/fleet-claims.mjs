@@ -1,6 +1,7 @@
 import { receiptPath } from "./fleet-receipt.mjs";
 import { taskQueueKeys } from "./fleet-mailbox.mjs";
 import { quotaStatus } from "./fleet-quota.mjs";
+import { reviewProfile } from "./fleet-manager-repair.mjs";
 
 export const legacyLeaseMs = 60_000;
 export const leaseMs = 120_000;
@@ -125,7 +126,7 @@ function requeueOwner(task, attemptId, hostId, slotId, uid, authorize) {
 
 // An expired lease indicates lost contact. It cannot free a slot or worktree.
 // A trusted runner supplies terminal cleanup evidence before releasing either.
-export function settleAttempt(db, { taskId, attemptId, hostId, outcome, result, cleanupVerified, invocation }) {
+export function settleAttempt(db, { taskId, attemptId, hostId, outcome, result, cleanupVerified, invocation, clock = Date.now }) {
   if (!["TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED"].includes(outcome))
     throw new Error("Invalid terminal task outcome");
   return db.runTransaction(async (transaction) => {
@@ -144,6 +145,7 @@ export function settleAttempt(db, { taskId, attemptId, hostId, outcome, result, 
     ]);
     if (slot?.attemptId !== attemptId || slot.hostId !== hostId) return false;
     if (workspace?.attemptId !== attemptId || workspace.taskId !== taskId) return false;
+    if (!reviewMayComplete(task, outcome, clock)) return false;
     const state = task.cancelRequestedAt != null ? "TASK_STATE_CANCELED" : outcome;
     const delivered = state === "TASK_STATE_CANCELED" ? canceledResult(outcome, result) : result;
     transaction.update(taskRef, { state, result: delivered, attempt: null, lastAttempt: task.attempt });
@@ -157,6 +159,11 @@ export function settleAttempt(db, { taskId, attemptId, hostId, outcome, result, 
     transaction.delete(workspaceRef);
     return true;
   });
+}
+
+function reviewMayComplete(task, outcome, clock) {
+  return task.source?.profile !== reviewProfile || outcome !== "TASK_STATE_COMPLETED" ||
+    task.cancelRequestedAt != null || (task.state === "TASK_STATE_WORKING" && task.attempt.leaseUntil > clock());
 }
 
 // A still-owned reservation that has never started inference can release

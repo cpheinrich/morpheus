@@ -21,6 +21,7 @@ export const inputManifest = z.array(descriptor).max(64).refine(files =>
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 export const inputFailure = (status, message) => Object.assign(new Error(message), { status });
 const prefix = ({ contextId, project, messageId }) => `factory-inputs/${contextId}/${project}/${messageId}/`;
+export const inputObjectName = (scope, name) => prefix(scope) + name;
 
 export function assertInputBytes(file, bytes) {
   if (bytes.length !== file.size || digest(bytes) !== file.sha256) throw new Error("Factory input integrity failure");
@@ -31,11 +32,11 @@ export async function uploadInput(objects, scope, file) {
   const bytes = Buffer.from(file.bytes, "base64");
   if (bytes.length > maxInputBytes) throw inputFailure(413, "Factory input is too large");
   const { name, type } = file;
-  return objects.put({ name, type, objectName: prefix(scope) + name, size: bytes.length, sha256: digest(bytes) }, bytes);
+  return objects.put({ name, type, objectName: inputObjectName(scope, name), size: bytes.length, sha256: digest(bytes) }, bytes);
 }
 
 export async function validateStoredInputs(objects, scope, inputs) {
-  if (inputs.some(file => file.objectName !== prefix(scope) + file.name))
+  if (inputs.some(file => file.objectName !== inputObjectName(scope, file.name)))
     throw inputFailure(400, "Factory input is outside submission scope");
   const stored = await Promise.all(inputs.map(file => objects.metadata(file.objectName)));
   if (!isDeepStrictEqual(stored, inputs)) throw inputFailure(400, "Factory input does not match stored metadata");

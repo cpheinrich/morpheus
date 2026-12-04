@@ -16,8 +16,9 @@ import { atomic, readJSON, key } from './store.mjs';
 import { materializeInputs, privateInputPrompt, removeInputs } from './fleet-input-files.mjs';
 import { managerClaudeArgs, managerDecision, managerEnrollment, managerPacket, managerProfile, managerProject, managerRequest, managerRunSeconds, matchesManagerSource } from './fleet-manager-triage.mjs';
 import { assertInspectionRoute, inspectionCodexArgs, inspectionConfig, inspectionProfile, prepareInspection } from './fleet-inspection.mjs';
-import { implementationProfile } from './fleet-manager-repair.mjs';
-import { assertRepairRoute, repairPacket, repairTurnPatch, repairWorkerConfig } from './fleet-repair-worker.mjs';
+import { implementationProfile, repairProfile, reviewProfile } from './fleet-manager-repair.mjs';
+import { assertRepairRoute, assertReviewInvocation, loadReviewBuilder, repairInputDigest, repairPacket, repairTurnPatch, repairWorkerConfig,
+  reviewPacket, reviewTurnVerdict } from './fleet-repair-worker.mjs';
 
 import { workspaceHost, enrolledWorkspace, singleProjectCredentials, credentialEnrollment, checkoutSingleProjectCredentials, operatorControls } from './fleet-workspace-checkout.mjs';
 
@@ -48,6 +49,7 @@ const schema = z.strictObject({
   fleetManagerRepair: z.strictObject({
     claudeBinary: z.string().refine(isAbsolute),
     enrollment: repairWorkerConfig,
+    candidateKit: z.string().refine(isAbsolute).optional(),
   }).optional(),
   fleetInspection: inspectionConfig.optional(),
   maxRunSeconds: z.number().int().min(1).max(28800),
@@ -93,7 +95,7 @@ async function validateWorkerPolicies(config, authority, canonical) {
   if (config.fleetInspection) validateInspectionPolicy(config, authority, canonical);
 }
 async function validateRepairConfig(config, authority, canonical) {
-  const { claudeBinary, enrollment } = config.fleetManagerRepair;
+  const { claudeBinary, enrollment, candidateKit } = config.fleetManagerRepair;
   if (config.fleetManagerTriage || config.fleetInspection || process.platform !== 'darwin' || !process.getuid() ||
       config.effort === 'none' || (config.speed && config.speed !== 'standard') ||
       !await validPacketConfig(config, authority, canonical, claudeBinary) ||
@@ -104,6 +106,10 @@ async function validateRepairConfig(config, authority, canonical) {
     throw new Error('Manager repair checkout root must be worker-private');
   await access(claudeBinary, constants.X_OK);
   await access('/usr/bin/sandbox-exec', constants.X_OK);
+  if (enrollment.profile === reviewProfile) {
+    if (!candidateKit) throw new Error('Manager review requires an installed candidate kit');
+    config.fleetManagerRepair.buildReview = await loadReviewBuilder(candidateKit);
+  }
 }
 async function protectedRepairMirror(mirror) {
   for (const path of [mirror, join(mirror, 'config'), join(mirror, 'objects')])
@@ -162,7 +168,7 @@ export async function enrolledSandbox(config, source) {
   return info.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077);
 }
 function repairSandbox(config, source) {
-  return config.authority === 'operator' && source?.profile === implementationProfile &&
+  return config.authority === 'operator' && source?.profile === config.fleetManagerRepair.enrollment.profile &&
     config.fleetManagerRepair.enrollment.project === source.project;
 }
 function inspectionSandbox(config, source) {
@@ -298,14 +304,14 @@ async function prepareJob({ config, prompt, resume, admissionId, root, directory
   }
   const argv = workerArgv({ ...config, speed, inspectionArgs: inspectionArgs || undefined }, sessionId);
   const claude = config.gateway.provider === 'claude';
-  if (inputs) {
+  if (inputs && binding.profile !== reviewProfile) {
     const paths = await materializeInputs(root, binding.fleet.attemptId, inputs.manifest, inputs.bytes, resume);
     prompt += privateInputPrompt(config.gateway.provider, paths);
   }
   record.sessionId = sessionId;
   if (standalone && speed === 'fast') record.standaloneSpeed = speed;
   await atomic(join(directory, 'admission.json'), record);
-  const { cwd, handoff } = await prepareHandoff(config, directory, isolated, binding, prompt);
+  const { cwd, handoff } = await prepareHandoff(config, directory, isolated, binding, prompt, inputs);
   const job = {
     runId: admissionId, cwd, argv, prompt: handoff, input: claude ? 'stream-json' : 'text',
     maxRunSeconds: config.maxRunSeconds, maxLogBytes: config.maxLogBytes,
@@ -317,11 +323,14 @@ async function prepareJob({ config, prompt, resume, admissionId, root, directory
   return isolated;
 }
 
-async function prepareHandoff(config, directory, isolated, binding, prompt) {
+async function prepareHandoff(config, directory, isolated, binding, prompt, inputs) {
   if (config.fleetManagerTriage || config.fleetManagerRepair) {
-    const handoff = config.fleetManagerRepair
-      ? await repairPacket(config.cwd, config.fleetManagerRepair.enrollment, binding.fleet.repairTask)
-      : await managerPacket(config.cwd, binding.fleet.source, prompt, config.fleetManagerTriage.enrollment);
+    const { source, repairTask } = binding.fleet;
+    const repair = config.fleetManagerRepair;
+    const handoff = binding.profile === reviewProfile
+      ? await reviewPacket(config.cwd, repair.enrollment, repairTask, inputs, repair.buildReview)
+      : repair ? await repairPacket(config.cwd, repair.enrollment, repairTask)
+      : await managerPacket(config.cwd, source, prompt, config.fleetManagerTriage.enrollment);
     const cwd = join(directory, 'packet');
     await mkdir(cwd, { mode: 0o700 });
     isolated.CLAUDE_CONFIG_DIR = cwd;
@@ -394,17 +403,23 @@ async function assertInspectionCheckout(config, checkout, selection, fleet) {
 function jobBinding(config, fleet, prompt) {
   const claude = config.gateway.provider === 'claude';
   const profile = config.fleetInspection ? inspectionProfile : config.fleetManagerTriage ? managerProfile :
-    config.fleetManagerRepair ? implementationProfile : undefined;
+    config.fleetManagerRepair?.enrollment.profile;
   const manager = config.fleetManagerTriage;
   const managerPr = manager && managerRequest(prompt, fleet.source, manager.enrollment).pr;
   return { jobId: config.jobId, cwd: config.cwd, gateway: config.gateway, model: config.model, effort: config.effort, sandbox: config.sandbox, approvalPolicy: config.approvalPolicy, ...(fleet ? { fleet } : {}), ...(config.writableRoots ? { writableRoots: config.writableRoots } : {}), ...(claude ? { authority: config.authority } : {}), ...(profile ? { profile } : {}), ...(manager ? { managerPr } : {}) };
 }
 
-function assertRepairInvocation(config, fleet, selection, prompt, resume, inputs) {
-  assertRepairRoute(config.fleetManagerRepair?.enrollment, fleet?.repairTask ?? { source: fleet?.source }, resume, inputs);
+function assertRepairInvocation(config, fleet, selection, prompt, resume, inputs, admissionId) {
+  const enrollment = config.fleetManagerRepair?.enrollment;
+  const admitted = assertRepairRoute(enrollment, fleet?.repairTask ?? { source: fleet?.source }, resume, inputs);
   if (config.fleetManagerRepair && (!selection || !isDeepStrictEqual(fleet.source, fleet.repairTask.source) ||
       !isDeepStrictEqual(selection, fleet.repairTask.selection) || prompt !== fleet.repairTask.brief.text))
     throw new Error('Manager repair task differs from the admitted invocation');
+  if (enrollment?.profile === reviewProfile) {
+    if (!inputs || fleet.inputManifest !== repairInputDigest(inputs.manifest))
+      throw new Error('Manager review requires its exact sealed input');
+    assertReviewInvocation(admitted, fleet, admissionId);
+  }
 }
 
 export async function gatewayWorker(configPath, prompt, resume = null, admissionId = randomUUID(), signal, checkout, fleet, selection, inputs) {
@@ -412,7 +427,7 @@ export async function gatewayWorker(configPath, prompt, resume = null, admission
   const config = await admittedWorkerConfig(configPath, checkout, fleet, selection);
   assertManagerRoute(config, fleet?.source, config.gateway.provider, resume, inputs);
   assertInspectionRoute(config, fleet?.source, config.gateway.provider, resume, inputs);
-  assertRepairInvocation(config, fleet, selection, prompt, resume, inputs);
+  assertRepairInvocation(config, fleet, selection, prompt, resume, inputs, admissionId);
   if (config.fleetInspection) await assertInspectionCheckout(config, checkout, selection, fleet);
   const root = await workerStateRoot(config);
   const binding = jobBinding(config, fleet, prompt);
@@ -491,13 +506,7 @@ function foldClaudeEvent(run, event) {
     run.invalidSession = true;
   }
   if (event.type !== 'result') return;
-  if (run.repairSource) {
-    if (run.repairTerminal) run.invalidSession = true;
-    run.repairTerminal = true;
-    const patch = successfulPacketTurn(run, event) && repairTurnPatch(event.result, run.repairSource);
-    run.result = patch ? { outcome: 'completed', summary: patch, evidence: [] } : null;
-    return;
-  }
+  if (run.repairProfile) { run.result = repairTurnResult(run, event); return; }
   if (run.managerHead) { run.result = managerTurnResult(run, event); return; }
   const report = structuredClaude.safeParse(event.structured_output);
   if (event.is_error || !report.success) {
@@ -506,10 +515,19 @@ function foldClaudeEvent(run, event) {
   }
   applyClaudeEvent(run, { ...event, structured_output: report.data });
 }
+function repairTurnResult(run, event) {
+  if (run.repairTerminal) run.invalidSession = true;
+  run.repairTerminal = true;
+  if (!successfulPacketTurn(run, event)) return null;
+  const output = run.repairProfile === reviewProfile
+    ? reviewTurnVerdict(event.result) : repairTurnPatch(event.result, run.repairSource);
+  return output === undefined ? null : { outcome: 'completed', summary: output, evidence: [] };
+}
 function observeClaudeSession(run, event) {
-  if ((run.managerHead || run.repairSource) && ![event.tools, event.mcp_servers].every(list => Array.isArray(list) && list.length === 0))
+  if ((run.managerHead || run.repairProfile) && ![event.tools, event.mcp_servers].every(list => Array.isArray(list) && list.length === 0))
     run.invalidSession = true;
-  if (run.repairSource && (run.observedSession || run.repairTerminal)) run.invalidSession = true;
+  if (run.repairProfile && (run.observedSession || run.repairTerminal)) run.invalidSession = true;
+  if (typeof event.session_id === 'string' && run.reusedReviewIds?.includes(event.session_id.toLowerCase())) run.invalidSession = true;
   if (!z.uuid().safeParse(event.session_id).success || (run.newSession && run.newSession !== event.session_id))
     run.invalidSession = true;
   else run.observedSession = run.newSession = event.session_id;
@@ -525,8 +543,12 @@ function managerTurnResult(run, event) {
 }
 async function foldWorkerEvents(directory, record) {
   const claude = record.binding?.gateway?.provider === 'claude';
+  const profile = repairProfile.safeParse(record.binding?.profile).data;
+  const fleet = record.binding?.fleet;
   const run = { sequence: 0, newSession: record.sessionId, claude,
-    repairSource: record.binding?.profile === implementationProfile ? record.binding.fleet.source : undefined,
+    repairProfile: profile,
+    repairSource: profile === implementationProfile ? fleet.source : undefined,
+    reusedReviewIds: profile === reviewProfile ? reviewSessionExclusions(record, fleet) : undefined,
     managerPr: record.binding?.managerPr ?? record.binding?.fleet?.source?.pr,
     managerHead: record.binding?.profile === managerProfile ? record.binding.fleet.source.revision : undefined };
   const events = await readFile(join(directory, 'events.jsonl'), 'utf8').catch(() => '');
@@ -542,6 +564,10 @@ async function foldWorkerEvents(directory, record) {
   }
   if (run.invalidSession) run.observedSession = run.newSession = null;
   return run;
+}
+function reviewSessionExclusions(record, fleet) {
+  const { implementation } = JSON.parse(fleet.repairTask.brief.text).candidate;
+  return [implementation.sessionId, record.admissionId, fleet.taskId, fleet.attemptId].map(id => id.toLowerCase());
 }
 function workerTermination(state, directory, admissionId) {
   const reconciled = state?.runId === admissionId && state?.state === 'exited' && state?.cleanupVerified === false

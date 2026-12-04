@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { implementationProfile, repairSource, reviewProfile } from "../src/fleet-manager-repair.mjs";
+import { inputObjectName } from "../src/fleet-inputs.mjs";
 import { assertRepairRemote, fetchRepairRevision, studioCheckout } from "../src/fleet-source.mjs";
-import { assertRepairRoute, repairComparisonRef, repairPacket, repairTurnPatch, repairWorkerConfig,
-  validateRepairPatch } from "../src/fleet-repair-worker.mjs";
+import { assertRepairRoute, assertReviewInvocation, repairComparisonRef, repairPacket, repairTurnPatch, repairWorkerConfig,
+  reviewArtifact, reviewPacket, validateRepairPatch } from "../src/fleet-repair-worker.mjs";
 import { invocationFromWorker } from "../src/fleet-receipt.mjs";
 import { readWorkerConfig, workerResult } from "../src/gateway-worker.mjs";
 
@@ -104,6 +105,71 @@ test("the packet contains only approved committed blobs and the patch uses a tem
   await assert.rejects(fetchRepairRevision(enrollment.sourceMirror, task.source), /mirror does not match/);
 });
 
+test("even explicitly approved repair paths reject symlink and gitlink patches", async t => {
+  const { cwd, task } = await checkout(t);
+  const source = { ...task.source, allowedPaths: ["new"] };
+  for (const [mode, body] of [["120000", "tracked.txt"], ["160000", `Subproject commit ${source.revision}`]]) {
+    const patch = `diff --git a/new b/new\nnew file mode ${mode}\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+${body}\n`;
+    await assert.rejects(validateRepairPatch(cwd, source, patch), /protected/);
+  }
+  assert.equal(git(cwd, "status", "--porcelain"), "");
+});
+
+const sha256 = data => createHash("sha256").update(data).digest("hex");
+function reviewAdmission(fixture) {
+  const enrollment = { ...fixture.enrollment, profile: reviewProfile };
+  const contextId = "7".repeat(64);
+  const implementation = { rootId: enrollment.project, taskId: randomUUID(), contextId, attemptId: randomUUID(),
+    admissionId: randomUUID(), sessionId: randomUUID(), hostId: "author", slotId: "implementation" };
+  implementation.artifact = { name: "repair.patch",
+    objectName: `factory/${implementation.taskId}/${implementation.attemptId}/repair.patch`,
+    type: "text/x-diff", size: Buffer.byteLength(repair), generation: "8", sha256: sha256(repair) };
+  const candidate = { request: { ...run, ...enrollment.approval },
+    tree: "c".repeat(40), head: "d".repeat(40), implementation };
+  const admitted = (value = candidate) => {
+    const text = JSON.stringify({ profile: reviewProfile, candidate: value });
+    const messageId = sha256(text);
+    const file = { ...implementation.artifact, generation: "9",
+      objectName: inputObjectName({ contextId, project: enrollment.project, messageId }, "repair.patch") };
+    return { id: randomUUID(), attempt: { id: randomUUID() }, contextId,
+      source: { ...fixture.task.source, profile: reviewProfile }, selection: fixture.task.selection,
+      repairWorker: enrollment.worker, brief: { text, messageId, role: "ROLE_USER" }, inputs: [file] };
+  };
+  return { enrollment, candidate, admitted };
+}
+
+test("review consumes exactly the sealed patch, proves both identities, and receives only the repair diff", async t => {
+  const fixture = await checkout(t);
+  const { enrollment, candidate, admitted } = reviewAdmission(fixture);
+  const task = admitted();
+  const inputs = { manifest: task.inputs, bytes: [Buffer.from(repair).toString("base64")] };
+  const build = t.mock.fn((cwd, request, bytes) => {
+    assert.equal(cwd, fixture.cwd);
+    assert.deepEqual(request, candidate.request);
+    assert.equal(bytes.toString(), repair);
+    return { head: candidate.head, tree: candidate.tree, diff: repair };
+  });
+  const packet = () => reviewPacket(fixture.cwd, enrollment, task, inputs, build);
+  const evidence = await packet();
+  assert.ok(evidence.endsWith(repair));
+  assert.doesNotMatch(evidence, /secret\.txt|factory-inputs|repair\.patch/);
+  assert.equal(build.mock.callCount(), 1);
+  for (const key of ["head", "tree"]) {
+    const wrong = admitted({ ...candidate, [key]: "e".repeat(40) });
+    await assert.rejects(reviewPacket(fixture.cwd, enrollment, wrong, { ...inputs, manifest: wrong.inputs }, build), /candidate evidence/);
+  }
+  await assert.rejects(reviewPacket(fixture.cwd, enrollment, task,
+    { ...inputs, bytes: [Buffer.from("x".repeat(repair.length)).toString("base64")] }, build), /integrity failure/);
+  await assert.rejects(reviewPacket(fixture.cwd, enrollment, task,
+    { ...inputs, manifest: [{ ...inputs.manifest[0], generation: "10" }] }, build), /candidate evidence/);
+  for (const changed of [{ inputs: [] }, { inputs: [...task.inputs, { ...task.inputs[0], name: "extra" }] },
+    { selection: { provider: "claude", speed: "fast" } }, { repairWorker: { ...task.repairWorker, uid: "other" } }])
+    assert.throws(() => assertRepairRoute(enrollment, { ...task, ...changed }), /protected/);
+  assert.throws(() => assertRepairRoute(enrollment, task, "resume", inputs), /protected/);
+  assert.throws(() => assertReviewInvocation(candidate, { taskId: task.id, attemptId: candidate.implementation.attemptId }, randomUUID()), /protected/);
+  assert.equal(build.mock.callCount(), 3);
+});
+
 test("upstream PR, branch and main must attest the exact pins", () => {
   const base = "refs/heads/main", branch = "refs/heads/work/repair", pull = "refs/pull/12/head";
   const rows = [`ref: ${base}\tHEAD`, `${target.baseSha}\tHEAD`, `${target.baseSha}\t${base}`,
@@ -141,4 +207,44 @@ test("native repair proof requires one tool-free successful terminal turn and ve
     assert.equal((await recover(events)).result.outcome, "failed");
   assert.equal(invocationFromWorker(await recover([init, terminal], false)), undefined);
   assert.equal(repairTurnPatch(result.replace(target.head, target.baseSha), task.source), undefined);
+  assert.equal(repairTurnPatch(JSON.stringify({ pr: target.pr, head: target.head, patch: "" }), task.source), "");
+});
+
+test("review creates a bound clear artifact only after one clean native turn and verified termination", async t => {
+  const root = await directory(t);
+  const prior = process.env.FACTORY_HOME;
+  process.env.FACTORY_HOME = root;
+  t.after(() => { if (prior === undefined) delete process.env.FACTORY_HOME; else process.env.FACTORY_HOME = prior; });
+  const { candidate, admitted } = reviewAdmission(admission(root));
+  const task = admitted();
+  const admissionId = randomUUID(), sessionId = randomUUID();
+  const dir = join(root, "unattended", admissionId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "admission.json"), JSON.stringify({ admissionId, sessionId: null, binding: {
+    profile: reviewProfile, gateway: { provider: "claude" }, fleet: { taskId: task.id, attemptId: task.attempt.id, repairTask: task },
+  } }));
+  const init = { type: "system", subtype: "init", session_id: sessionId, tools: [], mcp_servers: [] };
+  const terminal = { type: "result", subtype: "success", is_error: false, session_id: sessionId, num_turns: 1, result: '{"verdict":"clear"}' };
+  const observe = async (events, cleanupVerified = true) => {
+    await writeFile(join(dir, "process.json"), JSON.stringify({ runId: admissionId, state: "exited", cleanupVerified, exitCode: 0 }));
+    await writeFile(join(dir, "events.jsonl"), events.map(row => JSON.stringify(row)).join("\n"));
+    const worker = await workerResult(admissionId);
+    return { ...worker, invocation: invocationFromWorker(worker) };
+  };
+  const live = new AbortController().signal;
+  const valid = await observe([init, terminal]);
+  assert.equal(valid.invocation.profile, reviewProfile);
+  assert.deepEqual(JSON.parse(reviewArtifact(task, admissionId, valid, live)),
+    { version: 1, verdict: "clear", candidateSha256: task.brief.messageId });
+  assert.equal(reviewArtifact(task, randomUUID(), valid, live), undefined);
+  assert.equal(reviewArtifact(task, admissionId, valid, AbortSignal.abort()), undefined);
+  const reused = candidate.implementation.sessionId;
+  for (const events of [[init, terminal, terminal], [{ ...init, tools: ["Read"] }, terminal],
+    [{ ...init, session_id: reused }, { ...terminal, session_id: reused }],
+    [init, { ...terminal, result: '{"verdict":"blocked"}' }], [init, { ...terminal, result: "clear" }],
+    [init, { ...terminal, result: '{"verdict":"blocked","verdict":"clear"}' }],
+    [init, { ...terminal, result: JSON.stringify({ verdict: "clear", tree: candidate.tree }) }]]) {
+    assert.equal(reviewArtifact(task, admissionId, await observe(events), live), undefined);
+  }
+  assert.equal(reviewArtifact(task, admissionId, await observe([init, terminal], false), live), undefined);
 });

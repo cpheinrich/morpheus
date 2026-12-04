@@ -13,8 +13,9 @@ import { hasClaudeHeadroom, quotaObservation } from "./fleet-quota.mjs";
 import { assertInputBytes, inputManifest, inputName, inputUploadFields, uploadInput, validateStoredInputs } from "./fleet-inputs.mjs";
 import { managerProject, managerProfile, managerRequest } from "./fleet-manager-triage.mjs";
 import { inspectionProfile } from "./fleet-inspection.mjs";
-import { implementationProfile, independentRepairInvocation, repairBrief, repairProfile, repairSource, repairSubmission,
-  repairWorker, stageRepairPatch, validRepairEnrollment } from "./fleet-manager-repair.mjs";
+import { clearReviewJson, implementationProfile, independentRepairInvocation, repairBrief, repairPatchName, repairProfile,
+  repairReviewName, repairReviewType, repairSource, repairSubmission, repairWorker, reviewProfile, stageRepairPatch,
+  validRepairEnrollment } from "./fleet-manager-repair.mjs";
 import { warmSourceOperation } from "./fleet-warm-source.mjs";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -380,7 +381,7 @@ function validManagerCompletion(binding) {
 
 function validRepairCompletion(task, binding) {
   const { profile } = task.source;
-  const artifact = profile === implementationProfile ? "repair.patch" : "review.json";
+  const artifact = profile === implementationProfile ? repairPatchName : repairReviewName;
   return binding.invocation?.launch === "session" && binding.invocation.profile === profile &&
     isDeepStrictEqual(binding.result?.artifacts, [artifact]);
 }
@@ -408,7 +409,15 @@ async function finishAttempt(db, binding, objects, authorize) {
   assertRepairReceipt(task, binding);
   if (binding.outcome === "TASK_STATE_COMPLETED") assertCompletion(task, binding);
   const result = binding.cleanupVerified ? await storedResult(objects, binding) : null;
+  if (binding.outcome === "TASK_STATE_COMPLETED" && task.source.profile === reviewProfile && result)
+    assertStoredReview(task, result.artifacts[0]);
   return { settled: await settleAttempt(db, { ...binding, result }) };
+}
+
+function assertStoredReview(task, artifact) {
+  const expected = clearReviewJson(task.brief.messageId);
+  if (artifact.type !== repairReviewType || artifact.size !== Buffer.byteLength(expected) || artifact.sha256 !== hash(expected))
+    throw failure(400, "Manager review artifact differs from the admitted candidate verdict");
 }
 
 function assertRepairReceipt(task, binding) {
@@ -458,7 +467,7 @@ async function handleWorker(op, input, { db, principal, uid, objects, now, clock
   if (op === "input") return workerInput(db, objects, binding, clock, authorize);
   const notify = () => signal(db, Object.keys(config.users).filter((uid) => config.users[uid].role === "controller"), log);
   if (op === "finish") {
-    const result = await finishAttempt(db, binding, objects, authorize);
+    const result = await finishAttempt(db, { ...binding, clock }, objects, authorize);
     await notify();
     return result;
   }
@@ -476,12 +485,21 @@ async function handleWorker(op, input, { db, principal, uid, objects, now, clock
   if (op === "upload") {
     if (task.source.profile === inspectionProfile) throw failure(403, "Inspection does not publish artifacts");
     if (task.cancelRequestedAt != null || task.attempt.leaseUntil <= now) throw failure(409, "Factory attempt cannot publish artifacts");
+    if (task.source.profile === reviewProfile) assertReviewUpload(task, input, clock);
     return upload(objects, input);
   }
   if (task.repairWorker) throw failure(403, "Manager repair requires a single invocation");
   const result = await askQuestion(db, binding);
   await notify();
   return result;
+}
+
+function assertReviewUpload(task, input, clock) {
+  if (task.state !== "TASK_STATE_WORKING" || task.attempt.leaseUntil <= clock())
+    throw failure(409, "Factory review attempt cannot publish artifacts");
+  const expected = Buffer.from(clearReviewJson(task.brief.messageId)).toString("base64");
+  if (input.name !== repairReviewName || input.type !== repairReviewType || input.bytes !== expected)
+    throw failure(400, "Manager review requires the exact clear verdict and candidate digest");
 }
 
 async function parseBody(request, limit = bodyLimit) {

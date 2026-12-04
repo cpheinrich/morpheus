@@ -22,7 +22,7 @@ const output = (outcome, extra = {}) => ({
 
 test("a qualified repair runner presents the implementation capability without opening clarification", async t => {
   const f = await fixture(t);
-  assert.throws(() => createFleetRunner({ ...f.options, repairProfile: reviewProfile }), /does not support/);
+  assert.throws(() => createFleetRunner({ ...f.options, repairProfile: "unknown-repair" }), /does not support/);
   f.task.repairWorker = { uid: "worker", hostId: "host", slotId: "slot" };
   const runner = createFleetRunner({ ...f.options, repairProfile: implementationProfile, cleanupInputs: async () => true });
   assert.equal(await runner.tick(), "running");
@@ -40,6 +40,31 @@ test("a qualified repair runner presents the implementation capability without o
   assert.equal(f.calls.some(([operation]) => operation === "question"), false);
 });
 
+test("a qualified review advertises sealed inputs and keeps an interrupted clear out of the settlement journal", async t => {
+  const f = await fixture(t);
+  f.task.source = { project: "repair", profile: reviewProfile };
+  f.task.repairWorker = { uid: "reviewer", hostId: "host", slotId: "review" };
+  f.task.inputs = [{ name: "repair.patch" }];
+  const options = { ...f.options, repairProfile: reviewProfile, cleanupInputs: async () => true };
+  const runner = createFleetRunner(options);
+  assert.equal(await runner.tick(), "running");
+  const launch = await f.started();
+  assert.deepEqual(f.calls[0][1], { available: true, capacity: 1, repairProfile: reviewProfile, privateInputs: true });
+  assert.equal(f.calls[1][1].privateInputs, true);
+  assert.equal(launch.resume, null);
+  const running = JSON.parse(await readFile(f.options.journalPath, "utf8"));
+  const invocation = { launch: "session", admissionId: running.admissionId, sessionId: attemptId, profile: reviewProfile };
+  launch.resolve({ ...output("completed", { artifacts: ["review.json"] }), invocation });
+  await setImmediate();
+  f.dropFinish("before");
+  await assert.rejects(runner.tick(), /lost reply/);
+  assert.equal(JSON.parse(await readFile(f.options.journalPath, "utf8")).phase, "running");
+  f.dropFinish();
+  const recovered = createFleetRunner({ ...options, recover: async () => ({ terminationVerified: true, invocation }) });
+  await recovered.tick();
+  assert.equal(f.task.state, "TASK_STATE_FAILED");
+  assert.equal(f.task.result.artifacts, undefined);
+});
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), "factory-runner-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

@@ -8,6 +8,7 @@ import {
   prepareFleetRepair, repairCandidateDigest, repairImplementationBrief, repairMessageId, repairReviewBrief,
   verifyFleetRepair, type RepairCandidate, type RepairFleetClient, type RepairRequest, type RepairSubmission,
 } from "../src/gh-manager/fleet-repair.js";
+import { buildRepairReviewEvidence } from "../src/gh-manager/fleet-repair-git.js";
 
 const scheduledAt = "2026-12-02T12:00:00Z";
 const date = { GIT_AUTHOR_DATE: scheduledAt, GIT_COMMITTER_DATE: scheduledAt };
@@ -69,7 +70,7 @@ function sourceFixture(options: {
   git(checkout, "remote", "add", "origin", origin);
   git(root, "clone", "--no-local", origin, author);
   const request: RepairRequest = {
-    runId: "scheduled-123", scheduledAt,
+    runId: "123", scheduledAt,
     target: { repo: "example/product", ownerId: 9, pr: 31, base: "main", baseSha, headRef: "owner-change", head },
     allowedPaths: ["src/result.txt"],
   };
@@ -157,6 +158,27 @@ function gitState({ checkout, origin }: ReturnType<typeof setup>) {
 }
 
 describe("scheduled Fleet repair verification", () => {
+  it("reconstructs review evidence from the same deterministic candidate and only its repair delta", async () => {
+    const fixture = setup();
+    const candidate = await prepare(fixture);
+    const proof = buildRepairReviewEvidence(fixture.checkout, fixture.request, fixture.patch);
+    expect(proof).toEqual({
+      head: candidate.head, tree: candidate.tree,
+      diff: expect.stringMatching(/^diff --git a\/src\/result.txt b\/src\/result.txt\n[\s\S]*\n-broken\n\+repaired\n$/),
+    });
+    expect(buildRepairReviewEvidence(fixture.checkout, fixture.request, Buffer.from("other bytes")))
+      .toEqual({ hold: "patch-does-not-apply" });
+  });
+
+  it("uses the protected run, ref and literal path bounds at the caller", () => {
+    const { request } = sourceFixture();
+    const atLimit = { ...request, runId: "1".repeat(128), target: { ...request.target, headRef: "a".repeat(255) } };
+    expect(JSON.parse(repairImplementationBrief(atLimit)).request).toEqual(atLimit);
+    for (const invalid of [
+      { runId: "01" }, { runId: "1".repeat(129) }, { target: { ...request.target, headRef: "a".repeat(256) } },
+      { allowedPaths: ["a//b"] }, { allowedPaths: ["a/.Git/b"] }, { allowedPaths: ["a", "a"] },
+    ]) expect(() => repairImplementationBrief({ ...request, ...invalid })).toThrow();
+  });
   it("reconstructs the exact single-parent commit and tree and reads both private results again", async () => {
     const fixture = setup();
     const { author, implementation, input, patch, request } = fixture;
@@ -237,7 +259,7 @@ describe("scheduled Fleet repair verification", () => {
     const fixture = setup();
     const { implementation, input, request } = fixture;
     const candidate = await prepare(fixture);
-    const foreign = { ...candidate, request: { ...request, runId: "scheduled-234" } };
+    const foreign = { ...candidate, request: { ...request, runId: "234" } };
     const cases = [
       [review(foreign), "review-unverified"],
       [review({ ...candidate, head: request.target.head }), "review-unverified"],

@@ -36,7 +36,7 @@ configuration and verified native turn evidence.
 The [Manager runbook](../../../../../docs/runbooks/gh-manager.md#scheduled-fleet-triage)
 defines qualification and activation.
 
-### Scheduled Manager repair implementation
+### Scheduled Manager repair workers
 
 The dormant `submit_manager_repair` operation requires the protected project controller,
 matching project and root IDs, and a canonical brief whose SHA-256 is its message ID.
@@ -46,8 +46,10 @@ repository, PR and original head. An identical replay returns that task. A faile
 attempt holds on that head. Recovery requires a fresh legitimate PR head under fresh
 approval or a later, explicitly reviewed reconciliation procedure.
 
-Only `manager-repair-implementation-v1` on Standard Claude has a worker runtime.
-The dedicated Studio supervisor uses a canonical root-owned, private configuration.
+The two worker profiles are `manager-repair-implementation-v1` and
+`manager-repair-review-v1`. Each requires a separately enrolled Standard Claude
+identity and slot. Each dedicated Studio supervisor uses a canonical root-owned,
+private configuration.
 Under `execution.fleetManagerRepair` it sets `project`, `profile`, `provider`,
 `worker: { uid, hostId, slotId }`, `sourceMirror`, and
 `approval: { target, allowedPaths }` to match the protected service. In the protected
@@ -73,13 +75,28 @@ The single native turn can return up to 16 KiB of JSON containing a Git patch. T
 checks the native session, verifies cleanup, rechecks the exact checkout and applies the
 patch to an isolated index. Success yields one canonical `repair.patch` scoped to the
 approved files. The supervisor requires the matching session receipt and live lease
-before private upload. Timeouts, questions, resumes and invalid patches cannot complete
+before private upload. A correctly formed empty patch records that the worker found
+no supported repair and holds the same head. Timeouts, questions, resumes and invalid patches cannot complete
 the task. Interrupted cleanup keeps the attempt held through the existing lease rules.
 
-Review still requires an independent runtime that reconstructs the candidate commit and tree
-from the sealed implementation patch. Review profile advertisement and execution stay
-disabled. Host qualification, service enrollment, scheduled dispatch, protected expected-head
-apply and a genuine scheduled repair are separate rollout steps.
+For the review role, set `fleetManagerRepair.candidateKit` in the protected worker file
+to the absolute canonical path of the operator-installed, pinned Morpheus package.
+The installation must include `package.json`, the compiled `dist` tree and the resolved
+production dependencies in `node_modules`. The package, its dependency links and their
+targets must remain under operator control. Qualification imports
+`dist/gh-manager/fleet-repair-git.js` from that installation and requires its
+`buildRepairReviewEvidence` export. It advertises the review profile and private-input
+capability only after qualification.
+
+The review attempt reads one sealed `repair.patch` through the supervisor. The executor
+checks its manifest generation and the authenticated implementation artifact's byte
+count and digest. The canonical builder reconstructs the tree and commit with isolated
+Git objects and an index. Only the bounded repair diff goes to the tool-free Claude
+turn. A clear verdict, matching native session, verified cleanup, and live authority
+allow trusted code to emit `review.json`. Interrupted supervision may recover the
+termination receipt but cannot reconstruct a clear result from the native transcript
+or settlement journal alone. Production enrollment, scheduling and protected apply
+are outside this runtime.
 
 Claims, capacity, attempt identity, checkout ownership, approval policy, and the provider
 session live in Factory. Firestore listeners wake runners and clients, and a transaction owns

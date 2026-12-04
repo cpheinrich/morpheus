@@ -10,8 +10,8 @@ const gitEnv = {
   PATH: process.env.PATH, LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0",
 };
-const runGit = (cwd: string, args: string[], env = gitEnv, input?: Buffer): Buffer =>
-  execFileSync("git", ["-C", cwd, ...args], {
+const runGit = (cwd: string, args: string[], env = gitEnv, input?: Buffer, executable = "git"): Buffer =>
+  execFileSync(executable, ["-C", cwd, ...args], {
     env, input, stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
   });
 
@@ -50,7 +50,9 @@ function inspectCandidate(git: Git, request: RepairRequest, tree: string): GitRe
     .some(finding => finding.level === "error")) return "visual-evidence-required";
 }
 
-function buildCandidate(git: Git, request: RepairRequest, patch: Buffer) {
+type Candidate = { head: string; tree: string };
+
+function buildCandidate(git: Git, request: RepairRequest, patch: Buffer): Candidate | { hold: GitRepairHold } {
   const { baseSha, head } = request.target;
   if (text(git, "rev-parse", "--verify", `${baseSha}^{commit}`) !== baseSha ||
       text(git, "rev-parse", "--verify", `${head}^{commit}`) !== head) return { hold: "stale-checkout" } as const;
@@ -64,15 +66,15 @@ function buildCandidate(git: Git, request: RepairRequest, patch: Buffer) {
   return { tree, head: text(git, "commit-tree", tree, "-p", head, "-m", "Apply scheduled Manager repair") };
 }
 
-export function buildRepairCandidate(checkout: string, request: RepairRequest, patch: Buffer):
-  { head: string; tree: string } | { hold: GitRepairHold } {
+function withCandidate<T>(checkout: string, request: RepairRequest, patch: Buffer,
+  read: (git: Git, candidate: Candidate) => T, executable?: string): T | { hold: GitRepairHold } {
   try {
-    const source: Git = args => runGit(checkout, args);
+    const source: Git = args => runGit(checkout, args, gitEnv, undefined, executable);
     if (text(source, "rev-parse", "--verify", "HEAD") !== request.target.head) return { hold: "stale-checkout" };
     const objects = text(source, "rev-parse", "--path-format=absolute", "--git-path", "objects");
     const scratch = mkdtempSync(join(tmpdir(), "morpheus-manager-repair-"));
     try {
-      runGit(scratch, ["init", "--bare", "--template=", "--object-format=sha1"]);
+      runGit(scratch, ["init", "--bare", "--template=", "--object-format=sha1"], gitEnv, undefined, executable);
       const env = {
         ...gitEnv, GIT_OBJECT_DIRECTORY: join(scratch, "objects"), GIT_INDEX_FILE: join(scratch, "index"),
         // Git's alternates syntax quotes each entry as a C string if it begins with a quote.
@@ -81,11 +83,26 @@ export function buildRepairCandidate(checkout: string, request: RepairRequest, p
         GIT_AUTHOR_EMAIL: "manager@users.noreply.github.com", GIT_COMMITTER_EMAIL: "manager@users.noreply.github.com",
         GIT_AUTHOR_DATE: request.scheduledAt, GIT_COMMITTER_DATE: request.scheduledAt,
       };
-      return buildCandidate((args, input) => runGit(scratch, args, env, input), request, patch);
+      const git: Git = (args, input) => runGit(scratch, args, env, input, executable);
+      const candidate = buildCandidate(git, request, patch);
+      return "hold" in candidate ? candidate : read(git, candidate);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   } catch {
     return { hold: "git-unavailable" };
   }
+}
+
+export function buildRepairCandidate(checkout: string, request: RepairRequest, patch: Buffer) {
+  return withCandidate(checkout, request, patch, (_git, candidate) => candidate);
+}
+
+export function buildRepairReviewEvidence(checkout: string, request: RepairRequest, patch: Buffer) {
+  return withCandidate(checkout, request, patch, (git, candidate) => {
+    const diff = git(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color",
+      "--full-index", "--text", "--src-prefix=a/", "--dst-prefix=b/", request.target.head, candidate.head, "--"]);
+    if (diff.length > 48 * 1024 || diff.includes(0)) throw new Error("Unsupported Manager review diff");
+    return { ...candidate, diff: utf8(diff) };
+  }, "/usr/bin/git");
 }

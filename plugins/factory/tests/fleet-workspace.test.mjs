@@ -308,7 +308,8 @@ async function settleRepairFixture(f, task, role, profile, patch, name) {
   const scope = { taskId: task.id, attemptId };
   const claim = await f.call("claim", { ...scope, privateInputs: true, repairProfile: profile }, role);
   assert.equal(claim.value.attempt?.id, attemptId, JSON.stringify(claim.value));
-  const upload = await f.call("upload", { ...scope, name, type: "application/octet-stream", bytes: patch.toString("base64") }, role);
+  const type = profile === reviewProfile ? "application/json" : "application/octet-stream";
+  const upload = await f.call("upload", { ...scope, name, type, bytes: patch.toString("base64") }, role);
   assert.equal(upload.status, 200);
   const admissionId = randomUUID(), sessionId = randomUUID();
   const finish = { ...scope, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId,
@@ -389,7 +390,9 @@ test("review stages only the authenticated implementation's verified patch and r
   sealedObject.info.generation = "18";
   assert.equal((await f.submit(review)).status, 409, "a replay cannot select a replacement sealed generation");
   sealedObject.info.generation = sealed.generation;
-  const runner = await settleRepairFixture(f, reviewTask, "reviewer", reviewProfile, Buffer.from("{}"), "review.json");
+  const clear = Buffer.from(JSON.stringify({ version: 1, verdict: "clear", candidateSha256: review.messageId }));
+  const runner = await settleRepairFixture(f, reviewTask, "reviewer", reviewProfile, clear, "review.json");
+  assert.equal((await f.call("upload", { ...runner.scope, name: "review.json", type: "application/json", bytes: "e30=" }, "reviewer")).status, 400);
   const input = { ...runner.scope, name: "repair.patch" };
   assert.equal((await f.call("input", input, "implementer")).status, 404);
   assert.deepEqual((await f.call("input", input, "reviewer")).value, { input: sealed, bytes: patch.toString("base64") });
