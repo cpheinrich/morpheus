@@ -127,8 +127,8 @@ public struct ScreenQABatchHandoff {
 
 /// The host's typed adapters. Rebuilt on every render, so each value is the app's current state.
 public struct ScreenQAConfiguration {
-    /// A dictation accessory for the comment editor: the draft, a flag the accessory sets while it
-    /// is busy (Save waits for it), and a callback that ends editor focus when dictation starts.
+    /// A dictation accessory for the comment editor and review notes: the draft, a flag the
+    /// accessory sets while it is busy, and a callback that ends editor focus when dictation starts.
     public typealias Dictation = (Binding<String>, Binding<Bool>, @escaping () -> Void) -> AnyView
 
     /// The app's name in progress and error copy.
@@ -232,13 +232,15 @@ public final class ScreenQAController: ObservableObject {
 
     func startLive() {
         guard let configuration, let accountID = configuration.accountID,
-            let liveConfiguration = configuration.liveSession, let window = live.window
+            let liveConfiguration = configuration.liveSession, let window = live.window, let scene = window.windowScene
         else { return }
         placing = false
         showingHint = false
         live.start(
             accountID: accountID, configuration: liveConfiguration,
-            eligible: { [weak self, weak window] in self?.canRunLive(for: accountID, in: window) == true },
+            eligible: { [weak self, weak window, weak scene] in
+                self?.canRunLive(for: accountID, in: window, scene: scene) == true
+            },
             context: { [weak self, weak window] in self?.liveCaptureContext(in: window) },
             capture: { [weak window] context in
                 guard let window else { return nil }
@@ -246,8 +248,8 @@ public final class ScreenQAController: ObservableObject {
             })
     }
 
-    private func canRunLive(for accountID: String, in window: UIWindow?) -> Bool {
-        guard let window, let scene = window.windowScene, live.window === window,
+    private func canRunLive(for accountID: String, in window: UIWindow?, scene: UIWindowScene?) -> Bool {
+        guard let window, let scene, window.windowScene === scene, live.window === window,
             session.isActive, let configuration, configuration.canComment,
             configuration.accountID == accountID, configuration.liveSession?.isAvailable == true
         else { return false }
@@ -314,6 +316,7 @@ public final class ScreenQAController: ObservableObject {
             error = ScreenCommentSessionError.uploadInProgress(appName: session.appName).localizedDescription
             return
         }
+        live.cancelAuthorization()
         if session.records.contains(where: { !$0.uploaded }) {
             showingExit = true
         } else {
@@ -380,11 +383,14 @@ public struct ScreenQAHost<Content: View>: View {
 
     private var reservesToolbarRow: Bool { session.isActive && configuration.canComment }
     private var offersLauncher: Bool { configuration.showsLauncher && !reservesToolbarRow }
-    private var liveAccount: String? {
-        guard session.isActive, configuration.canComment, scenePhase == .active,
-            configuration.liveSession?.isAvailable == true
+    private var liveOwner: String? {
+        guard configuration.isAvailable, configuration.liveSession?.isAvailable == true
         else { return nil }
         return configuration.accountID
+    }
+
+    private var showsLive: Bool {
+        session.isActive && configuration.isForeground && scenePhase == .active && liveOwner != nil
     }
 
     public var body: some View {
@@ -433,13 +439,29 @@ public struct ScreenQAHost<Content: View>: View {
         .onChange(of: configuration.isAvailable) { _, available in
             if !available { controller.close() }
         }
-        .onChange(of: liveAccount) { old, _ in
+        .onChange(of: liveOwner) { old, _ in
             if old != nil { controller.live.stop() }
         }
+        .onReceive(session.$isActive) { active in
+            if !active { controller.live.stop() }
+        }
+        .onChange(of: showsLive) { _, visible in
+            controller.live.sceneActivationChanged(visible ? .foregroundActive : .foregroundInactive)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { controller.live.stop() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { event in
-            if let scene = event.object as? UIScene, controller.live.window?.windowScene === scene {
-                controller.live.stop()
-            }
+            handleLiveScene(event, as: .foregroundInactive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { event in
+            handleLiveScene(event, as: .foregroundActive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didEnterBackgroundNotification)) { event in
+            handleLiveScene(event, as: .background)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)) { event in
+            handleLiveScene(event, as: .unattached)
         }
         .onDisappear { controller.live.stop() }
         .alert(
@@ -463,6 +485,11 @@ public struct ScreenQAHost<Content: View>: View {
         }
     }
 
+    private func handleLiveScene(_ event: Notification, as state: UIScene.ActivationState) {
+        guard let scene = event.object as? UIScene, controller.live.window?.windowScene === scene else { return }
+        controller.live.sceneActivationChanged(state)
+    }
+
     private var completionTitle: String {
         session.didQueueHandoff ? configuration.handoff?.completionTitle ?? "Comments saved" : "Comments saved"
     }
@@ -472,7 +499,8 @@ public struct ScreenQAHost<Content: View>: View {
         let editing = controller.candidate != nil || controller.showingReview
         return ScreenCommentGesture(
             configuration: configuration,
-            live: liveAccount == nil ? nil : controller.live,
+            live: controller.live,
+            showsLive: showsLive,
             onStartLive: controller.startLive,
             enabled: canComment && !editing && !controller.showingExit,
             showsHeader: canComment && session.isActive && !controller.capturing && !editing

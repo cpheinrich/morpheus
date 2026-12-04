@@ -19,15 +19,25 @@ final class ScreenQALiveSession: ObservableObject {
         let image: CGImage
     }
 
+    private enum Authorization {
+        case checking(Task<Void, Never>)
+        case approved(eligible: () -> Bool, connect: () -> Void)
+    }
+
     @Published private(set) var state = State.ready
     @Published private(set) var isMuted = false
     @Published private(set) var isChangingMute = false
-    weak var window: UIWindow?
+    weak var window: UIWindow? {
+        didSet {
+            if let oldValue, oldValue !== window { cancelAuthorization() }
+        }
+    }
 
     private let clock = ContinuousClock()
     private var startedAt: ContinuousClock.Instant?
     private var sequence: UInt64 = 0
     private var transport: ScreenQALiveTransport?
+    private var authorization: Authorization?
     private var startTask: Task<Void, Never>?
     private var connectionTask: Task<Void, Never>?
     private var captureTask: Task<Void, Never>?
@@ -46,7 +56,46 @@ final class ScreenQALiveSession: ObservableObject {
         eligible: @escaping () -> Bool, context: @escaping () -> CaptureContext?,
         capture: @escaping (CaptureContext) -> CGImage?
     ) {
-        guard state == .ready || state == .error, eligible() else { return }
+        guard state == .ready || state == .error, authorization == nil, eligible() else { return }
+        guard let canStart = configuration.canStart else {
+            connect(accountID: accountID, configuration: configuration, eligible: eligible, context: context,
+                    capture: capture)
+            return
+        }
+        authorization = .checking(Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let approved = eligible() ? await canStart() : false
+            guard let self, !Task.isCancelled else { return }
+            self.authorization = nil
+            guard approved else { return }
+            self.authorization = .approved(eligible: eligible) { [weak self] in
+                self?.connect(accountID: accountID, configuration: configuration, eligible: eligible, context: context,
+                              capture: capture)
+            }
+            self.resumeAuthorizedStart()
+        })
+    }
+
+    func sceneActivationChanged(_ state: UIScene.ActivationState) {
+        switch state {
+        case .foregroundActive: resumeAuthorizedStart()
+        // System permission alerts can make the scene inactive without backgrounding it.
+        case .foregroundInactive: stopTransport()
+        default: stop()
+        }
+    }
+
+    private func resumeAuthorizedStart() {
+        guard case let .approved(eligible, connect) = authorization, eligible() else { return }
+        authorization = nil
+        connect()
+    }
+
+    private func connect(
+        accountID: String, configuration: ScreenQALiveSessionConfiguration,
+        eligible: @escaping () -> Bool, context: @escaping () -> CaptureContext?,
+        capture: @escaping (CaptureContext) -> CGImage?
+    ) {
         self.eligible = eligible
         self.context = context
         startedAt = clock.now
@@ -56,6 +105,7 @@ final class ScreenQALiveSession: ObservableObject {
         startTask = Task {
             do {
                 try Task.checkCancellation()
+                guard eligible() else { throw CancellationError() }
                 let connectedTransport = try await configuration.start(request)
                 startTask = nil
                 transport = connectedTransport
@@ -75,6 +125,16 @@ final class ScreenQALiveSession: ObservableObject {
     }
 
     func stop() {
+        cancelAuthorization()
+        stopTransport()
+    }
+
+    func cancelAuthorization() {
+        if case let .checking(task) = authorization { task.cancel() }
+        authorization = nil
+    }
+
+    private func stopTransport() {
         switch state {
         case .ready, .stopping: return
         case .error: state = .ready
