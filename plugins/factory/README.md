@@ -1171,8 +1171,10 @@ on every request and retry the same request when it returns `preparing`.
 | `{"action":"graph_trace","symbol":"sample.route","direction":"outbound","depth":2}` | Cited `anchor` and up to ten definitions with `direction` and `hop` added |
 
 The graph trace takes a `symbol` from graph search for the same pin, an
-inbound/outbound/both direction and a depth from one to three. Graph queries can
-include `truncated`. Context uses the pinned manifest's corpus rules and a
+inbound/outbound/both direction and a depth from one to three. Pass the symbol
+verbatim, including the leading slash on protobuf routes. Graph search omits
+synthetic HTTP routes without source lines. Graph queries can include
+`truncated`. Context uses the pinned manifest's corpus rules and a
 1,000-token excerpt budget. Query strings and trace symbols are limited to
 256 characters. Context read accepts up to 100 lines. These actions echo
 `project`, `revision`, `action`, `status` and `findings`. Use the echoed

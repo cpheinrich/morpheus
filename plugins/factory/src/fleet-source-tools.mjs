@@ -89,46 +89,65 @@ export async function querySourceContext(server, snapshot, input, signal) {
 
 const nativeLabel = z.string().min(1).max(100);
 const nativeName = z.string().min(1).max(1024);
+const nativePrefix = nativeName.or(z.literal(""));
+const nativePath = path.or(z.literal(""));
 const nativeLine = z.string().regex(/^[1-9][0-9]*-[1-9][0-9]*$/);
-const row = z.tuple([nativeName, nativeLabel, path, nativeLine, z.number()]);
-const group = z.object({ qn_prefix: nativeName, file: path,
-  rows: z.array(z.tuple([nativeName, nativeLabel, nativeLine, z.number(), z.number()])).max(32) });
+const nativeLines = nativeLine.or(z.literal(""));
+const row = z.tuple([nativeName, nativeLabel, nativePath, nativeLines, z.number()]);
+const group = z.object({ qn_prefix: nativePrefix, file: nativePath,
+  rows: z.array(z.tuple([nativeName, nativeLabel, nativeLines, z.number(), z.number()])).max(32) });
 const matchResponse = z.object({ total: z.int().nonnegative(), has_more: z.boolean(),
   rows: z.array(row).max(32).nullable().optional(), groups: z.array(group).max(32).nullable().optional() });
-const traceSide = z.object({ groups: z.array(z.object({ qn_prefix: nativeName,
+const traceSide = z.object({ groups: z.array(z.object({ qn_prefix: nativePrefix,
   rows: z.array(z.tuple([nativeName, depth])).max(maxFindings) })).max(maxFindings).nullable().optional() });
 const traceResponse = z.object({ callers: traceSide.optional(), callees: traceSide.optional(),
   callers_total: z.int().nonnegative().optional(), callees_total: z.int().nonnegative().optional(),
   truncated: z.boolean().optional() });
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const qualifiedName = (prefix, name) => prefix ? `${prefix}.${name}` : name;
+const grpcRoute = /^__grpc__[A-Za-z_][A-Za-z0-9_]*\/[A-Za-z_][A-Za-z0-9_]*$/;
+const httpRoute = /^__route__(?:ANY|GET|HEAD|POST|PUT|DELETE|CONNECT|OPTIONS|TRACE|PATCH)__\/[^\x00-\x1f\x7f]*$/;
+
+function graphFinding(snapshot, projectPrefix, [qn, label, path, lines]) {
+  // Native 0.10.8 emits synthetic HTTP routes with no source lines.
+  if (label === "Route" && httpRoute.test(qn) && lines === "") {
+    if (path && !snapshot.files.has(path)) throw new Error("Source tool citation is outside the snapshot");
+    return [];
+  }
+  // Protobuf routes have source ranges and use a project-independent qualified name.
+  const isGrpc = label === "Route" && grpcRoute.test(qn) && path.endsWith(".proto");
+  if (!isGrpc && !qn.startsWith(projectPrefix)) throw new Error("Graph symbol is outside the project");
+  const symbolText = symbol.parse(isGrpc ? `/${qn}` : qn.slice(projectPrefix.length));
+  // Reserve the leading slash for route symbols. Source symbols start with a module name.
+  if (!isGrpc && symbolText.startsWith("/")) throw new Error("Graph symbol is outside the project");
+  const [from, to] = nativeLine.parse(lines).split("-").map(Number);
+  const finding = { ...assertion(snapshot, { path, from, to }), symbol: symbolText, label };
+  return [{ qn, finding }];
+}
 
 function graphMatches(snapshot, project, raw) {
   const result = matchResponse.parse(raw);
   const rows = result.rows ?? result.groups?.flatMap(({ qn_prefix, file, rows }) =>
-    rows.map(([name, label, lines]) => [`${qn_prefix}.${name}`, label, file, lines])) ?? [];
+    rows.map(([name, label, lines]) => [qualifiedName(qn_prefix, name), label, file, lines])) ?? [];
   if ((result.total > 0 && !rows.length) || rows.length > 32) throw new Error("Unexpected graph response");
-  return { truncated: result.has_more, findings: rows.map(([qn, label, path, lines]) => {
-    if (!qn.startsWith(`${project}.`)) throw new Error("Graph symbol is outside the project");
-    const [from, to] = lines.split("-").map(Number);
-    return { ...assertion(snapshot, { path, from, to }), symbol: symbol.parse(qn.slice(project.length + 1)), label };
-  }) };
+  return { truncated: result.has_more, matches: rows.flatMap(row => graphFinding(snapshot, `${project}.`, row)) };
 }
 
 async function graphTrace(call, snapshot, project, input) {
-  const qualify = symbol => `${project}.${symbol}`;
-  const root = qualify(input.symbol);
+  const route = input.symbol.slice(1);
+  const root = input.symbol.startsWith("/") && grpcRoute.test(route) ? route : qualifiedName(project, input.symbol);
   const raw = await call("trace_path", { project, function_name: root, direction: input.direction,
     depth: input.depth, limit: maxFindings, mode: "calls", format: "json" });
   if (raw.error === "function not found") return { findings: [], truncated: false };
   const traced = traceResponse.parse(raw);
   const hops = [["inbound", traced.callers], ["outbound", traced.callees]].flatMap(([direction, side]) =>
     (side?.groups ?? []).flatMap(({ qn_prefix, rows }) => rows.map(([name, hop]) =>
-      ({ qn: `${qn_prefix}.${name}`, direction, hop }))));
+      ({ qn: qualifiedName(qn_prefix, name), direction, hop }))));
   const selected = hops.slice(0, maxFindings);
   // Trace rows omit files and lines. Resolve the anchor and every reported endpoint on this graph.
   const qn_pattern = `^(${[root, ...selected.map(item => item.qn)].map(escapeRegex).join("|")})$`;
   const found = graphMatches(snapshot, project, await call("search_graph", { project, qn_pattern, limit: 32, format: "json" }));
-  const locations = new Map(found.findings.map(item => [qualify(item.symbol), item]));
+  const locations = new Map(found.matches.map(({ qn, finding }) => [qn, finding]));
   if (!locations.has(root) || selected.some(item => !locations.has(item.qn)) || raw.error)
     throw new Error("Trace is missing source provenance");
   return { anchor: locations.get(root), findings: selected.map(({ qn, ...hop }) => ({ ...locations.get(qn), ...hop })),
@@ -145,7 +164,8 @@ export async function querySourceGraph(server, snapshot, revision, input, signal
     const index = indexStatus.parse(await call("index_status", { project: entry.name, verbose: true }));
     if (index.git.head_sha !== revision) throw new Error("Graph revision differs from snapshot");
     if (input.action === "graph_trace") return graphTrace(call, snapshot, entry.name, input);
-    return graphMatches(snapshot, entry.name, await call("search_graph", { project: entry.name, query: input.query,
+    const { matches, truncated } = graphMatches(snapshot, entry.name, await call("search_graph", { project: entry.name, query: input.query,
       limit: maxFindings, format: "json" }));
+    return { findings: matches.map(({ finding }) => finding), truncated };
   });
 }

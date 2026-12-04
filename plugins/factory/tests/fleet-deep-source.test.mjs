@@ -239,26 +239,117 @@ test("real Codebase Memory indexes and traces the detached revision with source 
       label: "Function", direction: "outbound", hop: 1 }], truncated: false });
 });
 
-test("MCP graph queries refuse a ready index at another pin before calling search", async t => {
-  const f = await fixture(t);
-  const fake = join(f.directory, "mcp.mjs");
+test("real Codebase Memory finds a Next.js handler and protobuf route on a broad GET search",
+  { skip: !graphBinary }, async t => {
+    const f = await fixture(t);
+    const nextRoute = "app/api/items/[id]/route.ts";
+    await mkdir(join(f.repository, "app/api/items/[id]"), { recursive: true });
+    await writeFile(join(f.repository, "package.json"), '{"dependencies":{"next":"16.0.0"}}\n');
+    await writeFile(join(f.repository, nextRoute), "export function GET() { return helper(); }\nfunction helper() { return 3; }\n");
+    await writeFile(join(f.repository, "fixture.proto"),
+      'syntax = "proto3";\nservice Fixture {\n  rpc Get (Request) returns (Request);\n}\nmessage Request {}\n');
+    git(f.repository, "add", ".");
+    git(f.repository, "commit", "-m", "Add Next.js handler and protobuf route");
+    const revision = git(f.repository, "rev-parse", "HEAD");
+    git(f.mirror, "fetch", "--no-tags", f.repository, "main:main");
+    const source = reader(t, f, { graphBinary });
+    const request = await listen(t, source.inspectSource);
+    const graph = async action => (await request(revision, action)).body;
+    const result = await finish(() => graph({ action: "graph_search", query: "GET" }));
+    const handler = { path: nextRoute, from: 1, to: 1, symbol: "app.api.items.[id].route.GET", label: "Function" };
+    const route = { path: "fixture.proto", from: 3, to: 3, symbol: "/__grpc__Fixture/Get", label: "Route" };
+    const definition = { path: "fixture.proto", from: 3, to: 3, symbol: "fixture.Get", label: "Function" };
+    const bySymbol = (a, b) => a.symbol.localeCompare(b.symbol);
+    assert.deepEqual({ ...result, findings: result.findings.slice().sort(bySymbol) }, {
+      project: "fixture", revision, action: "graph_search", status: "available", truncated: false,
+      findings: [route, handler, definition].sort(bySymbol),
+    });
+    assert.deepEqual(await finish(() => graph({ action: "graph_trace", symbol: route.symbol, direction: "both", depth: 2 })),
+      { project: "fixture", revision, action: "graph_trace", status: "available", anchor: route, findings: [], truncated: false });
+  });
+
+async function fakeGraph(t, payloads) {
+  const directory = await mkdtemp(join(await realpath(tmpdir()), "source-graph-fixture-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fake = join(directory, "mcp.mjs");
   await writeFile(fake, `
     import { createInterface } from "node:readline";
+    const payloads = ${JSON.stringify(payloads)};
     for await (const line of createInterface({ input: process.stdin })) {
       const req = JSON.parse(line);
       if (req.id === undefined) continue;
       let result;
       if (req.method === "initialize") result = { protocolVersion: req.params.protocolVersion, capabilities: { tools: {} }, serverInfo: {name: "fixture", version: "1"} };
       else {
-        const payload = req.params.name === "list_projects"
-          ? { projects: [{ name: "fixture", root_path: process.cwd() }] }
-          : { status: "ready", git: { head_sha: "${f.other}" } };
-        if (req.params.name === "search_graph") process.exit(10);
+        const name = req.params.name;
+        const payload = payloads[name] ?? (name === "list_projects"
+          ? { projects: [{ name: "fixture", root_path: process.cwd() }] } : undefined);
+        if (!payload) process.exit(10);
+        if (name !== "list_projects" && req.params.arguments.project !== "fixture") process.exit(11);
+        if (name === "trace_path" && req.params.arguments.function_name !== payload.function) process.exit(12);
         result = { structuredContent: payload, content: [] };
       }
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result }) + "\\n");
     }`);
-  await assert.rejects(querySourceGraph({ command: process.execPath, args: [fake], cwd: f.directory },
-    { root: f.directory, files: new Set() }, f.main, { action: "graph_search", query: "route" }, AbortSignal.timeout(5_000)),
-  /Graph revision differs from snapshot/);
+  return { server: { command: process.execPath, args: [fake], cwd: directory },
+    snapshot: { root: directory, files: new Set(["sample.ts", "fixture.proto"]) } };
+}
+
+const graphPin = "a".repeat(40);
+const ready = { status: "ready", git: { head_sha: graphPin } };
+const getSearch = { action: "graph_search", query: "GET" };
+const runFake = ({ server, snapshot }, input = getSearch) =>
+  querySourceGraph(server, snapshot, graphPin, input, AbortSignal.timeout(5_000));
+
+test("graph queries refuse a different project root or ready revision before search", async t => {
+  await assert.rejects(runFake(await fakeGraph(t, {
+    list_projects: { projects: [{ name: "fixture", root_path: "/other" }] },
+  })), /Graph project differs from snapshot/);
+  await assert.rejects(runFake(await fakeGraph(t, {
+    index_status: { ...ready, git: { head_sha: "b".repeat(40) } },
+  })), /Graph revision differs from snapshot/);
+});
+
+test("broad graph search omits native HTTP routes without lines and keeps cited results", async t => {
+  const rows = [
+    ["__route__GET__/api/v1", "Route", "", "", -8],
+    ["__route__GET__/api/v1.json", "Route", "sample.ts", "", -8],
+    ["fixture.sample.GET", "Function", "sample.ts", "1-2", -10],
+    ["__grpc__Fixture/Get", "Route", "fixture.proto", "3-3", -8],
+  ];
+  const fake = await fakeGraph(t, { index_status: ready, search_graph: { total: rows.length, has_more: true, rows } });
+  assert.deepEqual(await runFake(fake), { findings: [
+    { path: "sample.ts", from: 1, to: 2, symbol: "sample.GET", label: "Function" },
+    { path: "fixture.proto", from: 3, to: 3, symbol: "/__grpc__Fixture/Get", label: "Route" },
+  ], truncated: true });
+});
+
+for (const [name, row, error] of [
+  ["foreign source symbol", ["foreign.sample.GET", "Function", "sample.ts", "1-2", -10], /outside the project/],
+  ["native name on a non-route node", ["__grpc__Fixture/Get", "Function", "fixture.proto", "3-3", -8], /outside the project/],
+  ["unknown route namespace", ["foreign.Fixture/Get", "Route", "fixture.proto", "3-3", -8], /outside the project/],
+  ["gRPC route outside the snapshot", ["__grpc__Fixture/Get", "Route", "other.proto", "3-3", -8], /outside the snapshot/],
+  ["HTTP route outside the snapshot", ["__route__GET__/api/v1", "Route", "other.ts", "", -8], /outside the snapshot/],
+]) {
+  test(`graph search rejects a ${name}`, async t => {
+    const fake = await fakeGraph(t, { index_status: ready, search_graph: { total: 1, has_more: false, rows: [row] } });
+    await assert.rejects(runFake(fake), error);
+  });
+}
+
+test("trace provenance joins grouped rows by their full qualified names", async t => {
+  const qn = "__grpc__Fixture/Get";
+  const groups = [
+    { qn_prefix: "", file: "fixture.proto", rows: [[qn, "Route", "3-3", 0, 1]] },
+    { qn_prefix: "fixture", file: "sample.ts", rows: [[qn, "Function", "1-2", 1, 0]] },
+  ];
+  const fake = await fakeGraph(t, { index_status: ready,
+    trace_path: { function: "fixture." + qn, callers: { groups: [{ qn_prefix: "", rows: [[qn, 1]] }] } },
+    search_graph: { total: 2, has_more: false, groups },
+  });
+  assert.deepEqual(await runFake(fake, { action: "graph_trace", symbol: qn, direction: "inbound", depth: 1 }), {
+    anchor: { path: "sample.ts", from: 1, to: 2, symbol: qn, label: "Function" },
+    findings: [{ path: "fixture.proto", from: 3, to: 3, symbol: "/" + qn, label: "Route", direction: "inbound", hop: 1 }],
+    truncated: false,
+  });
 });
