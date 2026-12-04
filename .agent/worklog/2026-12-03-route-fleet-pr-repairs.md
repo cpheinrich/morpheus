@@ -49,6 +49,24 @@ imports. The merged candidate passed 139 focused Factory tests with one optional
 skip, plugin checks, typecheck, compile, the PM index and enforced complexity. Five functions report
 advisory cognitive complexity. The independent review below covers this exact integrated candidate and retains the earlier dispositions.
 
+
+## Protected independent review runtime candidate
+
+A Standard Codex Fleet worker built the separate review role. The controller authenticated the
+private patch and reproduced tree `94841bb6f95eecb622d3e313d618af62d9d8e5ed` on the exact claimed
+base. The worker reconstructs the candidate commit and tree from sealed input with the pinned
+Manager builder and releases the bounded diff to the existing tool-free relay. The review artifact
+requires a correlated clear verdict, verified cleanup and a live lease. Recovery without sealed
+candidate evidence retains cleanup proof and holds the result.
+
+The candidate also adds direct symlink and gitlink regressions, gives a legitimate empty patch a
+distinct disposition and aligns protected run IDs, branch-ref length and allowed paths. The
+controller passed 175 focused Factory tests and 79 Manager tests with three optional installed
+integration fixtures skipped. Plugin checks, typecheck, compile, PM index, diff and enforcing
+complexity passed. Five functions have advisory cognitive complexity. The packaged builder and
+its dependency resolution passed a worker smoke test. A real protected enrolled host qualification,
+guarded apply, independent review of this implementation and rollout remain open.
+
 ## Independent review
 
 A separate Claude Fleet worker independently reviewed the exact draft and cleared on a condition requiring coverage of four safety holds. A Codex Fleet worker added five cases within the permitted test file. The controller verified the patch scope and reran the required checks. The dormant implementation is cleared. Protected integration and live scheduled qualification remain open.
