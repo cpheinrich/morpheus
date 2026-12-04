@@ -39,15 +39,17 @@ cognitive complexity. The earlier review below covers the original dormant candi
 
 A separate Claude Fleet worker independently reviewed the exact draft and cleared on a condition requiring coverage of four safety holds. A Codex Fleet worker added five cases within the permitted test file. The controller verified the patch scope and reran the required checks. The dormant implementation is cleared. Protected integration and live scheduled qualification remain open.
 
+The dormant candidate passed independent Fleet review in two phases. The first review cleared candidate preparation after its test condition. A fresh Claude worker reviewed exact protected admission, run binding, immutable patch transfer and settlement as high risk and cleared with three minor notes. The current draft remains dormant pending worker runtime, guarded apply and live qualification.
+
 ```morpheus-review
 {
   "version": 2,
   "base": "b3485b1909ec686762d2bafad6f226f839e3285d",
   "reviewed": "a249c8ba826dbb63dff48800e3319fa57c96186b",
-  "covered": "e75b68c3dd11fe6c8f96fb4cd5eff980af1d91c3",
+  "covered": "e4dd6b5914fc3e897bd3ddc21305181c0df50585",
   "authorSession": "01a23e60-77e8-7cf0-97a9-26f03d4f1896",
   "reviewerSession": "e60ce11a-65d8-4499-a3f2-0dcde391ee84",
-  "risk": "normal",
+  "risk": "high",
   "elapsedMinutes": 3.5263666666666666,
   "timing": {
     "source": "runner",
@@ -55,7 +57,7 @@ A separate Claude Fleet worker independently reviewed the exact draft and cleare
     "evidence": "Authenticated Factory runner receipt for the independent Claude session. The Guardian measured the invocation and verified owned cleanup."
   },
   "outcome": "complete",
-  "summary": "A separate Claude Fleet worker independently reviewed the exact draft and cleared on a condition requiring coverage of four safety holds. A Codex Fleet worker added five cases within the permitted test file. The controller verified the patch scope and reran the required checks. The dormant implementation is cleared. Protected integration and live scheduled qualification remain open.",
+  "summary": "The dormant candidate passed independent Fleet review in two phases. The first review cleared candidate preparation after its test condition. A fresh Claude worker reviewed exact protected admission, run binding, immutable patch transfer and settlement as high risk and cleared with three minor notes. The current draft remains dormant pending worker runtime, guarded apply and live qualification.",
   "contextRead": [
     "hq/product/roadmap/MO-26-12-02-22.17.46-route-fleet-pr-repairs.md",
     ".agent/worklog/2026-12-03-route-fleet-pr-repairs.md",
@@ -64,7 +66,9 @@ A separate Claude Fleet worker independently reviewed the exact draft and cleare
     "docs/runbooks/independent-review.md",
     "src/gh-manager/policy.ts",
     "src/gh-manager/github.ts",
-    "src/gh-manager/fleet-pilot.ts"
+    "src/gh-manager/fleet-pilot.ts",
+    ".agent/worklog/MO-26-12-01-15.02.05.md",
+    "plugins/factory/src/host/docs/fleet-task-contract.md"
   ],
   "findings": [
     {
@@ -115,6 +119,69 @@ A separate Claude Fleet worker independently reviewed the exact draft and cleare
       "disposition": "deferred",
       "roadmap": "MO-26-12-02-22.17.46",
       "response": "The hold is safe and dormant. Track clearer protected integration diagnostics on the active repair roadmap item."
+    },
+    {
+      "id": "F01",
+      "turn": 2,
+      "severity": "minor",
+      "description": "A failed, canceled or mistaken role request holds that PR head without a documented recovery path.",
+      "paths": [
+        "plugins/factory/src/fleet-mailbox.mjs",
+        "docs/runbooks/gh-manager.md"
+      ],
+      "disposition": "deferred",
+      "roadmap": "MO-26-12-02-22.17.46",
+      "response": "Keep the one-attempt hold in the dormant slice. Document safe recovery and operator visibility before enabling the service."
+    },
+    {
+      "id": "F02",
+      "turn": 2,
+      "severity": "minor",
+      "description": "The runbook and task contract do not document the new protected enrollment or submission operation.",
+      "paths": [
+        "docs/runbooks/gh-manager.md",
+        "plugins/factory/src/host/docs/fleet-task-contract.md"
+      ],
+      "disposition": "deferred",
+      "roadmap": "MO-26-12-02-22.17.46",
+      "response": "Document the service, worker and apply boundaries together as the active integration proceeds. The route is still dormant."
+    },
+    {
+      "id": "F03",
+      "turn": 2,
+      "severity": "minor",
+      "description": "Tooling and service differ on run ID shape, and neither caps the head ref length explicitly.",
+      "paths": [
+        "src/gh-manager/fleet-repair.ts",
+        "plugins/factory/src/fleet-manager-repair.mjs"
+      ],
+      "disposition": "deferred",
+      "roadmap": "MO-26-12-02-22.17.46",
+      "response": "Align bounds at the trusted runtime and caller boundary before activation. The protected service already rejects invalid scheduled run IDs."
+    }
+  ],
+  "followUps": [
+    {
+      "reviewerSession": "76fec9de-7ddb-4b47-900f-2241f014d7dd",
+      "commit": "e4dd6b5914fc3e897bd3ddc21305181c0df50585",
+      "scopeReason": "Extend the original dormant verification milestone with the already planned first protected admission and settlement slice. A fresh reviewer reviewed the full exact candidate, including the new service boundary.",
+      "handoff": {
+        "reason": "The original bounded reviewer completed. The new independent reviewer received the exact prior record and all original finding dispositions.",
+        "findings": [
+          "R01",
+          "R02",
+          "R03",
+          "R04"
+        ]
+      },
+      "outcome": "cleared",
+      "elapsedMinutes": 4.80975,
+      "timing": {
+        "source": "runner",
+        "durationMs": 288585,
+        "evidence": "Authenticated exact protected admission review from the Factory runner with verified owned cleanup."
+      },
+      "summary": "Verified role-specific enrollment and receipts, dynamic canonical run binding, atomic replay protection and reserve-before-seal. Independently passed 79 focused tests with one optional skip and plugin checks. No substantive findings."
     }
   ]
 }
