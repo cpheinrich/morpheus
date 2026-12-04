@@ -22,6 +22,19 @@ The controller passed 182 focused tests across four GitHub Manager suites, typec
 compile and complexity. The compile reproduced the authenticated tree. The scheduled route
 remains held for protected integration and a genuine first repair.
 
+## Protected admission candidate
+
+Factory implemented the dormant service boundary and refined it so the protected scheduler can supply
+the run ID and UTC time when GitHub actually starts the run. Static enrollment pins the approved target,
+paths and distinct worker roles. The service pins the accepted request, replays identical submissions
+and denies changing the run for the same original PR head. Review consumes the original authenticated
+patch generation through immutable private input. The worker runtimes and apply step still require
+protected integration before this route can be enabled.
+
+Controller validation passed 79 focused plugin tests with one optional installed-provider skip, plugin
+checks, typecheck, compile and PM index. Enforced complexity passed. Two functions report advisory
+cognitive complexity. The earlier review below covers the original dormant candidate only.
+
 ## Independent review
 
 A separate Claude Fleet worker independently reviewed the exact draft and cleared on a condition requiring coverage of four safety holds. A Codex Fleet worker added five cases within the permitted test file. The controller verified the patch scope and reran the required checks. The dormant implementation is cleared. Protected integration and live scheduled qualification remain open.
