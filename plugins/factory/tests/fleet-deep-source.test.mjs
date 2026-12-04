@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { createFleetApi } from "../src/fleet-api.mjs";
+import { createSourceInspectionReader } from "../src/fleet-deep-source.mjs";
+import { materializeSourceSnapshot } from "../src/fleet-source-snapshot.mjs";
+import { querySourceGraph } from "../src/fleet-source-tools.mjs";
+
+const cli = fileURLToPath(new URL("../../../dist/cli/index.js", import.meta.url));
+const graphBinary = process.env.FACTORY_TEST_CBM_BINARY;
+const tantivyPython = process.env.FACTORY_TEST_TANTIVY_PYTHON;
+const trustedExecutable = async () => {};
+const git = (cwd, ...args) => execFileSync("/usr/bin/git", ["-C", cwd, ...args], {
+  encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+}).trim();
+
+async function fixture(t, outside = false) {
+  const directory = await mkdtemp(join(await realpath(tmpdir()), "source-qa-fixture-"));
+  const cleanup = [];
+  t.after(async () => {
+    for (const close of cleanup) await close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const repository = join(directory, "repo");
+  const mirror = join(directory, "mirror.git");
+  const scratch = join(directory, "scratch");
+  await mkdir(scratch, { mode: 0o700 });
+  git(directory, "init", "--initial-branch=main", repository);
+  git(repository, "config", "user.name", "Fixture");
+  git(repository, "config", "user.email", "fixture@example.invalid");
+  await writeFile(join(repository, "morpheus.json"), "{}\n");
+  await writeFile(join(repository, "AGENTS.md"), "# Fixture\n\nThe saffron workflow is pinned.\n");
+  await writeFile(join(repository, "sample.ts"),
+    "export function route() { return helper(); }\nexport function helper() { return 3; }\n", { mode: 0o700 });
+  await writeFile(join(repository, "internal.md"), "Not in the Context corpus.\n");
+  await symlink(outside ? "/etc/passwd" : "AGENTS.md", join(repository, "CLAUDE.md"));
+  git(repository, "add", ".");
+  git(repository, "commit", "-m", "Pinned main");
+  const main = git(repository, "rev-parse", "HEAD");
+  git(repository, "switch", "-c", "preview");
+  await writeFile(join(repository, "AGENTS.md"), "# Fixture\n\nThe lavender workflow is pinned.\n");
+  git(repository, "commit", "-am", "Approved preview");
+  const preview = git(repository, "rev-parse", "HEAD");
+  git(repository, "switch", "-c", "other", "main");
+  git(repository, "commit", "--allow-empty", "-m", "Unapproved branch");
+  const other = git(repository, "rev-parse", "HEAD");
+  git(repository, "switch", "main");
+  await writeFile(join(repository, "AGENTS.md"), "# Fixture\n\nThe new main content is different.\n");
+  git(repository, "commit", "-am", "Advance main");
+  git(directory, "clone", "--mirror", repository, mirror);
+  git(mirror, "remote", "set-url", "origin", "/must-stay-offline");
+  const projects = { fixture: { mirror, scratch, mainRef: "refs/heads/main", branches: { [preview]: "refs/heads/preview" } } };
+  return { directory, mirror, scratch, main, preview, other, projects, cleanup };
+}
+
+function reader(t, f, config, dependencies = { trustedExecutable }) {
+  const source = createSourceInspectionReader(f.projects, { scratch: f.scratch, projects: ["fixture"], ...config }, dependencies);
+  f.cleanup.push(() => source.close());
+  return source;
+}
+
+async function listen(t, inspectSource) {
+  const config = { users: { reader: { role: "source_reader", projects: ["fixture"] }, viewer: { role: "viewer" } } };
+  const server = createServer(createFleetApi({ config, verifyToken: async uid => ({ uid }), inspectSource }));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  return async (revision, request, { uid = "reader", project = "fixture" } = {}) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/v1`, {
+      method: "POST", headers: { Authorization: `Bearer ${uid}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ op: "inspect_source", project, revision, request }),
+    });
+    return { code: response.status, body: await response.json() };
+  };
+}
+
+async function finish(call) {
+  const signal = AbortSignal.timeout(65_000);
+  for (;;) {
+    const result = await call();
+    if (result.status !== "preparing") return result;
+    await delay(40, undefined, { signal });
+  }
+}
+
+test("deep requests use the source role and revision grants and preserve the Git fast path", async t => {
+  const f = await fixture(t);
+  const { inspectSource } = reader(t, f, { contextBinary: "/missing/operator/binary" }, {});
+  const request = await listen(t, inspectSource);
+  const action = { action: "context_read", path: "AGENTS.md", from: 1, to: 3 };
+  assert.equal((await request(f.main, action, { uid: "viewer" })).code, 403);
+  assert.equal((await request(f.main, action, { project: "unrelated" })).code, 403);
+  assert.equal((await request(f.main, { ...action, path: "../AGENTS.md" })).code, 400);
+  assert.equal((await request(f.main, { ...action, path: ".git/AGENTS.md" })).code, 400);
+  assert.equal((await request(f.main, { ...action, from: 0 })).code, 400);
+  assert.equal((await request(f.main, { ...action, to: 101 })).code, 400);
+  assert.equal((await request(f.main, { ...action, worktree: "/tmp" })).code, 400);
+  assert.equal((await request(f.main, { action: "graph_trace", symbol: "route", depth: 4, direction: "both" })).code, 400);
+  const read = async (sha, action) => (await request(sha, action)).body;
+  assert.deepEqual(await read(f.other, action), { project: "fixture", revision: f.other, action: action.action,
+    findings: [], status: "unavailable", reason: "source" });
+  assert.deepEqual(await readdir(f.scratch), []);
+  const fast = await read(f.main, { action: "search", query: "saffron" });
+  assert.deepEqual(fast.findings, [{ path: "AGENTS.md", line: 3, text: "The saffron workflow is pinned." }]);
+  assert.deepEqual(await readdir(f.scratch), []);
+  const first = await read(f.preview, action);
+  assert.deepEqual(first, { project: "fixture", revision: f.preview, action: action.action, findings: [],
+    status: "preparing", reason: "snapshot" });
+  const final = await finish(() => read(f.preview, action));
+  assert.deepEqual(final, { ...first, status: "unavailable", reason: "tool_unavailable" });
+});
+
+test("materialized source verifies bytes and refuses out-of-scope links", async t => {
+  const f = await fixture(t);
+  const snapshot = await materializeSourceSnapshot(f.scratch, f.mirror, f.main, AbortSignal.timeout(15_000));
+  try {
+    assert.equal(git(snapshot.root, "rev-parse", "HEAD"), f.main);
+    assert.equal((await lstat(snapshot.root)).mode & 0o777, 0o500);
+    assert.equal((await lstat(join(snapshot.root, "sample.ts"))).mode & 0o777, 0o500);
+    assert.equal(snapshot.files.has("CLAUDE.md"), false);
+  } finally {
+    await snapshot.close();
+  }
+  const unsafe = await fixture(t, true);
+  await assert.rejects(materializeSourceSnapshot(unsafe.scratch, unsafe.mirror, unsafe.main, AbortSignal.timeout(15_000)),
+    /link leaves its source tree/);
+  assert.deepEqual(await readdir(unsafe.scratch), []);
+});
+
+test("real Context MCP searches and reads the approved preview with cited lines", { skip: !tantivyPython }, async t => {
+  const f = await fixture(t);
+  const wrapper = join(f.directory, "trusted-morpheus");
+  await writeFile(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${cli}" "$@"\n`, { mode: 0o700 });
+  const source = reader(t, f, { contextBinary: wrapper, tantivyPython });
+  const request = await listen(t, source.inspectSource);
+  const read = async (sha, action) => (await request(sha, action)).body;
+  const search = { action: "context_search", query: "lavender workflow" };
+  const result = await finish(() => read(f.preview, search));
+  assert.deepEqual(result.findings, [{ path: "AGENTS.md", from: 1, to: 3 }]);
+  assert.equal(result.revision, f.preview);
+  assert.match(result.excerpt, /lavender workflow/);
+  assert.doesNotMatch(result.excerpt, /saffron|new main content/);
+  const cited = await finish(() => read(f.preview, { action: "context_read", ...result.findings[0] }));
+  assert.equal(cited.status, "available");
+  assert.deepEqual(cited.findings, result.findings);
+  const singleLine = await finish(() => read(f.preview, { action: "context_read", path: "AGENTS.md", from: 3, to: 3 }));
+  assert.deepEqual(singleLine.findings, [{ path: "AGENTS.md", from: 3, to: 3 }]);
+  const outside = await finish(() => read(f.preview, { action: "context_read", path: "internal.md", from: 1, to: 1 }));
+  assert.equal(outside.status, "unavailable");
+  git(f.mirror, "update-ref", "-d", "refs/heads/preview");
+  assert.deepEqual(await read(f.preview, search), { project: "fixture", revision: f.preview,
+    action: search.action, findings: [], status: "preparing", reason: "source" });
+  await source.close();
+  assert.deepEqual(await readdir(f.scratch), []);
+});
+
+test("real Codebase Memory indexes and traces the detached revision with source lines", { skip: !graphBinary }, async t => {
+  const f = await fixture(t);
+  const source = reader(t, f, { graphBinary });
+  const request = await listen(t, source.inspectSource);
+  const graph = async action => (await request(f.main, action)).body;
+  const result = await finish(() => graph({ action: "graph_search", query: "route" }));
+  assert.deepEqual(result, { project: "fixture", revision: f.main, action: "graph_search", status: "available",
+    findings: [{ path: "sample.ts", from: 1, to: 1, symbol: "sample.route", label: "Function" }], truncated: false });
+  const traced = await finish(() => graph({ action: "graph_trace", symbol: "sample.route", direction: "outbound", depth: 2 }));
+  assert.deepEqual(traced, { project: "fixture", revision: f.main, action: "graph_trace", status: "available",
+    anchor: result.findings[0], findings: [{ path: "sample.ts", from: 2, to: 2, symbol: "sample.helper",
+      label: "Function", direction: "outbound", hop: 1 }], truncated: false });
+});
+
+test("MCP graph queries refuse a ready index at another pin before calling search", async t => {
+  const f = await fixture(t);
+  const fake = join(f.directory, "mcp.mjs");
+  await writeFile(fake, `
+    import { createInterface } from "node:readline";
+    for await (const line of createInterface({ input: process.stdin })) {
+      const req = JSON.parse(line);
+      if (req.id === undefined) continue;
+      let result;
+      if (req.method === "initialize") result = { protocolVersion: req.params.protocolVersion, capabilities: { tools: {} }, serverInfo: {name: "fixture", version: "1"} };
+      else {
+        const payload = req.params.name === "list_projects"
+          ? { projects: [{ name: "fixture", root_path: process.cwd() }] }
+          : { status: "ready", git: { head_sha: "${f.other}" } };
+        if (req.params.name === "search_graph") process.exit(10);
+        result = { structuredContent: payload, content: [] };
+      }
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result }) + "\\n");
+    }`);
+  await assert.rejects(querySourceGraph({ command: process.execPath, args: [fake], cwd: f.directory },
+    { root: f.directory, files: new Set() }, f.main, { action: "graph_search", query: "route" }, AbortSignal.timeout(5_000)),
+  /Graph revision differs from snapshot/);
+});

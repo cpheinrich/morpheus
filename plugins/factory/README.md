@@ -1151,6 +1151,64 @@ active. Scope refusals return HTTP 403. Before enabling a consumer, qualify both
 main and an approved preview SHA through the configured HTTPS ingress and verify
 that an unrelated UID, ungranted project, and unapproved revision cannot read source.
 
+#### Pinned Context and Graph
+
+The same `POST /v1` envelope accepts four optional actions for an existing
+`source_reader` identity. Keep the approved project and 40-character revision
+on every request and retry the same request when it returns `preparing`.
+
+| `request` | Available response |
+| --- | --- |
+| `{"action":"context_search","query":"fixture workflow"}` | `excerpt` and `findings` with `path`, `from` and `to` |
+| `{"action":"context_read","path":"AGENTS.md","from":1,"to":3}` | Cited `excerpt` with inclusive, one-based lines. A truncated read can include `next`. |
+| `{"action":"graph_search","query":"route"}` | Up to ten definitions with `path`, `from`, `to`, `symbol` and `label` |
+| `{"action":"graph_trace","symbol":"sample.route","direction":"outbound","depth":2}` | Cited `anchor` and up to ten definitions with `direction` and `hop` added |
+
+The graph trace takes a `symbol` from graph search for the same pin, an
+inbound/outbound/both direction and a depth from one to three. Graph queries can
+include `truncated`. Context uses the pinned manifest's corpus rules and a
+1,000-token excerpt budget. Query strings and trace symbols are limited to
+256 characters. Context read accepts up to 100 lines. These actions echo
+`project`, `revision`, `action`, `status` and `findings`. Use the echoed
+revision for all citations. An available result can have zero findings.
+
+`preparing` can mean the local ref is pending, the snapshot or query is
+running, or the service is at capacity. `unavailable` can mean the pin is
+outside the current ref grant, the snapshot failed verification, or the
+requested tool or record is unavailable. Deep queries have no effect on
+the warm status, literal search or source read responses. A client can keep
+voice running and poll deep queries separately with backoff.
+
+In the private service config, add an optional `deepSource` object with
+`projects` drawn from the existing enrollment and an absolute `scratch`
+directory owned by the dedicated non-root source service with mode `0700`.
+Configure `contextBinary` and `tantivyPython` for Context and/or
+`graphBinary` for Codebase Memory. Each configured executable must be an
+absolute, canonical, operator-protected regular file. Use a trusted launcher
+with an absolute interpreter if it needs a non-system Node or Python. Context
+requires the reviewed Morpheus CLI and its Tantivy 0.27.0 runtime. The graph
+requires the native Codebase Memory 0.10.8 executable. The service uses the
+existing mirror and Firebase enrollment. The MCP subprocesses get private
+homes, scratch directories and a minimal environment.
+
+The service keeps two detached snapshots, up to one background query per
+snapshot, and up to 16 results for each snapshot. An idle snapshot expires
+after five minutes. Failed queries can be retried after 30 seconds. Snapshot
+limits are 20,000 tracked files, 128 MiB of blobs total and 8 MiB per blob.
+Submodules, noncanonical paths, dangling or external links and checkout
+transformations that change a blob make deep inspection unavailable. Source
+file contents come from the mirror with hooks and remote access disabled.
+Use a dedicated service identity with read access to the mirror. Supervisors
+continue to refresh the approved refs independently and retain the referenced
+objects. After an abrupt exit, a supervisor can remove abandoned
+`source-context-*` directories from the dedicated scratch and that service's
+`fleet-cbm-live-qa-*` runtimes after verifying their processes have exited.
+
+Before consumer rollout, qualify reachable main and enrolled preview pins
+through the existing authenticated HTTPS route. Check the actual symbols,
+record citations and SHA, then repeat with a revoked preview ref, unauthorized
+project and unrelated identity. Record cold and warm timing on that host.
+
 ### Controller private task inputs
 
 Use the existing authenticated `POST /v1` endpoint. The upload and submission must use
