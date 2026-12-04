@@ -1673,6 +1673,14 @@ upstream of its canonical Git mirror before fetch and the worker verifies its ow
 enrollment and exact source. Protected apply checks the receipt against the caller configuration
 and live PR. Unavailable results and other owner session work wait. The schedule, collaborator
 session path and original Morpheus submission identity carry forward.
+The scheduled repair candidate tooling is an opt-in integration point for that protected caller.
+It derives a reproducible child commit and tree from a private patch in temporary Git storage
+and checks the Manager's path and visual evidence rules against the exact base and PR changes.
+Before apply it reconstructs the same candidate and checks an independent clear review from
+authenticated Factory task, termination and artifact reads. Both results bind to the scheduled
+admission, target, original head, base, patch digest and candidate. Live eligibility, the expected
+head update and required CI remain with the existing protected GitHub path. Candidate tooling
+ships without scheduler or apply wiring.
 The separate Morpheus-only Security import review workflow reuses the Manager's private caller
 and model credential, but gives its reviewer a read-only repository token. It accepts only a
 Security App-attested import candidate, records a separate App-owned result for the exact head,
