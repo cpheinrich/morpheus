@@ -64,7 +64,7 @@ The reviewer used cited record reads and the exact checkout after ranked context
         "plugins/factory/src/fleet-repair-worker.mjs"
       ],
       "disposition": "deferred",
-      "roadmap": "MO-26-12-03-19.25.59",
+      "roadmap": "MO-26-12-03-19.32.41",
       "response": "The reviewer independently confirmed the exact compiled closure. The protected commissioning task must validate the actual pinned kit before enrollment. Track a direct CI drift check there."
     },
     {
@@ -75,7 +75,7 @@ The reviewer used cited record reads and the exact checkout after ranked context
         "plugins/factory/src/fleet-repair-worker.mjs"
       ],
       "disposition": "deferred",
-      "roadmap": "MO-26-12-03-19.25.59",
+      "roadmap": "MO-26-12-03-19.32.41",
       "response": "The reviewed pinned closure contains neither kind of dependency. Keep the documented missing-target hold and track broader package compatibility with qualification."
     }
   ]
