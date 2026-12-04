@@ -364,6 +364,8 @@ exact remote branch. One Git push sends the verified single child to that fully 
 ref with an explicit lease for its original SHA. The head lease is atomic and also refuses a
 concurrent reset to an ancestor or a branch deletion. Base, policy and eligibility are live
 snapshots. Ordinary exact-head review and required CI remain in force.
+Each token-scoped `gh` read uses an empty private `GH_CONFIG_DIR` under the OS temp directory
+with `HOME` unset, then removes the directory when the call ends.
 
 After any push attempt, the tool reads that same ref once and reports the SHA it observed.
 An observed candidate records success. An observed old or different SHA, or an unavailable read,

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type { LiveState, Operation } from "./decision.js";
 import type { PreviewSources } from "./preview.js";
 import { EVIDENCE_TAG_PREFIX, type EvidenceItem, evidencePath, evidenceUrl } from "./evidence.js";
@@ -25,10 +25,26 @@ export function assertRepository(repo: string): string {
 }
 
 function gh(args: string[], input?: string, token?: string): string {
-  return execFileSync("gh", args, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024,
-    ...(input !== undefined ? { input } : {}),
-    ...(token === undefined ? {} : { env: { PATH: process.env.PATH, GH_TOKEN: token, GH_PROMPT_DISABLED: "1" }, timeout: 30_000 }),
-  }).trim();
+  let configDir: string | undefined;
+  try {
+    if (token !== undefined) {
+      const tempRoot = realpathSync.native(tmpdir());
+      const cwd = realpathSync.native(process.cwd());
+      if (tempRoot === cwd || tempRoot.startsWith(join(cwd, sep))) {
+        throw new Error("The OS temp directory must be outside the gh working directory");
+      }
+      configDir = mkdtempSync(join(tempRoot, "morpheus-gh-config-"));
+    }
+    return execFileSync("gh", args, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024,
+      ...(input !== undefined ? { input } : {}),
+      ...(token === undefined ? {} : {
+        env: { PATH: process.env.PATH, GH_TOKEN: token, GH_PROMPT_DISABLED: "1", GH_CONFIG_DIR: configDir },
+        timeout: 30_000,
+      }),
+    }).trim();
+  } finally {
+    if (configDir !== undefined) rmSync(configDir, { recursive: true, force: true });
+  }
 }
 
 function api<T>(path: string, ...args: string[]): T {

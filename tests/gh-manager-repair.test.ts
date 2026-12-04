@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyFleetRepair, prepareFleetRepair, repairCandidateDigest, repairImplementationBrief, repairMessageId, repairReviewBrief,
@@ -213,12 +213,25 @@ async function stubApply(fixture: ApplyFixture, options: {
   const url = `https://github.com/${fixture.request.target.repo}.git`;
   const calls: string[][] = [];
   const reads: string[] = [];
+  const configDirs = new Set<string>();
+  const tempRoot = realpathSync.native(tmpdir());
+  const cwd = realpathSync.native(process.cwd());
+  const checkout = realpathSync.native(fixture.checkout);
   vi.mocked(execFileSync).mockImplementation((file, argv, config) => {
     const args = argv as string[];
     const env = (config as { env: NodeJS.ProcessEnv }).env;
     if (file === "gh") {
       expect(args.slice(0, 3)).toEqual(["api", "--hostname", "github.com"]);
       expect(env["GH_TOKEN"]).toBe(fixture.input.token);
+      expect(env["HOME"]).toBeUndefined();
+      const configDir = env["GH_CONFIG_DIR"] ?? "";
+      expect(isAbsolute(configDir)).toBe(true);
+      expect(dirname(configDir)).toBe(tempRoot);
+      expect([cwd, checkout].some(root => configDir === root || configDir.startsWith(join(root, sep)))).toBe(false);
+      expect(statSync(configDir).mode & 0o777).toBe(0o700);
+      expect(readdirSync(configDir)).toEqual([]);
+      expect(configDirs.has(configDir)).toBe(false);
+      configDirs.add(configDir);
       const path = args.at(-1)!;
       reads.push(path);
       const value = fixture.api.get(path);
@@ -244,7 +257,7 @@ async function stubApply(fixture: ApplyFixture, options: {
     return result;
   });
   const { client } = transport(fixture.implementation, fixture.verdict);
-  return { calls, reads, apply: () => applyFleetRepair(fixture.input, fixture.candidate, client) };
+  return { calls, reads, configDirs, apply: () => applyFleetRepair(fixture.input, fixture.candidate, client) };
 }
 
 describe("guarded scheduled Fleet apply", () => {
@@ -259,7 +272,7 @@ describe("guarded scheduled Fleet apply", () => {
     git(fixture.checkout, "remote", "set-url", "origin", sibling);
     const before = gitState(fixture);
     const siblingBefore = git(sibling, "show-ref");
-    const { apply, calls, reads } = await stubApply(fixture);
+    const { apply, calls, reads, configDirs } = await stubApply(fixture);
     expect(await apply()).toMatchObject({
       status: "applied", candidate, candidateSha256: repairCandidateDigest(candidate), observedHead: candidate.head,
     });
@@ -274,6 +287,19 @@ describe("guarded scheduled Fleet apply", () => {
     expect(git(sibling, "show-ref")).toBe(siblingBefore);
     expect(await apply()).toMatchObject({ status: "hold", reason: "head-changed", observedHead: candidate.head });
     expect(calls.slice(3)).toEqual([read]);
+    expect([...configDirs].filter(dir => existsSync(dir))).toEqual([]);
+  });
+
+  it("removes the private gh config after a failed policy read", async () => {
+    const fixture = await applyFixture();
+    fixture.api.delete(fixture.policyPath);
+    const before = gitState(fixture);
+    const { apply, calls, reads, configDirs } = await stubApply(fixture);
+    expect(await apply()).toEqual({ status: "hold", reason: "live-state-unavailable" });
+    expect(reads.at(-1)).toBe(fixture.policyPath);
+    expect([...configDirs].filter(dir => existsSync(dir))).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(gitState(fixture)).toEqual(before);
   });
 
   it.each(["advance", "reset", "delete"] as const)("never writes after a raced %s", async kind => {
@@ -329,7 +355,6 @@ describe("guarded scheduled Fleet apply", () => {
     }],
     ["disabled policy", "policy-disabled", f => { f.api.set(f.policyPath, '{"version":1,"actions":{"repair":false}}'); }],
     ["changed policy", "policy-changed", f => { f.api.set(f.policyPath, '{"version":1,"protectedPaths":["src"]}'); }],
-    ["missing policy", "live-state-unavailable", f => { f.api.delete(f.policyPath); }],
     ["different author ID", "stale-pr", f => { f.pull.user.id++; }],
     ["revoked authority", "stale-pr", f => { f.pull.author_association = "NONE"; }],
     ["draft", "stale-pr", f => { f.pull.draft = true; }],

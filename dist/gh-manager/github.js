@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { EVIDENCE_TAG_PREFIX, evidencePath, evidenceUrl } from "./evidence.js";
 import { GH_MANAGER_LOGIN, GH_MANAGER_POLICY_PATH, LOG_LABEL, parsePolicy, TRUSTED_ASSOCIATIONS } from "./policy.js";
 import { parseMarker } from "./sweep.js";
@@ -20,10 +20,28 @@ export function assertRepository(repo) {
     return repo;
 }
 function gh(args, input, token) {
-    return execFileSync("gh", args, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024,
-        ...(input !== undefined ? { input } : {}),
-        ...(token === undefined ? {} : { env: { PATH: process.env.PATH, GH_TOKEN: token, GH_PROMPT_DISABLED: "1" }, timeout: 30_000 }),
-    }).trim();
+    let configDir;
+    try {
+        if (token !== undefined) {
+            const tempRoot = realpathSync.native(tmpdir());
+            const cwd = realpathSync.native(process.cwd());
+            if (tempRoot === cwd || tempRoot.startsWith(join(cwd, sep))) {
+                throw new Error("The OS temp directory must be outside the gh working directory");
+            }
+            configDir = mkdtempSync(join(tempRoot, "morpheus-gh-config-"));
+        }
+        return execFileSync("gh", args, { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024,
+            ...(input !== undefined ? { input } : {}),
+            ...(token === undefined ? {} : {
+                env: { PATH: process.env.PATH, GH_TOKEN: token, GH_PROMPT_DISABLED: "1", GH_CONFIG_DIR: configDir },
+                timeout: 30_000,
+            }),
+        }).trim();
+    }
+    finally {
+        if (configDir !== undefined)
+            rmSync(configDir, { recursive: true, force: true });
+    }
 }
 function api(path, ...args) {
     return JSON.parse(gh(["api", path, ...args]));
