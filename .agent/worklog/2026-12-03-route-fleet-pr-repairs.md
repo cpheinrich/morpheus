@@ -64,8 +64,8 @@ distinct disposition and aligns protected run IDs, branch-ref length and allowed
 controller passed 175 focused Factory tests and 79 Manager tests with three optional installed
 integration fixtures skipped. Plugin checks, typecheck, compile, PM index, diff and enforcing
 complexity passed. Five functions have advisory cognitive complexity. The packaged builder and
-its dependency resolution passed a worker smoke test. A real protected enrolled host qualification,
-guarded apply, independent review of this implementation and rollout remain open.
+its dependency resolution passed a worker smoke test. Independent review cleared the exact runtime.
+A real protected enrolled host qualification, guarded apply and rollout remain open.
 
 ## Independent review
 
@@ -73,16 +73,18 @@ A separate Claude Fleet worker independently reviewed the exact draft and cleare
 
 The dormant candidate passed independent Fleet review in two phases. The first review cleared candidate preparation after its test condition. A fresh Claude worker reviewed exact protected admission, run binding, immutable patch transfer and settlement as high risk and cleared with three minor notes. The current draft remains dormant pending worker runtime, guarded apply and live qualification.
 
-Independent Fleet review cleared candidate preparation after its test condition, then cleared protected admission and the exact integrated implementation runtime. The runtime reviewer passed 139 focused tests with one optional provider skip and checked the private patch path and file-mode guards in a synthetic repository. Three minor notes remain on the active roadmap. Reviewer reconstruction, guarded apply and live qualification remain open.
+Four independent Fleet turns cleared the dormant candidate preparation, admission, implementation worker and sealed review worker. The final reviewer independently passed 89 Factory and 27 Manager tests, verified generated outputs and checked live, expired and canceled lease settlement against synthetic state. The current draft still needs guarded apply and protected qualification. The active roadmap tracks package authority, lease regression coverage and the empty-patch result test.
 
 The runtime reviewer searched the live project context and read the changed contract and runbook sections. The reviewer used the supplied review packet and did not read the full architecture or independent review runbook during this turn.
+
+The sealed-runtime reviewer read the scheduled repair record sections and the independent review runbook headings. The supplied review contract governed the turn.
 
 ```morpheus-review
 {
   "version": 2,
   "base": "b3485b1909ec686762d2bafad6f226f839e3285d",
   "reviewed": "a249c8ba826dbb63dff48800e3319fa57c96186b",
-  "covered": "4c7a8442c5674052b9e4788b76702f1b28dddca5",
+  "covered": "af8e233c1e1ed23e68d99d9e244f97f7ceb77615",
   "authorSession": "01a23e60-77e8-7cf0-97a9-26f03d4f1896",
   "reviewerSession": "e60ce11a-65d8-4499-a3f2-0dcde391ee84",
   "risk": "high",
@@ -93,7 +95,7 @@ The runtime reviewer searched the live project context and read the changed cont
     "evidence": "Authenticated Factory runner receipt for the independent Claude session. The Guardian measured the invocation and verified owned cleanup."
   },
   "outcome": "complete",
-  "summary": "Independent Fleet review cleared candidate preparation after its test condition, then cleared protected admission and the exact integrated implementation runtime. The runtime reviewer passed 139 focused tests with one optional provider skip and checked the private patch path and file-mode guards in a synthetic repository. Three minor notes remain on the active roadmap. Reviewer reconstruction, guarded apply and live qualification remain open.",
+  "summary": "Four independent Fleet turns cleared the dormant candidate preparation, admission, implementation worker and sealed review worker. The final reviewer independently passed 89 Factory and 27 Manager tests, verified generated outputs and checked live, expired and canceled lease settlement against synthetic state. The current draft still needs guarded apply and protected qualification. The active roadmap tracks package authority, lease regression coverage and the empty-patch result test.",
   "contextRead": [
     "hq/product/roadmap/MO-26-12-02-22.17.46-route-fleet-pr-repairs.md",
     ".agent/worklog/2026-12-03-route-fleet-pr-repairs.md",
@@ -192,9 +194,8 @@ The runtime reviewer searched the live project context and read the changed cont
         "src/gh-manager/fleet-repair.ts",
         "plugins/factory/src/fleet-manager-repair.mjs"
       ],
-      "disposition": "deferred",
-      "roadmap": "MO-26-12-02-22.17.46",
-      "response": "Align bounds at the trusted runtime and caller boundary before activation. The protected service already rejects invalid scheduled run IDs."
+      "disposition": "fixed",
+      "response": "Aligned positive decimal run IDs, 255-character head refs and literal unique paths across the protected caller, service and worker."
     },
     {
       "id": "N01",
@@ -205,9 +206,8 @@ The runtime reviewer searched the live project context and read the changed cont
         "plugins/factory/tests/fleet-repair-worker.test.mjs",
         "plugins/factory/src/fleet-repair-worker.mjs"
       ],
-      "disposition": "deferred",
-      "roadmap": "MO-26-12-02-22.17.46",
-      "response": "The independent reviewer reproduced both holds in a throwaway repository. Add focused Factory coverage with the review worker boundary."
+      "disposition": "fixed",
+      "response": "Direct Factory patch tests now cover both symlink and gitlink modes in the changed worker path. The independent reviewer confirmed the exact cases."
     },
     {
       "id": "N02",
@@ -218,9 +218,8 @@ The runtime reviewer searched the live project context and read the changed cont
         "plugins/factory/src/fleet-repair-worker.mjs",
         "plugins/factory/scripts/fleet-executor.mjs"
       ],
-      "disposition": "deferred",
-      "roadmap": "MO-26-12-02-22.17.46",
-      "response": "Keep the safe same-head hold. Track a distinct no-repair result or clearer instructions with the protected worker integration."
+      "disposition": "fixed",
+      "response": "A matching empty patch now yields a distinct no-repair summary and retains the same-head hold. N05 separately tracks automated coverage of the terminal summary."
     },
     {
       "id": "N03",
@@ -232,9 +231,48 @@ The runtime reviewer searched the live project context and read the changed cont
         "plugins/factory/src/fleet-manager-repair.mjs",
         "plugins/factory/src/fleet-repair-worker.mjs"
       ],
+      "disposition": "fixed",
+      "response": "Aligned run ID, branch-ref bound, literal path grammar and duplicate rejection across protected tooling, admission and runtime. The independent reviewer compared each layer."
+    },
+    {
+      "id": "N04",
+      "turn": 4,
+      "severity": "minor",
+      "description": "Kit qualification checks the entry, package manifest and node_modules root but does not verify transitive file ownership or dependency link targets.",
+      "paths": [
+        "plugins/factory/src/fleet-repair-worker.mjs",
+        "plugins/factory/src/host/docs/fleet-task-contract.md"
+      ],
       "disposition": "deferred",
       "roadmap": "MO-26-12-02-22.17.46",
-      "response": "Align protected validation before activation, with consistent caller bounds and path checks at service admission. Current mismatches fail closed."
+      "response": "Require and verify root-controlled transitive package contents and dependency targets before live commission. The dormant branch remains held for protected qualification."
+    },
+    {
+      "id": "N05",
+      "turn": 4,
+      "severity": "minor",
+      "description": "The empty-patch supervisor result summary and artifact omission lack a direct regression.",
+      "paths": [
+        "plugins/factory/scripts/fleet-executor.mjs",
+        "plugins/factory/src/fleet-execution.mjs"
+      ],
+      "disposition": "deferred",
+      "roadmap": "MO-26-12-02-22.17.46",
+      "response": "Track end-to-end focused coverage of the no-repair result and unchanged same-head hold."
+    },
+    {
+      "id": "N06",
+      "turn": 4,
+      "severity": "minor",
+      "description": "Review upload and settlement lack direct automated expiration and cancel regressions.",
+      "paths": [
+        "plugins/factory/src/fleet-claims.mjs",
+        "plugins/factory/src/fleet-api.mjs",
+        "plugins/factory/tests/fleet-workspace.test.mjs"
+      ],
+      "disposition": "deferred",
+      "roadmap": "MO-26-12-02-22.17.46",
+      "response": "The independent reviewer verified the existing behavior with a synthetic transaction. Add focused regression coverage across the service gates."
     }
   ],
   "followUps": [
@@ -285,6 +323,34 @@ The runtime reviewer searched the live project context and read the changed cont
         "evidence": "Authenticated Factory runner receipt for the independent Claude session. The Guardian measured the invocation and verified owned cleanup."
       },
       "summary": "Cleared the exact integrated runtime. Verified protected profile and source pins, tool-free execution, private patch validation, receipt and cleanup gates, and preservation of existing routes. Passed 139 focused tests with one optional installed-provider skip. Three minor follow-ups cover file-mode regressions, a distinct no-repair disposition and approval schema bounds."
+    },
+    {
+      "reviewerSession": "c733717d-b9ef-43fb-9935-e59130aa6041",
+      "commit": "af8e233c1e1ed23e68d99d9e244f97f7ceb77615",
+      "scopeReason": "Review the planned dormant independent worker runtime and exact sealed input reconstruction before guarded apply.",
+      "handoff": {
+        "reason": "The implementation runtime reviewer had completed its bounded session. The fresh independent reviewer received the exact sealed candidate and prior record.",
+        "findings": [
+          "R01",
+          "R02",
+          "R03",
+          "R04",
+          "F01",
+          "F02",
+          "F03",
+          "N01",
+          "N02",
+          "N03"
+        ]
+      },
+      "outcome": "cleared",
+      "elapsedMinutes": 5.975616666666666,
+      "timing": {
+        "source": "runner",
+        "durationMs": 358537,
+        "evidence": "Authenticated Factory runner receipt for the independent Claude invocation with verified owned cleanup."
+      },
+      "summary": "Cleared the independent reconstruction and evidence boundary. Verified immutable input, shared deterministic Git reconstruction, role and session independence, lease gates, restart safety and preserved ordinary routes. Independently ran 89 Factory and 27 Manager tests, byte-compared generated outputs and probed exact lease settlement behavior."
     }
   ],
   "trunkIntegrations": [
