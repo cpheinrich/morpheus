@@ -2,6 +2,7 @@ import { link, lstat, mkdir, readFile, rename, rm, unlink, writeFile } from "nod
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import matter from "@11ty/gray-matter";
+import { BROWSER_AUTOMATION_SKILL } from "./browser-automation-skill.js";
 import { appTweakAsoSkill, agenticCtoPointerSkill, brandReviewSkill, chiefProductOfficerPointerSkill, commentQaSkill, devopsEngineerPointerSkill, iosCaptureRefreshSkill, meetingIntakeSkill, motionDesignExplorationSkill, researchEngineerPointerSkill, swiftPackagesPointerSkill, sentryBugTriagePointerSkill, vpDesignPointerSkill, visualDesignPointerSkill, websiteInitSkill, } from "./init/templates.js";
 import { AGENTIC_CTO_SKILL, DEVOPS_ENGINEER_SKILL, RESEARCH_ENGINEER_SKILL, } from "./cto/skill.js";
 import { CHIEF_PRODUCT_OFFICER_SKILL, VP_DESIGN_SKILL } from "./product/skill.js";
@@ -15,6 +16,14 @@ const USER_FACING_KINDS = ["company", "personal"];
  * the loader's routing text as the one source of truth.
  */
 export const PROJECT_SKILLS = [
+    {
+        name: "browser-automation",
+        providers: ["agents", "claude"],
+        kinds: ALL_KINDS,
+        distribution: "copy",
+        canonical: true,
+        render: () => BROWSER_AUTOMATION_SKILL,
+    },
     {
         name: "apptweak-aso",
         providers: ["agents", "claude"],
