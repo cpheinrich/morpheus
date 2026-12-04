@@ -122,3 +122,11 @@ The reviewer used the supplied review contract and cited checkout records. The c
   ]
 }
 ```
+
+## Scheduled workflow integration
+
+The default-off reusable workflow separates the read-only Factory implementation and review controller from the pinned apply job. The second job reads the exact same-run artifact by ID and archive digest, revalidates the completed receipts and sealed patch, and uses the guarded expected-head writer. Each job installs the exact pinned tooling and locked runtimes. The existing GitHub schedule and current triage configuration remain in service.
+
+Reproduced the Factory patch tree at `58f27a2502af54e38f297196d5ea0918e88c66ab` before application. Passed 547 focused tests across eight Manager and workflow suites, `pnpm typecheck`, `pnpm compile`, `pnpm morpheus pm index`, `actionlint -shellcheck= -pyflakes=` (1.7.12), Node syntax checks for both runners and `git diff --check`. Enforced complexity passed with the existing apply-dispatch cognitive advisory. Compared the artifact metadata and ZIP size and digest against an actual completed private schedule on the existing sweep path.
+
+Draft follow-up before independent workflow review: with Fleet scheduled repair enabled, a minimally drifted caller pin currently routes the otherwise exact approved head back into the native session. The existing test explicitly demonstrates that output. Keep the approved head reserved while the untrusted admission waits and preserve the other routes. The dedicated role and caller qualification and the first live repair remain pending.
