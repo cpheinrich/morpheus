@@ -180,6 +180,7 @@ export declare const iosCaptureRefreshSkill: () => string;
  * Keep this template byte-identical to the repository-level skill; init.test.ts
  * holds that distribution boundary.
  */
+export declare const appTweakAsoSkill: () => string;
 export declare const motionDesignExplorationSkill: () => string;
 /**
  * The website initializer's discovery point.
