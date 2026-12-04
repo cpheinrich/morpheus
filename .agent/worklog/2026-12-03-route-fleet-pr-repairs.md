@@ -35,6 +35,20 @@ Controller validation passed 79 focused plugin tests with one optional installed
 checks, typecheck, compile and PM index. Enforced complexity passed. Two functions report advisory
 cognitive complexity. The earlier review below covers the original dormant candidate only.
 
+
+## Protected implementation runtime candidate
+
+A Standard Codex Fleet worker built the dormant implementation runtime. The controller authenticated
+its private patch and reproduced tree `3529f64b44d04dc3f63a15153e7c1ea0df6248dd` on the exact
+claimed base. The runtime pins GitHub source and a protected Claude profile, validates a bounded
+patch in a private index and requires verified invocation cleanup. Independent reviewer reconstruction,
+guarded apply and live rollout remain open.
+
+The controller integrated protected main at `d6abe83a`, preserving both the repair and warm-source
+imports. The merged candidate passed 139 focused Factory tests with one optional installed-provider
+skip, plugin checks, typecheck, compile, the PM index and enforced complexity. Five functions report
+advisory cognitive complexity. The reviews below cover the preceding candidates.
+
 ## Independent review
 
 A separate Claude Fleet worker independently reviewed the exact draft and cleared on a condition requiring coverage of four safety holds. A Codex Fleet worker added five cases within the permitted test file. The controller verified the patch scope and reran the required checks. The dormant implementation is cleared. Protected integration and live scheduled qualification remain open.
