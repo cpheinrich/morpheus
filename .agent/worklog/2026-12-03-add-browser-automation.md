@@ -52,5 +52,11 @@ callers because codebase-memory was unavailable on the worker. The standalone sk
 `quick_validate.py` could not import PyYAML. The catalog and distribution tests parsed the actual
 frontmatter through Morpheus's loader path.
 
-The controller owns publication, independent review, CI, merge and live rollout. The implementation
-validation covered distribution and did not exercise a signed-in browser session.
+The controller verified the Fleet patch checksum, then reran the 164 focused tests, typecheck,
+skill validator, lint, complexity check, compilation, roadmap index and diff check against the
+integrated candidate. The live ChatGPT extension in Brave opened a public page, followed a link
+and returned the destination's page state. The smoke check used a public read-only workflow.
+
+The rollout uses the standalone Morpheus CLI for scaffolding and project sync. On reachable
+hosts, a user-scope install with `gh skill install` also makes the reviewed skill available
+across existing projects in Codex and Claude Code.
