@@ -1,7 +1,7 @@
 // Explicit unattended admission is separate from desktop task/permission discovery.
 import { z } from 'zod';
 import { constants } from 'node:fs';
-import { link, mkdir, open, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { access, link, mkdir, open, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join, dirname, isAbsolute, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn, execFileSync, spawnSync } from 'node:child_process';
@@ -16,6 +16,8 @@ import { atomic, readJSON, key } from './store.mjs';
 import { materializeInputs, privateInputPrompt, removeInputs } from './fleet-input-files.mjs';
 import { managerClaudeArgs, managerDecision, managerEnrollment, managerPacket, managerProfile, managerProject, managerRequest, managerRunSeconds, matchesManagerSource } from './fleet-manager-triage.mjs';
 import { assertInspectionRoute, inspectionCodexArgs, inspectionConfig, inspectionProfile, prepareInspection } from './fleet-inspection.mjs';
+import { implementationProfile } from './fleet-manager-repair.mjs';
+import { assertRepairRoute, repairPacket, repairTurnPatch, repairWorkerConfig } from './fleet-repair-worker.mjs';
 
 import { workspaceHost, enrolledWorkspace, singleProjectCredentials, credentialEnrollment, checkoutSingleProjectCredentials, operatorControls } from './fleet-workspace-checkout.mjs';
 
@@ -42,6 +44,10 @@ const schema = z.strictObject({
   fleetManagerTriage: z.strictObject({
     claudeBinary: z.string().refine(isAbsolute),
     enrollment: managerEnrollment.extend({ sourceMirror: z.string().refine(isAbsolute) }).optional(),
+  }).optional(),
+  fleetManagerRepair: z.strictObject({
+    claudeBinary: z.string().refine(isAbsolute),
+    enrollment: repairWorkerConfig,
   }).optional(),
   fleetInspection: inspectionConfig.optional(),
   maxRunSeconds: z.number().int().min(1).max(28800),
@@ -83,7 +89,26 @@ async function validateWorkerPolicies(config, authority, canonical) {
     throw new Error('Single-project credentials require canonical protected operator configuration without a workspace policy');
   if (config.fleetClaude && authority !== 'operator') throw new Error('Fleet Claude requires protected operator configuration');
   if (config.fleetManagerTriage) await validateManagerConfig(config, authority, canonical);
+  if (config.fleetManagerRepair) await validateRepairConfig(config, authority, canonical);
   if (config.fleetInspection) validateInspectionPolicy(config, authority, canonical);
+}
+async function validateRepairConfig(config, authority, canonical) {
+  const { claudeBinary, enrollment } = config.fleetManagerRepair;
+  if (config.fleetManagerTriage || config.fleetInspection || process.platform !== 'darwin' || !process.getuid() ||
+      config.effort === 'none' || (config.speed && config.speed !== 'standard') ||
+      !await validPacketConfig(config, authority, canonical, claudeBinary) ||
+      !await protectedRepairMirror(enrollment.sourceMirror))
+    throw new Error('Manager repair requires a dedicated protected read-only Claude worker');
+  const workspace = await stat(config.cwd);
+  if (!workspace.isDirectory() || workspace.uid !== process.getuid() || (workspace.mode & 0o077))
+    throw new Error('Manager repair checkout root must be worker-private');
+  await access(claudeBinary, constants.X_OK);
+  await access('/usr/bin/sandbox-exec', constants.X_OK);
+}
+async function protectedRepairMirror(mirror) {
+  for (const path of [mirror, join(mirror, 'config'), join(mirror, 'objects')])
+    if (await realpath(path) !== path || !await operatorControls(path)) return false;
+  return true;
 }
 function validateInspectionPolicy(config, authority, canonical) {
   if (authority !== 'operator' || !canonical || config.sandbox !== 'read-only' ||
@@ -92,12 +117,15 @@ function validateInspectionPolicy(config, authority, canonical) {
 }
 async function validateManagerConfig(config, authority, canonical) {
   const { claudeBinary, enrollment } = config.fleetManagerTriage;
-  if (authority !== 'operator' || !canonical || !config.fleetClaude || config.sandbox !== 'read-only' ||
-      config.fleetWorkspace || config.fleetCredentials || config.maxRunSeconds > managerRunSeconds ||
-      await realpath(claudeBinary) !== claudeBinary || !(await stat(claudeBinary)).isFile() || !await operatorControls(claudeBinary))
+  if (!await validPacketConfig(config, authority, canonical, claudeBinary))
     throw new Error('Manager triage requires a dedicated protected read-only Claude worker');
   if (enrollment && await realpath(enrollment.sourceMirror) !== enrollment.sourceMirror)
     throw new Error('Manager triage requires a canonical source mirror');
+}
+async function validPacketConfig(config, authority, canonical, binary) {
+  return authority === 'operator' && canonical && config.fleetClaude && config.sandbox === 'read-only' &&
+    !config.fleetWorkspace && !config.fleetCredentials && config.maxRunSeconds <= managerRunSeconds &&
+    await realpath(binary) === binary && (await stat(binary)).isFile() && await operatorControls(binary);
 }
 
 export function assertManagerRoute(config, source, provider, resume, inputs) {
@@ -121,6 +149,7 @@ export function fleetWorkerRoute(config, selection) {
   return { gateway: route.gateway, model: route.model, speed };
 }
 export async function enrolledSandbox(config, source) {
+  if (config.fleetManagerRepair) return repairSandbox(config, source);
   if (config.fleetManagerTriage) return config.authority === 'operator' &&
     matchesManagerSource(source, config.fleetManagerTriage.enrollment) && process.platform === 'darwin' && process.getuid() !== 0;
   const { sandbox, authority } = config;
@@ -131,6 +160,10 @@ export async function enrolledSandbox(config, source) {
   if (sandbox !== 'danger-full-access' && !inspectionSandbox(config, source)) return false;
   const info = await stat(homedir());
   return info.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077);
+}
+function repairSandbox(config, source) {
+  return config.authority === 'operator' && source?.profile === implementationProfile &&
+    config.fleetManagerRepair.enrollment.project === source.project;
 }
 function inspectionSandbox(config, source) {
   return config.sandbox === 'read-only' && config.fleetInspection?.project === source.project &&
@@ -212,8 +245,9 @@ async function gatewayEnv(config, root, binding, step) {
 }
 function workerArgv(config, sessionId) {
   if (config.gateway.provider === 'claude') {
-    if (config.fleetManagerTriage) return [process.execPath, fileURLToPath(new URL('./fleet-claude.mjs', import.meta.url)),
-      String(config.maxLogBytes), JSON.stringify(managerProfile), ...managerClaudeArgs(config)];
+    const packet = config.fleetManagerTriage ?? config.fleetManagerRepair;
+    if (packet) return [process.execPath, fileURLToPath(new URL('./fleet-claude.mjs', import.meta.url)),
+      String(config.maxLogBytes), JSON.stringify(managerProfile), ...managerClaudeArgs(config, packet.claudeBinary)];
     const addDirs = (config.writableRoots ?? []).filter(path => path !== config.cwd);
     const argv = claudeArgs(sessionId, { ...config, speed: 'standard' }, 'bypassPermissions', addDirs, config.cwd);
     const roots = config.sandbox === 'workspace-write' ? [config.cwd, ...addDirs] : null;
@@ -284,8 +318,10 @@ async function prepareJob({ config, prompt, resume, admissionId, root, directory
 }
 
 async function prepareHandoff(config, directory, isolated, binding, prompt) {
-  if (config.fleetManagerTriage) {
-    const handoff = await managerPacket(config.cwd, binding.fleet.source, prompt, config.fleetManagerTriage.enrollment);
+  if (config.fleetManagerTriage || config.fleetManagerRepair) {
+    const handoff = config.fleetManagerRepair
+      ? await repairPacket(config.cwd, config.fleetManagerRepair.enrollment, binding.fleet.repairTask)
+      : await managerPacket(config.cwd, binding.fleet.source, prompt, config.fleetManagerTriage.enrollment);
     const cwd = join(directory, 'packet');
     await mkdir(cwd, { mode: 0o700 });
     isolated.CLAUDE_CONFIG_DIR = cwd;
@@ -357,10 +393,18 @@ async function assertInspectionCheckout(config, checkout, selection, fleet) {
 
 function jobBinding(config, fleet, prompt) {
   const claude = config.gateway.provider === 'claude';
-  const profile = config.fleetInspection ? inspectionProfile : config.fleetManagerTriage ? managerProfile : undefined;
+  const profile = config.fleetInspection ? inspectionProfile : config.fleetManagerTriage ? managerProfile :
+    config.fleetManagerRepair ? implementationProfile : undefined;
   const manager = config.fleetManagerTriage;
   const managerPr = manager && managerRequest(prompt, fleet.source, manager.enrollment).pr;
   return { jobId: config.jobId, cwd: config.cwd, gateway: config.gateway, model: config.model, effort: config.effort, sandbox: config.sandbox, approvalPolicy: config.approvalPolicy, ...(fleet ? { fleet } : {}), ...(config.writableRoots ? { writableRoots: config.writableRoots } : {}), ...(claude ? { authority: config.authority } : {}), ...(profile ? { profile } : {}), ...(manager ? { managerPr } : {}) };
+}
+
+function assertRepairInvocation(config, fleet, selection, prompt, resume, inputs) {
+  assertRepairRoute(config.fleetManagerRepair?.enrollment, fleet?.repairTask ?? { source: fleet?.source }, resume, inputs);
+  if (config.fleetManagerRepair && (!selection || !isDeepStrictEqual(fleet.source, fleet.repairTask.source) ||
+      !isDeepStrictEqual(selection, fleet.repairTask.selection) || prompt !== fleet.repairTask.brief.text))
+    throw new Error('Manager repair task differs from the admitted invocation');
 }
 
 export async function gatewayWorker(configPath, prompt, resume = null, admissionId = randomUUID(), signal, checkout, fleet, selection, inputs) {
@@ -368,6 +412,7 @@ export async function gatewayWorker(configPath, prompt, resume = null, admission
   const config = await admittedWorkerConfig(configPath, checkout, fleet, selection);
   assertManagerRoute(config, fleet?.source, config.gateway.provider, resume, inputs);
   assertInspectionRoute(config, fleet?.source, config.gateway.provider, resume, inputs);
+  assertRepairInvocation(config, fleet, selection, prompt, resume, inputs);
   if (config.fleetInspection) await assertInspectionCheckout(config, checkout, selection, fleet);
   const root = await workerStateRoot(config);
   const binding = jobBinding(config, fleet, prompt);
@@ -446,6 +491,13 @@ function foldClaudeEvent(run, event) {
     run.invalidSession = true;
   }
   if (event.type !== 'result') return;
+  if (run.repairSource) {
+    if (run.repairTerminal) run.invalidSession = true;
+    run.repairTerminal = true;
+    const patch = successfulPacketTurn(run, event) && repairTurnPatch(event.result, run.repairSource);
+    run.result = patch ? { outcome: 'completed', summary: patch, evidence: [] } : null;
+    return;
+  }
   if (run.managerHead) { run.result = managerTurnResult(run, event); return; }
   const report = structuredClaude.safeParse(event.structured_output);
   if (event.is_error || !report.success) {
@@ -455,22 +507,26 @@ function foldClaudeEvent(run, event) {
   applyClaudeEvent(run, { ...event, structured_output: report.data });
 }
 function observeClaudeSession(run, event) {
-  if (run.managerHead && ![event.tools, event.mcp_servers].every(list => Array.isArray(list) && list.length === 0))
+  if ((run.managerHead || run.repairSource) && ![event.tools, event.mcp_servers].every(list => Array.isArray(list) && list.length === 0))
     run.invalidSession = true;
+  if (run.repairSource && (run.observedSession || run.repairTerminal)) run.invalidSession = true;
   if (!z.uuid().safeParse(event.session_id).success || (run.newSession && run.newSession !== event.session_id))
     run.invalidSession = true;
   else run.observedSession = run.newSession = event.session_id;
 }
+function successfulPacketTurn(run, event) {
+  return event.is_error === false && event.subtype === 'success' && event.num_turns === 1 &&
+    run.observedSession && event.session_id === run.observedSession;
+}
 function managerTurnResult(run, event) {
-  if (event.is_error !== false || event.subtype !== 'success' || event.num_turns !== 1 ||
-      !run.observedSession || event.session_id !== run.observedSession)
-    return null;
+  if (!successfulPacketTurn(run, event)) return null;
   const output = managerDecision(event.result, run.managerHead, run.managerPr);
   return output ? { outcome: 'completed', summary: output, evidence: [] } : null;
 }
 async function foldWorkerEvents(directory, record) {
   const claude = record.binding?.gateway?.provider === 'claude';
   const run = { sequence: 0, newSession: record.sessionId, claude,
+    repairSource: record.binding?.profile === implementationProfile ? record.binding.fleet.source : undefined,
     managerPr: record.binding?.managerPr ?? record.binding?.fleet?.source?.pr,
     managerHead: record.binding?.profile === managerProfile ? record.binding.fleet.source.revision : undefined };
   const events = await readFile(join(directory, 'events.jsonl'), 'utf8').catch(() => '');

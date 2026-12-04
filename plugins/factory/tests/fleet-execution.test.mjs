@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, stat, symlink } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -8,8 +9,74 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { createStudioExecutor, createStudioExecutors } from "../src/fleet-execution.mjs";
+import { implementationProfile, repairSource, reviewProfile } from "../src/fleet-manager-repair.mjs";
 
 const task = (project, checkout = "git") => ({ source: { project, checkout } });
+
+test("the supervisor advertises and publishes only from its qualified implementation admission", async t => {
+  const profile = implementationProfile;
+  const sourceMirror = "/mirror";
+  const approval = { target: { repo: "example/fixture", ownerId: 7, pr: 12, base: "main",
+    baseSha: "a".repeat(40), headRef: "work/repair", head: "b".repeat(40) }, allowedPaths: ["file.txt"] };
+  const run = { runId: "42", scheduledAt: "2026-12-03T06:17:29Z" };
+  const worker = { uid: "worker", hostId: "host", slotId: "slot" };
+  const enrollment = { project: "repair", worker, provider: "claude", profile, sourceMirror, approval };
+  const text = JSON.stringify({ profile, request: { ...run, ...approval } });
+  const request = { id: randomUUID(), attempt: { id: randomUUID() }, source: repairSource("repair", profile, approval, run),
+    selection: { provider: "claude" }, repairWorker: worker,
+    brief: { text, role: "ROLE_USER", messageId: createHash("sha256").update(text).digest("hex") } };
+  const config = { account: "fixture", node: "/node", script: "/executor", workerConfig: "/worker", project: "repair",
+    sourceMirror, claudeGatewayBaseUrl: "https://fixture.invalid", fleetManagerRepair: enrollment };
+  const calls = [], jobs = [];
+  const artifact = { name: "repair.patch", type: "text/x-diff", bytes: "YQ==" };
+  const admissionId = randomUUID();
+  const attestation = { launch: "session", admissionId, sessionId: randomUUID(), profile };
+  const success = { terminationVerified: true, invocation: attestation, result: { outcome: "completed" } };
+  let files = [artifact], reply = success, qualified = false;
+  t.mock.method(childProcess, "spawn", () => {
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough() });
+    child.stdin.once("data", data => {
+      const job = JSON.parse(data.toString().split("\n")[0]);
+      jobs.push(job);
+      if (job.op !== "qualify-repair")
+        for (const file of files) child.stdout.write(JSON.stringify({ artifact: file }) + "\n");
+      const outcome = job.op === "qualify-repair" ? { qualified } : reply;
+      child.stdout.end(JSON.stringify({ outcome }) + "\n");
+      setImmediate(() => child.emit("close", 0));
+    });
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const executor = createStudioExecutor(config, async (operation, args) => {
+    calls.push([operation, args]);
+    return { name: args.name };
+  }, async () => {});
+  await assert.rejects(executor.qualifyRepair("other"), /principal differs/);
+  assert.deepEqual(jobs, []);
+  await assert.rejects(executor.qualifyRepair("worker"), /qualification failed/);
+  qualified = true;
+  assert.equal(await executor.qualifyRepair("worker"), profile);
+  assert.deepEqual(jobs.at(-1), { op: "qualify-repair", enrollment, gatewayBaseUrl: config.claudeGatewayBaseUrl });
+  const execute = (task = request) => executor.execute({ task, admissionId, prompt: text, signal: new AbortController().signal });
+  assert.equal((await execute({ ...request, source: { ...request.source, profile: reviewProfile } })).invocation.launch, "never-launched");
+  assert.equal(jobs.length, 2);
+  for (const [output, artifacts] of [
+    [{ ...success, terminationVerified: false }, [artifact]],
+    [{ ...success, invocation: { ...attestation, admissionId: randomUUID() } }, [artifact]],
+    [{ ...success, invocation: { ...attestation, profile: reviewProfile } }, [artifact]],
+    [success, []], [success, [artifact, artifact]],
+  ]) {
+    reply = output;
+    files = artifacts;
+    assert.notEqual((await execute()).result?.outcome, "completed");
+    assert.deepEqual(calls, []);
+  }
+  reply = success;
+  files = [artifact];
+  assert.deepEqual((await execute()).result.artifacts, ["repair.patch"]);
+  assert.deepEqual(calls, [["upload", { ...artifact, taskId: request.id, attemptId: request.attempt.id }]]);
+});
 
 test("the Studio supervisor retains acknowledged deadline artifacts only with live authority and verified cleanup", async (t) => {
   const config = { account: "fixture", node: "/node", script: "/executor", workerConfig: "/worker", project: "fixture" };

@@ -6,6 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import { reportedPullRequests } from "../src/fleet-display.mjs";
 import { createFleetRunner } from "../src/fleet-runner.mjs";
+import { implementationProfile, reviewProfile } from "../src/fleet-manager-repair.mjs";
 
 const taskId = "01890000-0000-7000-8000-000000000001";
 const attemptId = "01890000-0000-7000-8000-000000000002";
@@ -17,6 +18,26 @@ const output = (outcome, extra = {}) => ({
   terminationVerified: true,
   sessionId: "native-session-id",
   result: { outcome, summary: "Worker response", ...extra },
+});
+
+test("a qualified repair runner presents the implementation capability without opening clarification", async t => {
+  const f = await fixture(t);
+  assert.throws(() => createFleetRunner({ ...f.options, repairProfile: reviewProfile }), /does not support/);
+  f.task.repairWorker = { uid: "worker", hostId: "host", slotId: "slot" };
+  const runner = createFleetRunner({ ...f.options, repairProfile: implementationProfile, cleanupInputs: async () => true });
+  assert.equal(await runner.tick(), "running");
+  const launch = await f.started();
+  assert.equal(launch.resume, null);
+  assert.equal(f.calls[0][0], "heartbeat");
+  assert.deepEqual(f.calls[0][1], { available: true, capacity: 1, repairProfile: implementationProfile });
+  assert.equal(f.calls[1][0], "claim");
+  assert.equal(f.calls[1][1].repairProfile, implementationProfile);
+  assert.equal(f.calls[1][1].privateInputs, undefined);
+  launch.resolve(output("needs_input", { question: "Please continue." }));
+  await setImmediate();
+  await runner.tick();
+  assert.equal(f.task.state, "TASK_STATE_FAILED");
+  assert.equal(f.calls.some(([operation]) => operation === "question"), false);
 });
 
 async function fixture(t) {

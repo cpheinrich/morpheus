@@ -17,16 +17,16 @@ const target = z.strictObject({
   ownerId: positive, pr: positive, base: z.literal("main"), baseSha: sha,
   headRef: z.string().regex(/^[A-Za-z0-9._/-]+$/), head: sha,
 });
-const approval = z.strictObject({
+export const repairApproval = z.strictObject({
   target,
   allowedPaths: z.array(z.string().max(4096).regex(/^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^\0\r\n]+$/)).min(1).max(100),
 });
 const request = z.strictObject({
-  runId: z.string().regex(/^[1-9][0-9]{0,127}$/), scheduledAt: z.iso.datetime({ precision: 0 }), ...approval.shape,
+  runId: z.string().regex(/^[1-9][0-9]{0,127}$/), scheduledAt: z.iso.datetime({ precision: 0 }), ...repairApproval.shape,
 });
 const role = z.strictObject({ workerUid: id, provider: fleetProvider });
 export const managerRepairEnrollment = z.strictObject({
-  controllerUid: id, approval, implementation: role, review: role,
+  controllerUid: id, approval: repairApproval, implementation: role, review: role,
 });
 
 const patch = "repair.patch";

@@ -85,6 +85,7 @@ export async function connectFleet(config, signIn = signInWithEmailAndPassword) 
     throw error;
   }
   return {
+    uid: user.uid,
     call: (op, body) => boundedRequest(requestTimeout(op),
       signal => requestFleet(endpoint, user, op, body, signal)),
     listen(wake, error) { return onSnapshot(doc(db, "factorySignals", user.uid), wake, error); },

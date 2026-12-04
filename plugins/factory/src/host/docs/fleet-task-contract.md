@@ -36,6 +36,51 @@ configuration and verified native turn evidence.
 The [Manager runbook](../../../../../docs/runbooks/gh-manager.md#scheduled-fleet-triage)
 defines qualification and activation.
 
+### Scheduled Manager repair implementation
+
+The dormant `submit_manager_repair` operation requires the protected project controller,
+matching project and root IDs, and a canonical brief whose SHA-256 is its message ID.
+Service approval binds the exact repository name, numeric owner, PR, source branch, original
+head, main base SHA and ordered path scope. It admits at most one submission per role,
+repository, PR and original head. An identical replay returns that task. A failed or canceled
+attempt holds on that head. Recovery requires a fresh legitimate PR head under fresh
+approval or a later, explicitly reviewed reconciliation procedure.
+
+Only `manager-repair-implementation-v1` on Standard Claude has a worker runtime.
+The dedicated Studio supervisor uses a canonical root-owned, private configuration.
+Under `execution.fleetManagerRepair` it sets `project`, `profile`, `provider`,
+`worker: { uid, hostId, slotId }`, `sourceMirror`, and
+`approval: { target, allowedPaths }` to match the protected service. In the protected
+worker file, `fleetManagerRepair.enrollment` carries the same object and
+`fleetManagerRepair.claudeBinary` names the root-controlled executable. The supervisor
+authenticates as the configured UID and checks the worker's matching enrollment and Claude
+gateway before sending the profile on heartbeat and claim. The service binds UID, host and
+slot independently. Use a dedicated macOS executor account with a read-only sandbox, a
+canonical root-controlled bare mirror, a private checkout root and a 300-second or
+shorter deadline. The worker has no
+workspace, credential companion, GitHub App, scheduler or deployment credentials.
+
+Before preparing an attempt the supervisor checks the mirror's canonical GitHub origin.
+The upstream PR ref and same-repository branch must match the original head, and the
+default branch and main must match the approved base SHA. The supervisor fetches those
+commits without updating mirror refs. The worker independently checks its approval, the
+mirror origin and objects, and the clean detached checkout with its exact local comparison.
+The base must be an ancestor. Files are literal repository-relative paths. The packet
+contains at most 48 KiB of approved UTF-8 regular-file evidence at the head and base.
+The model has no checkout, tools or MCP, and uses the existing sandbox and inference relay.
+
+The single native turn can return up to 16 KiB of JSON containing a Git patch. The worker
+checks the native session, verifies cleanup, rechecks the exact checkout and applies the
+patch to an isolated index. Success yields one canonical `repair.patch` scoped to the
+approved files. The supervisor requires the matching session receipt and live lease
+before private upload. Timeouts, questions, resumes and invalid patches cannot complete
+the task. Interrupted cleanup keeps the attempt held through the existing lease rules.
+
+Review still requires an independent runtime that reconstructs the candidate commit and tree
+from the sealed implementation patch. Review profile advertisement and execution stay
+disabled. Host qualification, service enrollment, scheduled dispatch, protected expected-head
+apply and a genuine scheduled repair are separate rollout steps.
+
 Claims, capacity, attempt identity, checkout ownership, approval policy, and the provider
 session live in Factory. Firestore listeners wake runners and clients, and a transaction owns
 the task, slot and writable workspace. An expired lease does not release ownership. An uncertain

@@ -15,6 +15,9 @@ import { gitEnv } from "../src/workspace.mjs";
 import { inputManifest, maxInputTotal } from "../src/fleet-inputs.mjs";
 import { managerDecision, managerProfile } from "../src/fleet-manager-triage.mjs";
 import { assertInspectionRoute, inspectionProfile } from "../src/fleet-inspection.mjs";
+import { implementationProfile } from "../src/fleet-manager-repair.mjs";
+import { assertRepairCheckout, assertRepairRoute, repairComparisonRef, repairPatchName, repairPatchType,
+  validateRepairPatch } from "../src/fleet-repair-worker.mjs";
 
 const [configPath, project] = process.argv.slice(2);
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -29,12 +32,21 @@ async function checkManagerMirror(config, checkout) {
   await assertManagerMirror(checkout.mirror, enrollment.repo);
 }
 
+function repairCheckoutBinding(enrollment, source, checkout) {
+  if (checkout?.mirror !== enrollment.sourceMirror || checkout.comparisonRef !== repairComparisonRef ||
+      checkout.comparisonRevision !== source.baseSha)
+    throw new Error("Manager repair checkout pins differ from enrollment");
+}
+
 async function executionCheckout(config, source, checkout) {
   if (source.workspace) return checkoutWorkspace(config.cwd, config.fleetWorkspace, source.workspace, checkout?.attemptId, config.sandbox, true);
   if (config.fleetWorkspace) throw new Error("Workspace binding required");
   await checkManagerMirror(config, checkout);
+  const repair = config.fleetManagerRepair?.enrollment;
+  if (repair) repairCheckoutBinding(repair, source, checkout);
   const cwd = source.checkout === "git"
     ? await studioCheckout(config.cwd, checkout, source.revision, true) : config.cwd;
+  if (repair) await assertRepairCheckout(cwd, repair, source);
   return { cwd };
 }
 
@@ -44,6 +56,7 @@ async function prepare({ task, admissionId, resume, prompt, gatewayBaseUrl, chec
   const claude = gateway.provider === "claude";
   assertManagerRoute(config, task.source, gateway.provider, resume, inputs);
   assertInspectionRoute(config, task.source, gateway.provider, resume, inputs);
+  assertRepairRoute(config.fleetManagerRepair?.enrollment, task, resume, inputs);
   if (task.source.project !== project || gatewayBaseUrl?.replace(/\/+$/, "") !== gateway.baseUrl ||
       (claude && !checkout) ||
       !uuid.test(admissionId) || !await enrolledSandbox(config, task.source))
@@ -55,7 +68,10 @@ async function prepare({ task, admissionId, resume, prompt, gatewayBaseUrl, chec
   if (task.source.revision !== git(cwd, "rev-parse", "HEAD") ||
       (!resume && Object.values(paths ?? { primary: cwd }).some(path => git(path, "status", "--porcelain"))))
     throw new Error("Studio checkout does not match this admission");
-  if (config.fleetManagerTriage) return { handoff: prompt, checkout: cwd, claudeGateway: gateway.baseUrl };
+  if (config.fleetManagerTriage || config.fleetManagerRepair) return {
+    handoff: prompt, checkout: cwd, claudeGateway: gateway.baseUrl,
+    ...(config.fleetManagerRepair && { repairTask: task }),
+  };
   if (config.fleetInspection) return { checkout: cwd, inspection: true,
     handoff: `${prompt}\n\nInspect the exact admitted Git SHA ${task.source.revision} using the read-only Codebase Memory and pinned Morpheus Context tools. Report relevant paths and coverage gaps in the structured summary. Return findings as text.` };
   return prepareArtifacts(config, { cwd, paths, checkout, prompt, admissionId, claude, gateway });
@@ -97,6 +113,7 @@ async function execute(job) {
   const binding = { ...job.binding,
     ...(prepared.claudeGateway || prepared.credentialEnrollment || prepared.inspection ? { source: job.task.source } : {}),
     ...(prepared.claudeGateway ? { gatewayBaseUrl: prepared.claudeGateway } : {}),
+    ...(prepared.repairTask && { repairTask: prepared.repairTask }),
     ...(prepared.credentialEnrollment ? { credentialEnrollment: prepared.credentialEnrollment } : {}) };
   const inputs = job.inputs;
   if (inputs) binding.inputManifest = createHash("sha256").update(JSON.stringify(inputs.manifest)).digest("hex");
@@ -111,6 +128,7 @@ function artifactFailure(summary) {
 async function publishInvocation(outputDir, outcome) {
   const invocation = invocationFromWorker(outcome);
   if (outcome.binding?.profile === managerProfile) return scopedResult(outcome, invocation);
+  if (outcome.binding?.profile === implementationProfile) return repairResult(outcome, invocation);
   const deadline = outcome.diagnosticCode === "deadline_reached";
   const result = deadline ? { outcome: "failed" } : outcome.result;
   if (outcome.binding?.profile === inspectionProfile && !deadline && result)
@@ -121,6 +139,31 @@ async function publishInvocation(outputDir, outcome) {
     return { terminationVerified: true, invocation, ...artifactFailure(artifactError) };
   return { terminationVerified: outcome.terminationVerified, sessionId: outcome.sessionId, invocation, result,
     ...(deadline ? { diagnosticCode: outcome.diagnosticCode } : {}) };
+}
+
+async function repairResult(outcome, invocation) {
+  const proof = { terminationVerified: outcome.terminationVerified, invocation, sessionId: outcome.sessionId };
+  if (invocation?.launch === "session" && invocation.profile === implementationProfile &&
+      outcome.result?.outcome === "completed" && !controller.signal.aborted) {
+    const patch = await verifiedRepairPatch(outcome.binding, outcome.result.summary).catch(() => null);
+    if (patch && !controller.signal.aborted) {
+      console.log(JSON.stringify({ artifact: { name: repairPatchName, type: repairPatchType, bytes: Buffer.from(patch).toString("base64") } }));
+      return { ...proof, result: { outcome: "completed", summary: "Manager repair returned a validated patch.", evidence: [`artifact:${repairPatchName}`] } };
+    }
+  }
+  return { ...proof, result: { outcome: "failed", summary: "Manager repair produced no verified patch." } };
+}
+
+async function verifiedRepairPatch(binding, rawPatch) {
+  const { cwd, fleet: { source, repairTask } } = binding;
+  const config = await readWorkerConfig(configPath);
+  const enrollment = config.fleetManagerRepair?.enrollment;
+  assertRepairRoute(enrollment, repairTask);
+  const { gateway } = fleetWorkerRoute(config, repairTask.selection);
+  if (enrollment.project !== project || !isDeepStrictEqual(source, repairTask.source) ||
+      !isDeepStrictEqual(gateway, binding.gateway)) return;
+  await assertRepairCheckout(cwd, enrollment, source);
+  return validateRepairPatch(cwd, source, rawPatch);
 }
 
 function scopedResult(outcome, invocation) {
@@ -169,10 +212,11 @@ async function recoverCompleted(job, observed, proof) {
   const config = await readWorkerConfig(configPath);
   if (credentialEnrollment(config) !== fleet?.credentialEnrollment) return proof;
   assertManagerRoute(config, source, observed.binding.gateway?.provider);
+  const repair = config.fleetManagerRepair?.enrollment;
+  assertRepairRoute(repair, job.recovery.task ?? { source });
+  if (repair) return recoverRepair(config, job, observed, proof);
   if (observed.binding?.profile === managerProfile) {
-    if (!config.fleetManagerTriage || (source.profile === managerProfile && observed.binding.managerPr !== source.pr)) return proof;
-    await checkManagerMirror(config, checkout);
-    return { ...proof, ...scopedResult(observed, proof.invocation) };
+    return recoverManager(config, checkout, source, observed, proof);
   }
   if (config.fleetManagerTriage) return proof;
   const { cwd } = await executionCheckout(config, source, checkout);
@@ -187,25 +231,64 @@ async function recoverCompleted(job, observed, proof) {
   return artifactError ? proof : { ...proof, result: observed.result };
 }
 
+async function recoverManager(config, checkout, source, observed, proof) {
+  if (!config.fleetManagerTriage || (source.profile === managerProfile && observed.binding.managerPr !== source.pr)) return proof;
+  await checkManagerMirror(config, checkout);
+  return { ...proof, ...scopedResult(observed, proof.invocation) };
+}
+
+async function recoverRepair(config, job, observed, proof) {
+  const { source, checkout, task } = job.recovery;
+  const { binding } = observed;
+  if (binding.profile !== implementationProfile || checkout?.attemptId !== job.binding.attemptId ||
+      !isDeepStrictEqual(task, binding.fleet.repairTask)) return proof;
+  const { gateway } = fleetWorkerRoute(config, task.selection);
+  if (!isDeepStrictEqual(binding.gateway, gateway)) return proof;
+  const { cwd } = await executionCheckout(config, source, checkout);
+  if (binding.cwd !== cwd) return proof;
+  return { ...proof, ...await repairResult(observed, proof.invocation) };
+}
+
+async function qualifyRepair(job) {
+  const config = await readWorkerConfig(configPath);
+  const enrollment = config.fleetManagerRepair?.enrollment;
+  if (enrollment?.project !== project || !isDeepStrictEqual(enrollment, job.enrollment) ||
+      config.fleetClaude.gateway.baseUrl !== job.gatewayBaseUrl?.replace(/\/+$/, "")) return { qualified: false };
+  await assertManagerMirror(enrollment.sourceMirror, enrollment.approval.target.repo);
+  return { qualified: true };
+}
+
+async function prepareCheckout(job) {
+  if (job.source?.project !== project || job.source?.checkout !== "git") return { prepared: false };
+  const config = await readWorkerConfig(configPath);
+  assertManagerRoute(config, job.source, "claude");
+  assertInspectionRoute(config, job.source, "codex");
+  const repair = config.fleetManagerRepair?.enrollment;
+  assertRepairRoute(repair, job.task ?? { source: job.source });
+  if (repair) {
+    if (!isDeepStrictEqual(job.task.source, job.source)) return { prepared: false };
+    fleetWorkerRoute(config, job.task.selection);
+    repairCheckoutBinding(repair, job.source, job.checkout);
+    await assertManagerMirror(repair.sourceMirror, job.source.repo);
+  }
+  if (job.source.workspace)
+    await checkoutWorkspace(config.cwd, config.fleetWorkspace, job.source.workspace, job.checkout?.attemptId, config.sandbox);
+  else {
+    if (config.fleetWorkspace) return { prepared: false };
+    await checkManagerMirror(config, job.checkout);
+    if (config.fleetManagerTriage?.enrollment && job.checkout?.comparisonRef !== "refs/remotes/origin/main")
+      return { prepared: false };
+    const cwd = await studioCheckout(config.cwd, job.checkout, job.source.revision);
+    if (repair) await assertRepairCheckout(cwd, repair, job.source);
+  }
+  return { prepared: true };
+}
+
 async function dispatch(value) {
   const job = admissionEnvelope(value);
   if (!job) return { terminationVerified: true, result: { outcome: "failed", summary: "Invalid Studio admission envelope." } };
-  if (job.op === "prepare") {
-    if (job.source?.project !== project || job.source?.checkout !== "git") return { prepared: false };
-    const config = await readWorkerConfig(configPath);
-    assertManagerRoute(config, job.source, "claude");
-    assertInspectionRoute(config, job.source, "codex");
-    if (job.source.workspace)
-      await checkoutWorkspace(config.cwd, config.fleetWorkspace, job.source.workspace, job.checkout?.attemptId, config.sandbox);
-    else {
-      if (config.fleetWorkspace) return { prepared: false };
-      await checkManagerMirror(config, job.checkout);
-      if (config.fleetManagerTriage?.enrollment && job.checkout?.comparisonRef !== "refs/remotes/origin/main")
-        return { prepared: false };
-      await studioCheckout(config.cwd, job.checkout, job.source.revision);
-    }
-    return { prepared: true };
-  }
+  if (job.op === "qualify-repair") return qualifyRepair(job);
+  if (job.op === "prepare") return prepareCheckout(job);
   if (job.op === "recover") return recover(job);
   if (job.op === "cleanup-inputs") return { removed: await cleanupWorkerInputs(configPath, job.admissionId, job.binding) };
   if (job.op === "execute-with-inputs") {
