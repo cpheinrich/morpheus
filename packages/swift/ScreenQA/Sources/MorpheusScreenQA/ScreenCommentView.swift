@@ -16,11 +16,14 @@ public enum ScreenCommentCapture {
         appWindow(in: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene })
     }
 
-    @MainActor static func appWindow(in scene: UIWindowScene) -> UIWindow? { appWindow(in: [scene]) }
+    @MainActor static func appWindow(in scene: UIWindowScene, includingInactive: Bool = false) -> UIWindow? {
+        appWindow(in: [scene], includingInactive: includingInactive)
+    }
 
-    @MainActor private static func appWindow(in scenes: [UIWindowScene]) -> UIWindow? {
+    @MainActor private static func appWindow(in scenes: [UIWindowScene], includingInactive: Bool = false) -> UIWindow? {
         let windows = scenes
-            .filter { $0.activationState == .foregroundActive }
+            .filter { $0.activationState == .foregroundActive
+                || (includingInactive && $0.activationState == .foregroundInactive) }
             .flatMap(\.windows)
             .filter { !($0 is ScreenCommentHeaderWindow) && !$0.isHidden && $0.windowLevel == .normal }
         return windows.first(where: \.isKeyWindow) ?? windows.first

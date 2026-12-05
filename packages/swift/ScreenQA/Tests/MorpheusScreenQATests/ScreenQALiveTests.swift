@@ -303,6 +303,136 @@ import UIKit
         try await waitFor { ended && session.state == .ready }
     }
 
+    @Test func foregroundInterruptionDiscardsScreenFramesAndResumesOnTheSameTransport() async throws {
+        let session = ScreenQALiveSession()
+        let original = try canvas(7)
+        let interrupted = try canvas(8)
+        let queued = try canvas(9)
+        var image: CGImage? = original
+        var hostIsActive = true
+        var ownershipChecks = 0
+        var contextChecks = 0
+        var samples = 0
+        var starts: [UUID] = []
+        var offers: [ScreenQALiveFrame] = []
+        var accepted: [ScreenQALiveFrame] = []
+        var ends: [ScreenQALiveEvent] = []
+        var releaseUpload: CheckedContinuation<Void, Never>?
+        var interruptedUploadCancelled: Bool?
+        let configuration = ScreenQALiveSessionConfiguration { request in
+            starts.append(request.id)
+            return ScreenQALiveTransport(send: { frame in
+                offers.append(frame)
+                if offers.count == 2 {
+                    await withCheckedContinuation { releaseUpload = $0 }
+                    interruptedUploadCancelled = Task.isCancelled
+                    try Task.checkCancellation()
+                }
+                accepted.append(frame)
+            }, setMuted: { _, _ in }, end: { ends.append($0) })
+        }
+        defer { session.stop(); releaseUpload?.resume() }
+        session.start(
+            accountID: "fixture", configuration: configuration,
+            eligible: { ownershipChecks += 1; return true }, isActive: { hostIsActive },
+            context: { contextChecks += 1; return context }, capture: { _ in samples += 1; return image })
+        try await waitFor { accepted.count == 1 }
+        let firstFrame = try #require(accepted.first)
+        image = interrupted
+        try await waitFor { releaseUpload != nil }
+        image = queued
+        let beforeQueuedSample = samples
+        try await waitFor { samples > beforeQueuedSample }
+
+        session.sceneActivationChanged(.foregroundInactive)
+        // An unchanged host renderer can still report active immediately after willDeactivate.
+        session.captureEligibilityChanged()
+        let samplesAtPause = samples
+        let contextsAtPause = contextChecks
+        let checksAtPause = ownershipChecks
+        try await waitFor { ownershipChecks > checksAtPause }
+        #expect(session.state == .live)
+        #expect(samples == samplesAtPause)
+        #expect(contextChecks == contextsAtPause)
+        #expect(offers.count == 2)
+        #expect(ends.isEmpty)
+
+        // UIKit can also activate before the host catches up.
+        hostIsActive = false
+        session.sceneActivationChanged(.foregroundActive)
+        let checksAtActivation = ownershipChecks
+        try await waitFor { ownershipChecks > checksAtActivation }
+        #expect(samples == samplesAtPause)
+        #expect(contextChecks == contextsAtPause)
+        #expect(offers.count == 2)
+
+        image = nil
+        hostIsActive = true
+        session.captureEligibilityChanged()
+        releaseUpload?.resume()
+        releaseUpload = nil
+        try await waitFor { interruptedUploadCancelled != nil && samples > samplesAtPause }
+        #expect(interruptedUploadCancelled == true)
+        #expect(accepted.map(\.event.sequence) == [firstFrame.event.sequence])
+        #expect(offers.count == 2)
+        #expect(session.state == .live)
+
+        // The first fresh sample can be identical to the last accepted frame.
+        image = original
+        try await waitFor { accepted.count == 2 }
+        let freshFrame = try #require(accepted.last)
+        #expect(freshFrame.jpeg == firstFrame.jpeg)
+        #expect(freshFrame.event.sequence > offers[1].event.sequence)
+        let samplesAfterResume = samples
+        try await waitFor { samples >= samplesAfterResume + 3 }
+        #expect(offers.count == 3)
+        #expect(starts.count == 1)
+        #expect(ends.isEmpty)
+
+        session.sceneActivationChanged(.foregroundInactive)
+        session.sceneActivationChanged(.background)
+        session.sceneActivationChanged(.unattached)
+        try await waitFor { session.state == .ready }
+        #expect(ends.count == 1)
+        #expect(ends.first.map { $0.sequence > freshFrame.event.sequence } == true)
+    }
+
+    enum LiveInvalidation: CaseIterable {
+        case owner, window, disconnect
+    }
+
+    @Test(arguments: LiveInvalidation.allCases)
+    func reconnectingSessionStillEndsForInvalidationWhileInactive(_ invalidation: LiveInvalidation) async throws {
+        let session = ScreenQALiveSession()
+        let window = UIWindow()
+        session.window = window
+        let (connection, updates) = AsyncStream<ScreenQALiveConnection>.makeStream()
+        var ownerIsEligible = true
+        var ends = 0
+        let configuration = ScreenQALiveSessionConfiguration { _ in
+            ScreenQALiveTransport(connection: connection, send: { _ in }, setMuted: { _, _ in }, end: { _ in ends += 1 })
+        }
+        defer { session.stop(); updates.finish() }
+        session.start(accountID: "fixture", configuration: configuration,
+                      eligible: { ownerIsEligible }, context: { nil }, capture: { _ in nil })
+        try await waitFor { session.state == .live }
+        updates.yield(.reconnecting)
+        try await waitFor { session.state == .reconnecting }
+        session.sceneActivationChanged(.foregroundInactive)
+        #expect(session.state == .reconnecting)
+
+        switch invalidation {
+        case .owner: ownerIsEligible = false
+        case .window: session.window = nil
+        case .disconnect: session.sceneActivationChanged(.unattached)
+        }
+        try await waitFor { session.state == .ready }
+        session.sceneActivationChanged(.foregroundActive)
+        #expect(session.state == .ready)
+        #expect(ends == 1)
+        #expect(session.window === (invalidation == .window ? nil : window))
+    }
+
     @Test func connectionAndMuteFollowHostAndLosingEligibilityEndsOnce() async throws {
         let session = ScreenQALiveSession()
         let image = try canvas(7)
