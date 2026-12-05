@@ -152,7 +152,10 @@ approval, the same tap can connect once the original window and scene are active
 is still eligible. Backgrounding, leaving QA mode, losing the host view, and changes to account or
 eligibility discard the pending start. Keep `canStart` limited to authorization and open the
 transport and audio in `start`. Hosts that handle authorization elsewhere can omit `canStart` and
-offer Live when ready. Once connecting or live, scene deactivation ends the attempt or call.
+offer Live when ready. Scene deactivation cancels a connection attempt. An established call
+keeps its transport across temporary foreground inactivity, including system prompts and periods
+of reconnection. Screen sampling resumes with a fresh sample only when the original scene is active
+and the host reports `isForeground` again.
 
 `start` receives a package-generated UUID and the active account ID. Return a transport
 when the call is ready, initially unmuted, or throw. A throwing start cleans up any resources it
@@ -163,7 +166,8 @@ that simply finishes leaves the last connection state in effect.
 
 `setMuted` returns when the microphone is in the requested state. An error ends the call and offers
 retry. `end` is called once per returned transport on user stop, QA mode exit, account change,
-loss of eligibility, scene deactivation, removal of the host, or terminal failure. The host should
+loss of eligibility or the original window, scene backgrounding or disconnect, removal of the host,
+or terminal failure. The host should
 stop audio and fence late sends or mute completions at the start of `end`. These operations can
 overlap during cancellation, and an account switch can happen before cleanup completes.
 
@@ -173,7 +177,10 @@ rectangles with opaque black before comparison or encoding, and `.allow` capture
 Invalid masks skip the frame. Include every sensitive region or exclude the route. The source is
 the foreground host window, with QA chrome housed in a separate window. It samples at 2 Hz and
 offers the first successful render immediately. Subsequent material changes begin uploads at least
-one second apart. One in-flight upload and one latest pending frame bound backpressure. Throw from
+one second apart. One in-flight upload and one latest pending frame bound backpressure. When screen
+sampling pauses for scene inactivity, the package clears the pending frame and cancels the in-flight
+upload task. The host's `send` implementation should honor task cancellation before committing a
+frame. Throw from
 `send` when the receiver has not accepted the frame. The next eligible sample compares against the
 last successful frame, and a later successful send restores the Live status.
 

@@ -220,6 +220,7 @@ public final class ScreenQAController: ObservableObject {
     @Published var showingAccessExplanation = false
     /// The latest configuration the host rendered, read again after the capture delay.
     var configuration: ScreenQAConfiguration?
+    var liveSceneIsActive = false
 
     public init(session: ScreenCommentSession) {
         self.session = session
@@ -239,7 +240,11 @@ public final class ScreenQAController: ObservableObject {
         live.start(
             accountID: accountID, configuration: liveConfiguration,
             eligible: { [weak self, weak window, weak scene] in
-                self?.canRunLive(for: accountID, in: window, scene: scene) == true
+                self?.ownsLiveSession(for: accountID, in: window, scene: scene) == true
+            },
+            isActive: { [weak self, weak scene] in
+                self?.liveSceneIsActive == true && self?.configuration?.isForeground == true
+                    && scene?.activationState == .foregroundActive
             },
             context: { [weak self, weak window] in self?.liveCaptureContext(in: window) },
             capture: { [weak window] context in
@@ -248,12 +253,12 @@ public final class ScreenQAController: ObservableObject {
             })
     }
 
-    private func canRunLive(for accountID: String, in window: UIWindow?, scene: UIWindowScene?) -> Bool {
+    private func ownsLiveSession(for accountID: String, in window: UIWindow?, scene: UIWindowScene?) -> Bool {
         guard let window, let scene, window.windowScene === scene, live.window === window,
-            session.isActive, let configuration, configuration.canComment,
+            session.isActive, let configuration, configuration.isAvailable,
             configuration.accountID == accountID, configuration.liveSession?.isAvailable == true
         else { return false }
-        return ScreenCommentCapture.appWindow(in: scene) === window
+        return ScreenCommentCapture.appWindow(in: scene, includingInactive: true) === window
     }
 
     private func liveCaptureContext(in window: UIWindow?) -> ScreenQALiveSession.CaptureContext? {
@@ -395,6 +400,7 @@ public struct ScreenQAHost<Content: View>: View {
 
     public var body: some View {
         controller.configuration = configuration
+        controller.liveSceneIsActive = scenePhase == .active
         return VStack(spacing: 0) {
             if reservesToolbarRow {
                 Color.clear.frame(height: ScreenCommentToolbar.rowHeight)
@@ -445,8 +451,8 @@ public struct ScreenQAHost<Content: View>: View {
         .onReceive(session.$isActive) { active in
             if !active { controller.live.stop() }
         }
-        .onChange(of: showsLive) { _, visible in
-            controller.live.sceneActivationChanged(visible ? .foregroundActive : .foregroundInactive)
+        .onChange(of: showsLive) {
+            controller.live.captureEligibilityChanged()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { controller.live.stop() }

@@ -29,11 +29,14 @@ final class ScreenQALiveSession: ObservableObject {
     @Published private(set) var isChangingMute = false
     weak var window: UIWindow? {
         didSet {
-            if let oldValue, oldValue !== window { cancelAuthorization() }
+            guard oldValue !== window else { return }
+            sceneIsInactive = false
+            if oldValue != nil { stop() }
         }
     }
 
     private let clock = ContinuousClock()
+    private var sessionID: UUID?
     private var startedAt: ContinuousClock.Instant?
     private var sequence: UInt64 = 0
     private var transport: ScreenQALiveTransport?
@@ -48,29 +51,33 @@ final class ScreenQALiveSession: ObservableObject {
     private var lastUpload: ContinuousClock.Instant?
     private var connected = false
     private var uploadFailed = false
+    private var sceneIsInactive = false
     private var eligible: (() -> Bool)?
+    private var isActive: (() -> Bool)?
     private var context: (() -> CaptureContext?)?
 
     func start(
         accountID: String, configuration: ScreenQALiveSessionConfiguration,
-        eligible: @escaping () -> Bool, context: @escaping () -> CaptureContext?,
+        eligible: @escaping () -> Bool, isActive: @escaping () -> Bool = { true },
+        context: @escaping () -> CaptureContext?,
         capture: @escaping (CaptureContext) -> CGImage?
     ) {
-        guard state == .ready || state == .error, authorization == nil, eligible() else { return }
+        let canConnect = { [weak self] in self?.sceneIsInactive == false && eligible() && isActive() }
+        guard state == .ready || state == .error, authorization == nil, canConnect() else { return }
         guard let canStart = configuration.canStart else {
-            connect(accountID: accountID, configuration: configuration, eligible: eligible, context: context,
-                    capture: capture)
+            connect(accountID: accountID, configuration: configuration, eligible: eligible, isActive: isActive,
+                    context: context, capture: capture)
             return
         }
         authorization = .checking(Task { [weak self] in
             guard !Task.isCancelled else { return }
-            let approved = eligible() ? await canStart() : false
+            let approved = canConnect() ? await canStart() : false
             guard let self, !Task.isCancelled else { return }
             self.authorization = nil
             guard approved else { return }
-            self.authorization = .approved(eligible: eligible) { [weak self] in
-                self?.connect(accountID: accountID, configuration: configuration, eligible: eligible, context: context,
-                              capture: capture)
+            self.authorization = .approved(eligible: canConnect) { [weak self] in
+                self?.connect(accountID: accountID, configuration: configuration, eligible: eligible, isActive: isActive,
+                              context: context, capture: capture)
             }
             self.resumeAuthorizedStart()
         })
@@ -78,12 +85,28 @@ final class ScreenQALiveSession: ObservableObject {
 
     func sceneActivationChanged(_ state: UIScene.ActivationState) {
         switch state {
-        case .foregroundActive: resumeAuthorizedStart()
-        // System permission alerts can make the scene inactive without backgrounding it.
-        case .foregroundInactive: stopTransport()
+        case .foregroundActive:
+            sceneIsInactive = false
+            captureEligibilityChanged()
+        case .foregroundInactive:
+            // willDeactivate can arrive before UIKit or the host report the inactive state.
+            sceneIsInactive = true
+            if self.state == .error { stopTransport() }
+            captureEligibilityChanged()
         default: stop()
         }
     }
+
+    func captureEligibilityChanged() {
+        resumeAuthorizedStart()
+        guard let eligible else { return }
+        guard eligible() else { stop(); return }
+        guard !captureAllowed else { return }
+        if state == .connecting { stopTransport() }
+        else { pauseCapture() }
+    }
+
+    private var captureAllowed: Bool { !sceneIsInactive && isActive?() == true }
 
     private func resumeAuthorizedStart() {
         guard case let .approved(eligible, connect) = authorization, eligible() else { return }
@@ -93,23 +116,25 @@ final class ScreenQALiveSession: ObservableObject {
 
     private func connect(
         accountID: String, configuration: ScreenQALiveSessionConfiguration,
-        eligible: @escaping () -> Bool, context: @escaping () -> CaptureContext?,
+        eligible: @escaping () -> Bool, isActive: @escaping () -> Bool, context: @escaping () -> CaptureContext?,
         capture: @escaping (CaptureContext) -> CGImage?
     ) {
         self.eligible = eligible
+        self.isActive = isActive
         self.context = context
         startedAt = clock.now
         sequence = 0
         state = .connecting
         let request = ScreenQALiveStart(id: UUID(), accountID: accountID, event: event())
+        sessionID = request.id
         startTask = Task {
             do {
                 try Task.checkCancellation()
-                guard eligible() else { throw CancellationError() }
+                guard eligible(), captureAllowed else { throw CancellationError() }
                 let connectedTransport = try await configuration.start(request)
                 startTask = nil
                 transport = connectedTransport
-                guard state == .connecting, eligible() else {
+                guard state == .connecting, eligible(), captureAllowed else {
                     finish(at: .ready)
                     return
                 }
@@ -119,7 +144,7 @@ final class ScreenQALiveSession: ObservableObject {
                 captureTask = Task { await sampleFrames(capture) }
             } catch {
                 startTask = nil
-                finish(at: state == .stopping || !eligible() ? .ready : .error)
+                finish(at: state == .stopping || !eligible() || !captureAllowed ? .ready : .error)
             }
         }
     }
@@ -189,7 +214,10 @@ final class ScreenQALiveSession: ObservableObject {
         while !Task.isCancelled {
             let nextSample = clock.now.advanced(by: .milliseconds(500))
             guard eligible?() == true else { stop(); return }
-            if connected, let context = context?(), let image = capture(context) {
+            if !captureAllowed {
+                pauseCapture()
+            } else if connected, let context = context?(), captureAllowed,
+                let image = capture(context), captureAllowed {
                 pending = Sample(context: context, event: event(), image: image)
                 uploadPending()
             } else {
@@ -199,15 +227,22 @@ final class ScreenQALiveSession: ObservableObject {
         }
     }
 
+    private func pauseCapture() {
+        pending = nil
+        accepted = nil
+        // Keep the upload slot occupied until a cancelled host send returns.
+        uploadTask?.cancel()
+    }
+
     private func uploadPending() {
-        guard uploadTask == nil, let pending, let transport, connected,
+        guard uploadTask == nil, let pending, let transport, let sessionID, connected, captureAllowed,
             lastUpload.map({ clock.now >= $0.advanced(by: .seconds(1)) }) ?? true
         else { return }
         self.pending = nil
         let previous = accepted
         uploadTask = Task {
             await upload(pending, after: previous, using: transport)
-            guard !Task.isCancelled else { return }
+            guard self.sessionID == sessionID else { return }
             uploadTask = nil
             uploadPending()
         }
@@ -217,18 +252,18 @@ final class ScreenQALiveSession: ObservableObject {
         _ sample: Sample, after previous: ScreenQALiveImage.Comparison?, using transport: ScreenQALiveTransport
     ) async {
         guard let prepared = await ScreenQALiveImage.prepare(sample.image, after: previous), !Task.isCancelled,
-            connected, eligible?() == true, context?() == sample.context
+            connected, eligible?() == true, captureAllowed, context?() == sample.context, !Task.isCancelled
         else { return }
         lastUpload = clock.now
         let frame = ScreenQALiveFrame(
             event: sample.event, jpeg: prepared.jpeg, pixelWidth: sample.image.width, pixelHeight: sample.image.height)
         do {
             try await transport.send(frame)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, captureAllowed else { return }
             accepted = prepared.comparison
             uploadFailed = false
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, captureAllowed else { return }
             uploadFailed = true
         }
         updateConnectionState()
@@ -248,6 +283,7 @@ final class ScreenQALiveSession: ObservableObject {
         captureTask = nil
         uploadTask = nil
         muteTask = nil
+        sessionID = nil
         pending = nil
         accepted = nil
         lastUpload = nil
@@ -256,6 +292,7 @@ final class ScreenQALiveSession: ObservableObject {
         isMuted = false
         isChangingMute = false
         eligible = nil
+        isActive = nil
         context = nil
         guard let transport else { state = nextState; return }
         self.transport = nil
