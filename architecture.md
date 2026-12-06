@@ -4346,6 +4346,15 @@ The proposal, actor list, stages and rollback instructions below retain historic
 context; they are not the current operating or installation instructions. Use the consumer
 pipeline map for its current cadence, admission, promotion and recovery rules.
 
+**Shared V3 decisions (MO-26-11-29-21.29.00, draft).** `morpheus-kit/cd-v3` (`src/cd-v3/`)
+holds the side-effect-free parts that two consumers' V3 adapters share: Ed25519 admission and rerun
+grants over a caller-supplied lane header, admission-history checks, lost-dispatch
+reconciliation by the scheduler run-name suffix, and staging-receipt promotion eligibility.
+It makes no provider calls and keeps no state. Hosts keep persistence, dispatch, key custody,
+receipt storage, ancestry and App Store Connect reads; see [the runtime guide](docs/cd-v3-runtime.md).
+It is a library, not a host runtime, so the rule below that hosts run no Morpheus delivery
+runtime still holds.
+
 CD V2 (`src/cd/`,
 [its design](docs/cd-pipeline-v2.md)) put a deterministic controller, a Git ledger and a repair
 queue between `main` and TestFlight. In its first ten days it failed 17 deliveries and stalled

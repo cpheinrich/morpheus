@@ -17,6 +17,8 @@ here is canonical; anything rendered elsewhere is a view.
   [research](cd-pipeline-v2-research.md), [design probes](cd-pipeline-v2-validation.md).
 - [CD V2 controller](cd-v2-controller.md) — implemented configuration, CLI,
   workflow/evidence contracts and operational limits.
+- [CD V3 release runtime](cd-v3-runtime.md) — `morpheus-kit/cd-v3`: signed admission and rerun
+  grants, lost-dispatch reconciliation and staging promotion eligibility, side-effect free.
 
 Keep runbooks about *doing*: decisions and their reasons belong in `architecture.md` and
 `.agent/decisions.md`, and a runbook that restates them will drift from both.
