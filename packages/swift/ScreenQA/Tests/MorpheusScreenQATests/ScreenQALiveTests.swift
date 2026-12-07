@@ -601,6 +601,19 @@ import UIKit
         }
     }
 
+    @Test func pinnedImageDoesNotSuppressTheSameOrdinaryFrame() async throws {
+        let fixture = PinFixture(image: try canvas(7))
+        fixture.start()
+        defer { fixture.cleanUp() }
+        try await waitFor { fixture.delivered.count == 1 }
+        fixture.image = try canvas(8)
+        #expect(fixture.place())
+        try await waitFor { fixture.delivered.count == 3 }
+        #expect(fixture.delivered.map(\.pin?.number) == [nil, 1, nil])
+        #expect(fixture.delivered[1].jpeg == fixture.delivered[2].jpeg)
+        #expect(fixture.delivered[0].jpeg != fixture.delivered[2].jpeg)
+    }
+
     @Test func pinsKeepTheirImagesAndOrderWhileTheTransportIsSlow() async throws {
         let original = try canvas(7)
         let fixture = PinFixture(image: original)

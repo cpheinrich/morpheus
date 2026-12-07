@@ -344,7 +344,8 @@ final class ScreenQALiveSession: ObservableObject {
         do {
             try await transport.send(frame)
             guard !Task.isCancelled, captureAllowed else { return }
-            accepted = comparison
+            // A historical pin must not suppress an ordinary frame with the same pixels.
+            if frame.pin == nil { accepted = comparison }
             uploadFailed = false
         } catch {
             guard !Task.isCancelled, captureAllowed else { return }
