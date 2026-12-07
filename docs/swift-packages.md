@@ -219,8 +219,10 @@ placement, QA sheets, a foreground interruption, or loss of ownership cancels ap
 work. Honor task cancellation in `send` before committing the frame.
 
 Up to eight annotated frames can wait or upload at once. They retain press order and bypass
-ordinary duplicate detection and pacing. A busy ordinary send keeps its slot, then queued pins
-take priority. A full queue, reconnection, or unavailable capture declines new presses without
+ordinary duplicate detection and pacing. During an active call, a busy ordinary send keeps its
+slot, then queued pins take priority. The phone button stops new captures and gives accepted pins
+up to one second to upload before ending a normal hang-up. Eligibility loss still ends the call
+immediately. A full queue, reconnection, or unavailable capture declines new presses without
 a badge, haptic, or number. A failed encode or throwing send drops that frame and its number
 remains used. The session does not replay sends the host already attempted.
 

@@ -54,6 +54,7 @@ final class ScreenQALiveSession: ObservableObject {
     private var captureTask: Task<Void, Never>?
     private var uploadTask: Task<Void, Never>?
     private var muteTask: Task<Void, Never>?
+    private var hangUpTask: Task<Void, Never>?
     private var pending: Sample?
     private static let pinCapacity = 8
     private var pinQueue: [Sample] = []
@@ -115,6 +116,7 @@ final class ScreenQALiveSession: ObservableObject {
 
     func captureEligibilityChanged() {
         resumeAuthorizedStart()
+        if hangUpTask != nil { checkHangUp(); return }
         guard let eligible else { return }
         guard eligible() else { stop(); return }
         guard !captureAllowed else { return }
@@ -169,6 +171,33 @@ final class ScreenQALiveSession: ObservableObject {
         }
     }
 
+    func hangUp() {
+        guard hangUpTask == nil else { return }
+        guard connected, hasPendingPins else { stop(); return }
+
+        state = .stopping
+        clearMarkers()
+        pending = nil
+        // Free the serial slot for pins as soon as the ordinary send observes cancellation.
+        if uploadingPinContext == nil { uploadTask?.cancel() }
+        let deadline = clock.now + .seconds(1)
+        hangUpTask = Task {
+            try? await clock.sleep(until: deadline)
+            guard !Task.isCancelled else { return }
+            finish(at: .ready)
+        }
+        uploadPending()
+    }
+
+    private var hasPendingPins: Bool { uploadingPinContext != nil || !pinQueue.isEmpty }
+
+    private func checkHangUp() {
+        guard connected, captureAllowed, eligible?() == true, context?() != nil,
+            hasPendingPins, pinQueue.allSatisfy({ permitsPinUpload($0.context) }),
+            uploadingPinContext.map(permitsPinUpload) ?? true
+        else { stop(); return }
+    }
+
     func stop() {
         cancelAuthorization()
         stopTransport()
@@ -181,7 +210,8 @@ final class ScreenQALiveSession: ObservableObject {
 
     private func stopTransport() {
         switch state {
-        case .ready, .stopping: return
+        case .ready: return
+        case .stopping where hangUpTask == nil: return
         case .error: state = .ready
         default: finish(at: .ready)
         }
@@ -228,6 +258,7 @@ final class ScreenQALiveSession: ObservableObject {
     }
 
     private func updateConnectionState() {
+        guard state != .stopping else { return }
         state = connected && !uploadFailed ? .live : .reconnecting
     }
 
@@ -236,9 +267,10 @@ final class ScreenQALiveSession: ObservableObject {
             let nextSample = clock.now.advanced(by: .milliseconds(500))
             guard eligible?() == true else { stop(); return }
             refreshPinUploads()
+            guard !Task.isCancelled else { return }
             if !captureAllowed {
                 pauseCapture()
-            } else if connected, let context = context?(), captureAllowed,
+            } else if state != .stopping, connected, let context = context?(), captureAllowed,
                 let image = capture?(context), captureAllowed {
                 pending = Sample(context: context, event: event(), image: image)
                 uploadPending()
@@ -258,6 +290,7 @@ final class ScreenQALiveSession: ObservableObject {
     }
 
     private func uploadPending() {
+        if hangUpTask != nil { checkHangUp() }
         guard uploadTask == nil, let transport, let sessionID, connected, captureAllowed,
             let sample = nextUpload() else { return }
         let previous = accepted
@@ -286,8 +319,10 @@ final class ScreenQALiveSession: ObservableObject {
         _ sample: Sample, after previous: ScreenQALiveImage.Comparison?, using transport: ScreenQALiveTransport
     ) async {
         let annotated = sample.pin != nil
-        guard let prepared = await ScreenQALiveImage.prepare(sample.image, after: annotated ? nil : previous),
-            !Task.isCancelled, eligible?() == true, captureAllowed,
+        let prepared = await ScreenQALiveImage.prepare(sample.image, after: annotated ? nil : previous)
+        guard !Task.isCancelled else { return }
+        if hangUpTask != nil { checkHangUp() }
+        guard let prepared, eligible?() == true, captureAllowed,
             annotated ? permitsPinUpload(sample.context) : context?() == sample.context,
             !Task.isCancelled
         else { return }
@@ -313,6 +348,7 @@ final class ScreenQALiveSession: ObservableObject {
             uploadFailed = false
         } catch {
             guard !Task.isCancelled, captureAllowed else { return }
+            if hangUpTask != nil { stop(); return }
             uploadFailed = true
         }
         updateConnectionState()
@@ -368,6 +404,7 @@ final class ScreenQALiveSession: ObservableObject {
     }
 
     func refreshPinUploads() {
+        if hangUpTask != nil { checkHangUp(); return }
         guard pinPolicy != nil else { return }
         pinQueue.removeAll { !permitsPinUpload($0.context) }
         if let uploadingPinContext, !permitsPinUpload(uploadingPinContext) { uploadTask?.cancel() }
@@ -411,6 +448,10 @@ final class ScreenQALiveSession: ObservableObject {
 
     private func clearPins() {
         pinQueue.removeAll()
+        clearMarkers()
+    }
+
+    private func clearMarkers() {
         if !markers.isEmpty { markers.removeAll() }
         stopMarkerTask()
     }
@@ -425,10 +466,12 @@ final class ScreenQALiveSession: ObservableObject {
         captureTask?.cancel()
         uploadTask?.cancel()
         muteTask?.cancel()
+        hangUpTask?.cancel()
         connectionTask = nil
         captureTask = nil
         uploadTask = nil
         muteTask = nil
+        hangUpTask = nil
         sessionID = nil
         clearPins()
         uploadingPinContext = nil

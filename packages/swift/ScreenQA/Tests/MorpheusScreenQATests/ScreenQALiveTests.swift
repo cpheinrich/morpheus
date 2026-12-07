@@ -539,6 +539,10 @@ import UIKit
         var image: CGImage
         var offers: [ScreenQALiveFrame] = []
         var delivered: [ScreenQALiveFrame] = []
+        var ends: [ScreenQALiveEvent] = []
+        var pinsAtEnd: [[Int]] = []
+        var cancelledSends: [UInt64] = []
+        var captures = 0
         var request: ScreenQALiveStart?
         var holdNext = false
         private(set) var release: CheckedContinuation<Void, Never>?
@@ -561,10 +565,14 @@ import UIKit
                     if self.holdNext {
                         self.holdNext = false
                         await withCheckedContinuation { self.release = $0 }
+                        if Task.isCancelled { self.cancelledSends.append(frame.event.sequence) }
                         try Task.checkCancellation()
                     }
                     self.delivered.append(frame)
-                }, setMuted: { _, _ in }, end: { _ in })
+                }, setMuted: { _, _ in }, end: { event in
+                    self.pinsAtEnd.append(self.delivered.compactMap(\.pin?.number))
+                    self.ends.append(event)
+                })
             }
             live.start(
                 accountID: "fixture", configuration: configuration, eligible: { self.eligible },
@@ -573,7 +581,7 @@ import UIKit
                     return .init(screenName: self.route, size: self.window.bounds.size, policy: self.policy)
                 },
                 pinPolicy: { _, _ in self.paused ? nil : self.policy },
-                capture: { _ in self.image })
+                capture: { _ in self.captures += 1; return self.image })
         }
 
         func place(at point: CGPoint? = nil) -> Bool {
@@ -630,6 +638,88 @@ import UIKit
     }
 
     enum PinPause: CaseIterable { case scene, manual, owner, policy }
+
+    @Test func hangUpDeliversTheFrozenPinBeforeEnd() async throws {
+        let fixture = PinFixture(image: try canvas(7))
+        fixture.holdNext = true
+        fixture.start()
+        defer { fixture.cleanUp() }
+        try await waitFor { fixture.release != nil }
+        let ordinary = try #require(fixture.offers.first)
+        try #require(fixture.place())
+        fixture.image = try canvas(8)
+        fixture.live.hangUp()
+        #expect(fixture.live.state == .stopping)
+        #expect(fixture.live.markers.isEmpty)
+        #expect(!fixture.place())
+
+        fixture.holdNext = true
+        fixture.unblock()
+        try await waitFor { fixture.release != nil || !fixture.ends.isEmpty }
+        #expect(fixture.ends.isEmpty, "end must wait for the held pin send")
+        #expect(fixture.cancelledSends == [ordinary.event.sequence])
+        let pin = try #require(fixture.offers.first { $0.pin != nil })
+        #expect(pin.pin?.number == 1)
+        #expect(pin.jpeg == ordinary.jpeg)
+        #expect(fixture.live.state == .stopping)
+        fixture.unblock()
+
+        try await waitFor { fixture.live.state == .ready }
+        #expect(fixture.pinsAtEnd == [[1]])
+        #expect(fixture.ends.map(\.sequence) == [pin.event.sequence + 1])
+        #expect(fixture.offers.map(\.pin?.number) == [nil, 1])
+    }
+
+    @Test func hangUpEndsAtTheDeadlineWithAPinStillHeld() async throws {
+        let fixture = PinFixture(image: try canvas(7))
+        fixture.start()
+        defer { fixture.cleanUp() }
+        try await waitFor { fixture.delivered.count == 1 }
+        fixture.holdNext = true
+        try #require(fixture.place())
+        try await waitFor { fixture.release != nil }
+        let pin = try #require(fixture.offers.last)
+        let captures = fixture.captures
+        let started = ContinuousClock.now
+        fixture.live.hangUp()
+        try await waitFor { fixture.live.state == .ready }
+        let elapsed = started.duration(to: .now)
+        #expect(elapsed >= .seconds(1) && elapsed < .seconds(2))
+        #expect(fixture.captures == captures)
+        #expect(fixture.pinsAtEnd == [[]])
+        fixture.unblock()
+        try await waitFor { fixture.cancelledSends == [pin.event.sequence] }
+        #expect(fixture.delivered.map(\.pin?.number) == [nil])
+    }
+
+    @Test(arguments: PinPause.allCases)
+    func hangUpCancelsHeldAndQueuedPinsOnInterruption(pause: PinPause) async throws {
+        let fixture = PinFixture(image: try canvas(7))
+        fixture.start()
+        defer { fixture.cleanUp() }
+        try await waitFor { fixture.delivered.count == 1 }
+        fixture.holdNext = true
+        try #require(fixture.place())
+        try await waitFor { fixture.release != nil }
+        let held = try #require(fixture.offers.last)
+        try #require(fixture.place())
+        fixture.live.hangUp()
+        await Task.yield()
+        try #require(fixture.ends.isEmpty)
+
+        switch pause {
+        case .scene: fixture.live.sceneActivationChanged(.foregroundInactive)
+        case .manual: fixture.paused = true
+        case .owner: fixture.eligible = false; fixture.live.captureEligibilityChanged()
+        case .policy: fixture.policy = .exclude
+        }
+        fixture.live.refreshPinUploads()
+        fixture.unblock()
+        try await waitFor { fixture.live.state == .ready && fixture.cancelledSends == [held.event.sequence] }
+        #expect(fixture.pinsAtEnd == [[]])
+        #expect(fixture.offers.map(\.pin?.number) == [nil, 1])
+        #expect(fixture.delivered.map(\.pin?.number) == [nil])
+    }
 
     @Test(arguments: PinPause.allCases)
     func pinWorkCancelsAtTheCaptureBoundary(pause: PinPause) async throws {
