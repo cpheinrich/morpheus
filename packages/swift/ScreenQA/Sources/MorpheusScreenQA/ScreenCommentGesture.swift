@@ -191,6 +191,21 @@ struct ScreenCommentGesture: UIViewRepresentable {
             return live.canPlacePin(at: touch.location(in: window), in: window, hitView: hitView)
         }
 
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            guard let window, let view = other.view, view !== window, view.isDescendant(of: window),
+                !(view is UIScrollView), !(other is UIPanGestureRecognizer), !(other is UILongPressGestureRecognizer)
+            else { return false }
+
+            // SwiftUI routes button presses through its hosting view. Let those recognizers
+            // wait for the pin to fail, while leaving selectable text and scrolling alone.
+            let point = gestureRecognizer.location(in: window)
+            let screenPoint = window.convert(point, to: window.screen.coordinateSpace)
+            let element = window.accessibilityHitTest(screenPoint, event: nil) as? NSObject
+            return element?.accessibilityTraits.contains(.button) == true
+        }
+
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let live = configuration?.live, let window else { return false }
             let point = gestureRecognizer.location(in: window)

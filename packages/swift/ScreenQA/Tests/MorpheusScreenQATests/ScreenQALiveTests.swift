@@ -9,6 +9,54 @@ import UIKit
 @Suite struct ScreenQALiveTests {
     private enum FixtureError: Error { case offline }
 
+    private final class PressAtCenter: UILongPressGestureRecognizer {
+        override func location(in view: UIView?) -> CGPoint {
+            CGPoint(x: 100, y: 100)
+        }
+    }
+
+    private final class AccessibilityTestWindow: UIWindow {
+        var hitElement: UIAccessibilityElement?
+
+        override func accessibilityHitTest(_ point: CGPoint, event: UIEvent?) -> Any? {
+            hitElement
+        }
+    }
+
+    @Test func livePressTakesPrecedenceOnlyOverButtonActivationInItsWindow() {
+        let window = AccessibilityTestWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let button = UIView(frame: window.bounds)
+        window.addSubview(button)
+        let element = UIAccessibilityElement(accessibilityContainer: button)
+        element.accessibilityTraits = .button
+        window.hitElement = element
+        let tap = UITapGestureRecognizer()
+        let pan = UIPanGestureRecognizer()
+        let selection = UILongPressGestureRecognizer()
+        button.addGestureRecognizer(tap)
+        button.addGestureRecognizer(pan)
+        button.addGestureRecognizer(selection)
+        let windowTap = UITapGestureRecognizer()
+        window.addGestureRecognizer(windowTap)
+        let scroll = UIScrollView()
+        window.addSubview(scroll)
+        let scrollTap = UITapGestureRecognizer()
+        scroll.addGestureRecognizer(scrollTap)
+
+        let coordinator = ScreenCommentGesture.Coordinator()
+        coordinator.attach(to: window)
+        defer { coordinator.detach() }
+        let press = PressAtCenter()
+        #expect(coordinator.gestureRecognizer(press, shouldBeRequiredToFailBy: tap))
+        #expect(!coordinator.gestureRecognizer(press, shouldBeRequiredToFailBy: pan))
+        #expect(!coordinator.gestureRecognizer(press, shouldBeRequiredToFailBy: selection))
+        #expect(!coordinator.gestureRecognizer(press, shouldBeRequiredToFailBy: scrollTap))
+        #expect(!coordinator.gestureRecognizer(press, shouldBeRequiredToFailBy: windowTap))
+
+        element.accessibilityTraits = .staticText
+        #expect(!coordinator.gestureRecognizer(press, shouldBeRequiredToFailBy: tap))
+    }
+
     private func dashboard(count: Int, width: CGFloat = 390) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Projects").font(.largeTitle.bold())
