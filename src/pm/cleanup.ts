@@ -1,11 +1,12 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import matter from "@11ty/gray-matter";
 import { checkoutIdentity, fetchTrunk, sessionGit as git } from "../session/start.js";
 import { listWorktrees, missingDirectory, type Worktree } from "../session/worktrees.js";
-import { assertNoOtherTaskBindings, clearTaskBindings, temporaryTasks } from "../session/tasks.js";
+import { assertNoOtherTaskBindings, clearTaskBindings, moveTaskData, temporaryTasks } from "../session/tasks.js";
 import { projectPolicy, sessionId } from "../session/policy.js";
 import { readLease } from "../session/store.js";
 import { resolveTrunk } from "../session/git.js";
@@ -91,7 +92,7 @@ async function archiveSearchState(root: string, common: string): Promise<void> {
   if (await realpath(archives) !== archives) throw new Error("Context search archive must stay in Git metadata.");
   const destination = await mkdtemp(join(archives, "worktree-"));
   // Preserve the entire directory so no trace or unexpected local file is lost.
-  await rename(state, join(destination, "context-search"));
+  await moveTaskData(state, join(destination, "context-search"));
 }
 
 /**
@@ -243,6 +244,7 @@ export async function worktreeStatus(cwd: string): Promise<string[]> {
   const trunk = await resolveTrunk(cwd, (await projectPolicy(cwd)).trunk);
   const identity = await checkoutIdentity(cwd);
   const markers = await temporaryTasks(identity.common);
+  const tempRoot = await realpath(tmpdir());
   const lines: string[] = [];
   for (const w of await listWorktrees(cwd)) {
     let status: string;
@@ -254,6 +256,9 @@ export async function worktreeStatus(cwd: string): Promise<string[]> {
       status = dirty.length ? `dirty: ${dirty.join(", ")}` : w.detached
         ? markers.some(m => m.root === w.path) ? "temporary detached (requires trunk proof)" : "unmarked detached (manual action required)"
         : roadmapIdFromBranch(w.branch ?? "") ? "task (completion unverified; use cleanup <ID> --dry-run)" : "POLICY VIOLATION: secondary checkout has no task claim";
+    }
+    if (status !== "canonical (never removed)" && w.path.startsWith(`${tempRoot}${sep}`)) {
+      status += "; system temp storage (OS may purge uncommitted work)";
     }
     lines.push(`${w.path} [${w.branch ?? "detached"}] ${status}${w.locked !== undefined ? `; locked: ${w.locked}` : ""}`);
   }
