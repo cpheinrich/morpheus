@@ -1,21 +1,20 @@
 ---
 owner: cpheinrich
-date: 2026-11-30
+date: 2026-12-07
 agents:
   - codex
-previous: .agent/inbox-archive/2026-11-30-2030-cpheinrich.md
+previous: .agent/inbox-archive/2026-12-07-2015-cpheinrich.md
 ---
-# Inbox — 2026-11-30
+# Inbox — 2026-12-07
 
-The issue automation closed [#600](https://github.com/cpheinrich/morpheus/issues/600) after
-verifying the merged Kairos session gate, recorded founder sign-in acceptance and five fresh
-anonymous document/search/RSC probes. All redirected to sign-in with private, no-store responses.
-[PR #783](https://github.com/cpheinrich/morpheus/pull/783) fixes cross-repository Claude task-context
-attribution for #687: 4,723 tests passed and independent review cleared it without findings.
-The reviewed PR merged after required final-head checks passed, closing #687. Its remote branch
-was deleted. The ledger records 97 of 104
-tracked issues closed. The prior inbox is [archived](../../.agent/inbox-archive/2026-11-30-2030-cpheinrich.md);
-both unanswered items below remain unchanged.
+The issue automation reconciled all open issues, comments and linked PRs with GitHub.
+[PR #829](https://github.com/cpheinrich/morpheus/pull/829) merged and closed #423. New task worktrees now use
+durable per-user storage, preserving existing worktrees in place.
+Independent review caught a cross-filesystem transfer gap; the correction passes 57 focused tests.
+Follow-up independent review cleared the correction and required CI passed on final head
+`795d605e2f03`. The earlier full suite passed 4,933 tests and hosted Node checks passed.
+The ledger records 98 of 107 tracked issues closed. Both unanswered items below
+remain unchanged; the prior inbox is [archived](../../.agent/inbox-archive/2026-12-07-2015-cpheinrich.md).
 
 ## ❗ 1. Kairos certificate-chain evidence · `codex`
 
@@ -36,12 +35,15 @@ both unanswered items below remain unchanged.
 
 ## ✅ 3. Remaining work is tracked · `codex`
 
-Source work remains for durable worktree storage (#423), active Factory cache preservation (#481),
-legacy review provenance (#628), and keyboard/touch section links (#771).
-#707 needs live Fleet host qualification under its separate operating authority.
-#451 remains the intentional Manager audit log. Unrelated PRs and claims remain intact.
+Source work remains for active Factory cache preservation (#481), legacy review provenance (#628),
+keyboard/touch section links (#771), shared physical-phone leases across Fleet slots (#808), and
+exact-worktree graph bootstrap diagnostics (#809). #707 still needs separately authorized live
+Fleet host qualification. #451 is the intentional Manager audit log.
 
-Kairos's current HQ boundary is verified. The separate decision about older immutable deployment
-URLs remains in [KA-26-11-14-00.11.05](https://github.com/cpheinrich/kairos/blob/main/hq/product/roadmap/KA-26-11-14-00.11.05-close-old-deployment-hq-exposure.md).
-This run changed no production settings, identities or credentials. Detailed evidence and next
-actions are in the local issue-triage JSON and Markdown ledger.
+For new #791, the current waiter returns green for the exact reported Evo head and REST confirms
+both reported job completion times. No historical stale response was available; the issue remains
+open for a reproducible rollup/REST discrepancy. [Fresh evidence](https://github.com/cpheinrich/morpheus/issues/791#issuecomment-7494738900)
+was added without claiming the old timeout is fixed.
+
+Unrelated PRs and claims remain intact. No production settings, credentials, enrollment or schedule
+were changed. Detailed evidence and next actions remain in local/issue-triage/progress.json and progress.md.
