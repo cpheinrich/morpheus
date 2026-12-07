@@ -3,9 +3,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { dashboardMetadata } from "../src/fleet-display.mjs";
-import { delegatedMarker, fleetControllerPath, fleetModel, fleetProvider, workerSpeed, home } from "../src/config.mjs";
+import { delegatedMarker, fleetModel, fleetProvider, workerSpeed, home } from "../src/config.mjs";
 import { call } from "../src/client.mjs";
 import { codexRootId } from "./codex-root.mjs";
+import { withFleetSession } from "./fleet-session.mjs";
 
 import { workspaceIntent } from "../src/fleet-workspace.mjs";
 
@@ -32,12 +33,10 @@ export async function authorizeFleetProjects(config, rootId, project, workspace,
   }
 }
 
-export async function fleetOperation(rootId, operation, { seconds, checkoutPath, checkoutPaths } = {}) {
+export async function fleetOperation(rootId, operation, { seconds, checkoutPath, checkoutPaths, signal } = {}) {
   if (process.env[delegatedMarker]) throw new Error("Delegated workers cannot use the remote Factory.");
-  const { connectFleet, readFleetConfig, submitFleetTask, waitForFleetTask } = await import("../src/fleet-client.mjs");
-  const config = await readFleetConfig(fleetControllerPath());
-  const client = await connectFleet(config);
-  try {
+  const { submitFleetTask, waitForFleetTask } = await import("../src/fleet-client.mjs");
+  return withFleetSession(async (client, config) => {
     const { op, ...input } = operation;
     const body = { ...input, rootId };
     if (op === "submit" || op === "answer") {
@@ -45,7 +44,7 @@ export async function fleetOperation(rootId, operation, { seconds, checkoutPath,
       const workspace = op === "submit" ? input.workspace : (await client.call("get", { rootId, taskId: input.taskId })).task.source.workspace;
       await authorizeFleetProjects(config, rootId, project, workspace, { checkoutPath, checkoutPaths });
     }
-    let result = op === "wait" ? await waitForFleetTask(client, body, seconds) :
+    let result = op === "wait" ? await waitForFleetTask(client, body, seconds, { signal }) :
       op === "submit" ? await submitFleetTask(client, body) : await client.call(op, body);
     if (op === "download") {
       const directory = join(home(), "fleet-downloads");
@@ -55,7 +54,7 @@ export async function fleetOperation(rootId, operation, { seconds, checkoutPath,
       result = { artifact: result.artifact, path };
     }
     return result;
-  } finally { await client.close(); }
+  });
 }
 
 export function registerFleetTool(server) {
@@ -65,7 +64,7 @@ export function registerFleetTool(server) {
   }, async ({ operation }, extra) => {
     try {
       const rootId = codexRootId(extra);
-      const result = await fleetOperation(rootId, operation);
+      const result = await fleetOperation(rootId, operation, { signal: extra?.signal });
       return { content: [{ type: "text", text: JSON.stringify(result) }] };
     } catch (error) {
       return { isError: true, content: [{ type: "text", text: error.code === "ENOENT" ? "Remote Factory enrollment is missing on this controller." : error.message }] };

@@ -1496,6 +1496,19 @@ run the same command with `local`. This preference affects the normal Codex
 Factory tools; Claude tools and the explicit unattended runner are unchanged.
 The Fleet route supports one checkout or the exact operator-declared workspace described below.
 
+The controller's Codex MCP process shares one in-memory Firebase sign-in across Fleet
+operations. The Firebase SDK refreshes its ID token. Each call rereads the owner-only
+controller enrollment and uses the calling Codex root. A missing or unreadable enrollment
+refuses the request. An endpoint, Firebase configuration, database, email or password change
+retires the previous session after its active calls finish. A confirmed authentication rejection
+is returned to the caller and retires the session so a later request can sign in again.
+Scope refusals and temporary transport errors keep the current session.
+
+To roll out this controller change, rerun the Factory installer from the reviewed source on
+the controller (`node scripts/install.mjs --codex-only` for a Codex-only install). Restart Codex
+to replace the running Factory MCP process. Existing enrollment fields and service, supervisor
+and executor installations require no rollout step.
+
 To admit new commits without changing the service for each ticket, enroll the
 project with `revision: "git"` and configure its supervisor `execution.sourceMirror`
 as the absolute path of a bare Git repository with the enrolled upstream as

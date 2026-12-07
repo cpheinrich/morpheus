@@ -58,7 +58,9 @@ export async function readFleetConfig(path) {
     const stat = await file.stat();
     if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) || stat.size > 65536)
       throw new Error("Factory credentials require a private owner-only configuration file");
-    return JSON.parse(await file.readFile("utf8"));
+    const contents = await file.readFile("utf8");
+    try { return JSON.parse(contents); }
+    catch { throw new Error("Factory credentials require a valid JSON configuration file"); }
   } finally {
     await file.close();
   }
@@ -111,9 +113,10 @@ export async function submitFleetTask(client, body, operation = "submit") {
   }
 }
 
-export function waitForFleetTask(client, body, seconds = 25, { retryTransient = false } = {}) {
+export function waitForFleetTask(client, body, seconds = 25, { retryTransient = false, signal } = {}) {
   let stop;
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     let busy = false;
     let latest;
     const read = async () => {
@@ -130,11 +133,14 @@ export function waitForFleetTask(client, body, seconds = 25, { retryTransient = 
     const unsubscribe = client.listen(read, () => {});
     const interval = setInterval(read, 5000);
     const deadline = setTimeout(() => resolve(latest ?? { pending: true }), seconds * 1000);
-    void read();
+    const abort = () => reject(signal.reason);
+    signal?.addEventListener("abort", abort, { once: true });
     stop = () => {
-      unsubscribe();
       clearInterval(interval);
       clearTimeout(deadline);
+      signal?.removeEventListener("abort", abort);
+      unsubscribe();
     };
+    void read();
   }).finally(() => stop?.());
 }
