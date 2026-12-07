@@ -65,8 +65,17 @@ An already isolated detached worktree can claim directly after reading and refre
 For an iOS roadmap task in an enrolled Xcode project, add `--ios` to the claim command. After
 the claim succeeds it runs the [optional Swift pin update](../swift-packages.md#updating-an-xcode-pin-during-ios-work)
 in the claimed worktree. The preparation-only pass never writes a pin.
-New worktrees are allocated under the operating system's temporary directory, outside `~/code`.
-Existing task worktrees remain usable at their original paths until they are safely removed.
+New worktrees are allocated under `~/.morpheus/worktrees/`, outside the source checkout and
+system temporary storage. Set `MORPHEUS_WORKTREE_ROOT` to an absolute directory path to select
+a different device-local root; relative paths, empty values and unexpanded `~` are refused.
+For example, `MORPHEUS_WORKTREE_ROOT="$HOME/worktrees" morpheus pm claim <ID>`.
+The root contains a repository-specific subdirectory keyed by the common Git directory.
+Existing task worktrees remain usable at their original paths, including when this setting changes;
+resume never moves their uncommitted work. `pm worktrees` warns about checkouts still under the
+current system temporary directory. Finish and clean those tasks normally; new claims use the durable root.
+A recovered remote-only claim uses the current root. Cleanup retains the same merge, activity and
+local-data proofs at either location. Roots on another filesystem are supported: intake and
+archived search state are copied before their originals are removed. Copy failure retains the source.
 
 Use `morpheus pm resume <ID>` to continue an explicitly named existing task. It reuses the
 worktree holding its claimed branch, or checks out that branch in a worktree when needed.
