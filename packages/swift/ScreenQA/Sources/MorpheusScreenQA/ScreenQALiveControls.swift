@@ -9,7 +9,7 @@ struct ScreenQALiveControls: View {
     private var canMute: Bool { session.state == .live || session.state == .reconnecting }
 
     var body: some View {
-        Button(action: canStart ? onStart : session.stop) {
+        Button(action: canStart ? onStart : session.hangUp) {
             VStack(spacing: 1) {
                 Image(systemName: canStart ? "phone.fill" : "phone.down.fill")
                     .font(.system(size: 14, weight: .semibold))

@@ -191,6 +191,41 @@ the same event fields. Serialize `capturedAt` (`Date`) as a UTC instant, for exa
 event creation order per session. Suppressed or replaced captures can leave gaps, and async mute
 and frame delivery can arrive out of sequence. Use the session UUID and sequence as the event key.
 
+#### Numbered live pins
+
+Set `enablesPins: true` in `ScreenQALiveSessionConfiguration` before starting the call. While
+Live is connected, a 0.55-second press on the foreground app window captures the screen at that
+point. An accepted press plays one light haptic and briefly shows the numbered QA badge. The
+badge scales in and out at its 20-second expiry and disappears immediately when the original
+screen, target, capture eligibility, or call goes away. Reduce Motion disables scaling. The
+badge uses the accessibility identifier `screenQALivePin-<number>`. The manual QA editor still
+opens from the toolbar's pin action.
+
+`ScreenQALiveFrame.pin` is `ScreenQALivePin?`. Its `number` is an `Int` starting at 1 per call
+and capped at 9,999. `pinX` and `pinY` are `Double` values in `[0, 1]`, measured from the
+top-left of the uploaded JPEG. `screenID` is a `String` from the configured `screenName`.
+Use stable non-personal route identifiers and update them as navigation changes, including
+routes that reuse the same UIKit view. `elementClass` is a `String?` with a UIKit target class.
+Strings are trimmed and bounded to 120 UTF-16 units. Unicode control, format, surrogate,
+private-use and unassigned characters invalidate the field. Empty or invalid screen names
+decline placement. Target identifiers, view labels and values, and view hierarchy data are
+omitted. The original `frame.event` carries the instant and sequence of the press.
+
+The masked JPEG and annotation travel in the same frame through `send`. A pin over a mask
+or an excluded route is declined. The class is omitted if its target intersects a mask.
+For queued pins, the capture policy is rechecked using the original screen name and window
+size. Navigation can dismiss the badge while the allowed frame is still queued. Manual
+placement, QA sheets, a foreground interruption, or loss of ownership cancels applicable pin
+work. Honor task cancellation in `send` before committing the frame.
+
+Up to eight annotated frames can wait or upload at once. They retain press order and bypass
+ordinary duplicate detection and pacing. During an active call, a busy ordinary send keeps its
+slot, then queued pins take priority. The phone button stops new captures and gives accepted pins
+up to one second to upload before ending a normal hang-up. Eligibility loss still ends the call
+immediately. A full queue, reconnection, or unavailable capture declines new presses without
+a badge, haptic, or number. A failed encode or throwing send drops that frame and its number
+remains used. The session does not replay sends the host already attempted.
+
 A behavior change that more than one app would share is made here, not in the app: claim a
 Morpheus roadmap item and open a pull request, or, without write access, file a sanitized issue and
 link it from the app's item. The app updates its pin after a tagged release contains the change.
