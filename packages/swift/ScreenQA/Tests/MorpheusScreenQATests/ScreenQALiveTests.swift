@@ -533,6 +533,7 @@ import UIKit
         let target = UIButton(frame: CGRect(x: 5, y: 90, width: 100, height: 140))
         let point = CGPoint(x: 50, y: 200)
         var route = "Projects"
+        var excludedRoute: String?
         var policy = ScreenQALiveCapture.allow
         var paused = false
         var eligible = true
@@ -577,10 +578,13 @@ import UIKit
             live.start(
                 accountID: "fixture", configuration: configuration, eligible: { self.eligible },
                 context: {
-                    guard !self.paused, self.policy != .exclude else { return nil }
+                    guard !self.paused, self.policy != .exclude, self.route != self.excludedRoute else { return nil }
                     return .init(screenName: self.route, size: self.window.bounds.size, policy: self.policy)
                 },
-                pinPolicy: { _, _ in self.paused ? nil : self.policy },
+                pinPolicy: { route, _ in
+                    guard !self.paused else { return nil }
+                    return route == self.excludedRoute ? .exclude : self.policy
+                },
                 capture: { _ in self.captures += 1; return self.image })
         }
 
@@ -681,6 +685,24 @@ import UIKit
         #expect(fixture.pinsAtEnd == [[1]])
         #expect(fixture.ends.map(\.sequence) == [pin.event.sequence + 1])
         #expect(fixture.offers.map(\.pin?.number) == [nil, 1])
+    }
+
+    @Test func hangUpKeepsAcceptedPinsWhenTheCurrentRouteIsExcluded() async throws {
+        let fixture = PinFixture(image: try canvas(7))
+        fixture.excludedRoute = "Excluded"
+        fixture.holdNext = true
+        fixture.start()
+        defer { fixture.cleanUp() }
+        try await waitFor { fixture.release != nil }
+        try #require(fixture.place())
+        fixture.route = "Excluded"
+        fixture.live.refreshPinUploads()
+
+        fixture.live.hangUp()
+        fixture.unblock()
+        try await waitFor { fixture.live.state == .ready }
+        #expect(fixture.pinsAtEnd == [[1]])
+        #expect(fixture.delivered.first?.pin?.screenID == "Projects")
     }
 
     @Test func hangUpEndsAtTheDeadlineWithAPinStillHeld() async throws {

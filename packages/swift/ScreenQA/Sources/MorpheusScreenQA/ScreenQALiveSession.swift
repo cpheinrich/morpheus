@@ -192,7 +192,7 @@ final class ScreenQALiveSession: ObservableObject {
     private var hasPendingPins: Bool { uploadingPinContext != nil || !pinQueue.isEmpty }
 
     private func checkHangUp() {
-        guard connected, captureAllowed, eligible?() == true, context?() != nil,
+        guard connected, captureAllowed, eligible?() == true,
             hasPendingPins, pinQueue.allSatisfy({ permitsPinUpload($0.context) }),
             uploadingPinContext.map(permitsPinUpload) ?? true
         else { stop(); return }
