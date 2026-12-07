@@ -79,7 +79,7 @@ Independent normal-risk review found R1: rename-only intake and search archiving
   ],
   "findings": [
     {
-      "id": "R1",
+      "id": "R01",
       "severity": "substantive",
       "description": "Selecting a root on another filesystem makes rename-only intake transfer and context archiving fail EXDEV. The default home root can also differ from the repository volume.",
       "paths": [
@@ -108,3 +108,5 @@ Independent normal-risk review found R1: rename-only intake and search archiving
   ]
 }
 ```
+
+Record ID R01 denotes reviewer finding R1; padded to satisfy the schema minimum of three characters.
