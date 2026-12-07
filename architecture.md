@@ -1245,7 +1245,8 @@ same-branch resets cannot reuse certification. Startup itself never issues a rec
 
 **One worktree per implementation task, not per conversation.** Startup without a task performs
 no worktree allocation. `pm claim` from a shared or unrelated checkout prepares a detached worktree
-under the operating system's temporary directory at freshly fetched trunk, moving only a newly filed untracked roadmap item. The agent must read the
+under durable per-user `~/.morpheus/worktrees/` storage (or the absolute device-local
+`MORPHEUS_WORKTREE_ROOT` override) at freshly fetched trunk, moving only a newly filed untracked roadmap item. The agent must read the
 worktree's records, refresh there, and repeat the claim to create and push its derived branch.
 An already isolated detached worktree can claim directly. Read-only investigation needs no worktree.
 Existing task worktrees are identified by their claimed roadmap branch. `pm resume <ID>` resolves

@@ -1,5 +1,19 @@
 # Decisions
 
+## Task worktrees use durable per-user storage — 2026-12-07
+
+MO-26-12-07-12.05.54, issue #423. The maintainer's follow-up asks for a durable root while
+preserving active checkouts. New claims and remote-only recovery use `~/.morpheus/worktrees/`,
+with an absolute `MORPHEUS_WORKTREE_ROOT` device override. Existing worktrees resume in place.
+The inventory warns for linked checkouts under current system temp; cleanup proofs are unchanged.
+This supersedes only the storage location in the October 13 system-temp decision. Keeping task
+checkouts outside source directories and removing them after verified merge still apply.
+Use native Node path/filesystem and the existing Git lifecycle; this small domain-specific location
+change needs no generic module or dependency. One device override suffices; no manifest setting.
+Intake and idle search-state moves share an EXDEV-only copy fallback, preserving source data until
+copy succeeds. Considered fs-extra 11.4.1 (registry modified 2026-09-22, three dependencies);
+native Node cp/rename/rm cover these two owned paths without that dependency.
+
 ## Eight automatic ordinary review turns — 2026-12-07
 
 [MO-26-12-07-09.22.50](../hq/product/roadmap/MO-26-12-07-09.22.50-raise-review-limit.md)

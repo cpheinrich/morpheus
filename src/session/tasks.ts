@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { listWorktrees, assertWorktreePolicy } from "./worktrees.js";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { checkoutIdentity, fetchTrunk, sessionGit as git, sessionKey } from "./start.js";
 import { findClaims } from "../pm/claim.js";
 import { ROADMAP_ID, roadmapIdFromBranch } from "../pm/id.js";
@@ -72,12 +72,28 @@ export async function unbindMissingTask(cwd: string, task: string, sessionId?: s
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
 
+/** Move task-owned intake or idle search state; keep the source until a cross-volume copy succeeds. */
+export async function moveTaskData(source: string, destination: string): Promise<void> {
+  try { await rename(source, destination); return; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error; }
+  await cp(source, destination, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true });
+  await rm(source, { recursive: true });
+}
+
+/** A device-local override keeps checkout placement independent of repository content. */
+export function taskWorktreeRoot(): string {
+  const override = process.env["MORPHEUS_WORKTREE_ROOT"];
+  if (override === undefined) return join(homedir(), ".morpheus", "worktrees");
+  if (!isAbsolute(override)) throw new Error("MORPHEUS_WORKTREE_ROOT must be an absolute directory path.");
+  return resolve(override);
+}
+
 async function destination(root: string, task: string): Promise<string> {
   const { common } = await checkoutIdentity(root);
   // Keep task checkouts out of the operator's source directory. The common
   // Git directory keys paths so repositories with the same basename cannot
   // collide; Git still owns registration and cleanup.
-  const parent = join(tmpdir(), "morpheus-worktrees", `${basename(dirname(common))}-${sessionKey(common).slice(0, 12)}`);
+  const parent = join(taskWorktreeRoot(), `${basename(dirname(common))}-${sessionKey(common).slice(0, 12)}`);
   await mkdir(parent, { recursive: true });
   return mkdtemp(join(parent, `${task.toLowerCase()}-`));
 }
@@ -112,7 +128,7 @@ export async function prepareTask(root: string, productDir: string, id: string):
     const currentItems = await parseArtifact(join(target, relative(checkout.root, await realpath(productDir))), "roadmap");
     if (currentItems.items.some(i => i.data.id === id)) throw new Error(`${id} now exists on trunk. Read ${target} before claiming it.`);
     await mkdir(dirname(join(target, itemRel)), { recursive: true });
-    await rename(item.path, join(target, itemRel));
+    await moveTaskData(item.path, join(target, itemRel));
   }
   return realpath(target);
 }
