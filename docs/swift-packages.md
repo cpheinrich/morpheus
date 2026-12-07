@@ -195,10 +195,11 @@ and frame delivery can arrive out of sequence. Use the session UUID and sequence
 
 Set `enablesPins: true` in `ScreenQALiveSessionConfiguration` before starting the call. While
 Live is connected, a 0.55-second press on the foreground app window captures the screen at that
-point. An accepted press plays one light haptic and briefly shows the numbered QA badge. The
-badge scales in and out at its 20-second expiry and disappears immediately when the original
-screen, target, capture eligibility, or call goes away. Reduce Motion disables scaling. The
-badge uses the accessibility identifier `screenQALivePin-<number>`. The manual QA editor still
+point. On a button, an eligible stationary hold places a pin and consumes that press. A short
+tap still activates the button. An accepted press plays one light haptic and briefly shows the
+numbered QA badge. The badge scales in and out at its 20-second expiry and disappears immediately
+when the original screen, target, capture eligibility, or call goes away. Reduce Motion disables
+scaling. The badge uses the accessibility identifier `screenQALivePin-<number>`. The manual QA editor still
 opens from the toolbar's pin action.
 
 `ScreenQALiveFrame.pin` is `ScreenQALivePin?`. Its `number` is an `Int` starting at 1 per call
