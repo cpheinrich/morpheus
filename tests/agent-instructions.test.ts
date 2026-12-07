@@ -84,10 +84,11 @@ describe("Morpheus's own AGENTS.md", () => {
     }
   });
 
-  it("states the seven automatic review turns, fresh reviewers and substantive-only blocking, in both places", async () => {
+  it("states the eight automatic review turns, fresh reviewers and substantive-only blocking, in both places", async () => {
     for (const raw of [await read(), agents(SEED)]) {
       const text = raw.replace(/\s+/g, " ");
-      expect(text).toMatch(/seven ordinary turns run without anyone's approval, including the initial and incomplete turns/i);
+      expect(text).toContain("Aim for an initial review and one focused response.");
+      expect(text).toMatch(/eight ordinary turns run without anyone's approval, including the initial and incomplete turns/i);
       expect(text).toContain("blocks only on substantive problems");
       expect(text).toContain("start a fresh one with the earlier findings");
       // The 2026-10-30 policy replaced these; restating either would put agents back to waiting.
@@ -100,8 +101,8 @@ describe("Morpheus's own AGENTS.md", () => {
     expect(LOCAL_REVIEW_PROMPT).toContain("Block only on substantive problems");
     expect(LOCAL_REVIEW_PROMPT).toContain("never by themselves make a turn blocked");
     const prompt = LOCAL_REVIEW_PROMPT.replace(/\s+/g, " ");
-    expect(prompt).toContain("up to seven ordinary turns without anyone's approval, including this initial review and up to six ordinary follow-ups. Incomplete turns count.");
-    expect(prompt).toContain("Each ordinary turn after the seventh needs an explicit human exception.");
+    expect(prompt).toContain("up to eight ordinary turns without anyone's approval, including this initial review and up to seven ordinary follow-ups. Incomplete turns count.");
+    expect(prompt).toContain("Each ordinary turn after the eighth needs an explicit human exception.");
     expect(prompt).toMatch(/ONE automatic finalization-only turn per PR, capped at five minutes, outside the count/);
     expect(LOCAL_REVIEW_PROMPT).toContain("the author starts a fresh reviewer");
     expect(LOCAL_REVIEW_PROMPT).not.toMatch(/THIS SAME|same-reviewer turn|replacement reviewer/i);

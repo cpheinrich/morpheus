@@ -766,42 +766,48 @@ describe("conditional clearance", () => {
 });
 
 
-describe("human-authorized turns beyond the automatic seven", () => {
+describe("human-authorized turns beyond the automatic eight", () => {
   const authorization = { approvedBy: "Chris Heinrich", approvedAt: "2026-09-25T18:00:00Z", reason: "Explicitly approved one additional review for the late CI correction." };
-  /** Eight turns: the initial review and seven cleared late corrections, the last one past the cap. */
+  /** Nine turns: the initial review and eight cleared late corrections, the last one past the cap. */
   function extraTurns() {
     const r = record();
-    r.followUps = Array.from({ length: 7 }, () => ({ reviewerSession: r.reviewerSession, commit: reviewed, outcome: "cleared" as const, elapsedMinutes: 2, scopeReason: "Late CI correction requires another bounded review.", summary: "Verified the correction and its focused regression test." }));
+    r.followUps = Array.from({ length: 8 }, () => ({ reviewerSession: r.reviewerSession, commit: reviewed, outcome: "cleared" as const, elapsedMinutes: 2, scopeReason: "Late CI correction requires another bounded review.", summary: "Verified the correction and its focused regression test." }));
     return r;
   }
-  it("accepts the seventh automatically and requires explicit authorization for the eighth", () => {
+  it("accepts the eighth automatically and requires explicit authorization for the ninth", () => {
     const r = extraTurns();
-    expect(check(save({ ...r, followUps: r.followUps!.slice(0, 6) }))).toEqual([]);
-    expect(check(save(r))[0]?.message).toBe("review turn 8 is beyond the 7 automatic turns (the initial review counts); each ordinary turn beyond the cap needs explicit humanAuthorization");
-    r.followUps![6]!.humanAuthorization = authorization;
+    expect(check(save({ ...r, followUps: r.followUps!.slice(0, 7) }))).toEqual([]);
+    expect(check(save(r))[0]?.message).toBe("review turn 9 is beyond the 8 automatic turns (the initial review counts); each ordinary turn beyond the cap needs explicit humanAuthorization");
+    r.followUps![7]!.humanAuthorization = authorization;
     expect(check(save(r))).toEqual([]);
   });
-  it("does not extend one authorization to the next turn", () => {
-    const r = extraTurns(); r.followUps![6]!.humanAuthorization = authorization;
+  it("requires separate authorization for the tenth turn", () => {
+    const r = extraTurns(); r.followUps![7]!.humanAuthorization = authorization;
     r.followUps!.push({ ...r.followUps![0]! });
-    expect(check(save(r))[0]?.message).toContain("review turn 9 is beyond the 7 automatic turns");
+    expect(check(save(r))[0]?.message).toContain("review turn 10 is beyond the 8 automatic turns");
+    r.followUps![8]!.humanAuthorization = {
+      ...authorization,
+      approvedAt: "2026-09-25T18:15:00Z",
+      reason: "Explicitly authorized the tenth ordinary review turn for this PR.",
+    };
+    expect(check(save(r))).toEqual([]);
   });
   it("retains final-clearance and coverage requirements, and a fresh reviewer still records its handoff", () => {
-    const r = extraTurns(); r.followUps![6]!.humanAuthorization = authorization;
-    r.followUps![6]!.reviewerSession = "b2c3d4e5f6a7b8c9d";
+    const r = extraTurns(); r.followUps![7]!.humanAuthorization = authorization;
+    r.followUps![7]!.reviewerSession = "b2c3d4e5f6a7b8c9d";
     expect(check(save(r))[0]?.message).toContain("fresh reviewer session; record handoff");
-    r.followUps![6]!.handoff = { reason: "The earlier reviewer session expired before the correction landed.", findings: [] };
+    r.followUps![7]!.handoff = { reason: "The earlier reviewer session expired before the correction landed.", findings: [] };
     expect(check(save(r))).toEqual([]);
-    r.followUps![6]!.outcome = "blocked";
+    r.followUps![7]!.outcome = "blocked";
     expect(check(save(r))).toHaveLength(1);
-    r.followUps![6]!.outcome = "cleared";
+    r.followUps![7]!.outcome = "cleared";
     save(r); writeFileSync(join(root, "code.ts"), "unreviewed correction");
     expect(check(commit())[0]?.message).toContain("invalidate");
   });
   it("rejects empty or malformed authorization evidence", () => {
     const r = extraTurns();
     for (const bad of [{ ...authorization, approvedBy: " " }, { ...authorization, approvedAt: "yesterday" }, { ...authorization, reason: "" }]) {
-      r.followUps![6]!.humanAuthorization = bad;
+      r.followUps![7]!.humanAuthorization = bad;
       expect(check(save(r))).toHaveLength(1);
     }
   });
@@ -815,7 +821,7 @@ describe("human-authorized turns beyond the automatic seven", () => {
     "preserves minute-precision authorization timestamp %s",
     approvedAt => {
       const r = extraTurns();
-      r.followUps![6]!.humanAuthorization = { ...authorization, approvedAt };
+      r.followUps![7]!.humanAuthorization = { ...authorization, approvedAt };
       expect(check(save(r))).toEqual([]);
     },
   );
@@ -872,10 +878,10 @@ describe("one bounded automatic final verification", () => {
   it("counts as an ordinary turn, takes a handoff like any turn, and never resumes an incomplete predecessor", () => {
     const r = fourTurns("late-test", "tests/guard.test.ts", "expect(guard()).toBe(false);\n");
     const another = { reviewerSession: r.reviewerSession, commit: r.covered, outcome: "cleared" as const, elapsedMinutes: 1, scopeReason: "Another correction.", summary: "Another review." };
-    r.followUps!.push(...Array.from({ length: 3 }, () => ({ ...another })));
+    r.followUps!.push(...Array.from({ length: 4 }, () => ({ ...another })));
     expect(check(save(r))).toEqual([]);
     r.followUps!.push({ ...another });
-    expect(check(save(r))[0]?.message).toContain("review turn 8 is beyond the 7 automatic turns");
+    expect(check(save(r))[0]?.message).toContain("review turn 9 is beyond the 8 automatic turns");
     r.followUps!.splice(3);
     r.followUps![2]!.reviewerSession = "b2c3d4e5f6a7b8c9d";
     expect(check(save(r))[0]?.message).toContain("fresh reviewer session; record handoff");
@@ -916,8 +922,8 @@ describe("one automatic finalization-only turn", () => {
   }
   it("clears an explanatory documentation commit beyond the cap, without a human decision", () => {
     const r = record();
-    r.followUps = Array.from({ length: 6 }, () => ({ reviewerSession: session, commit: reviewed, outcome: "cleared" as const, elapsedMinutes: 2, scopeReason: "Late CI correction requires another bounded review.", summary: "Verified the correction and its focused regression test." }));
-    // An eighth ordinary turn needs authorization. Finalization uses its own allowance.
+    r.followUps = Array.from({ length: 7 }, () => ({ reviewerSession: session, commit: reviewed, outcome: "cleared" as const, elapsedMinutes: 2, scopeReason: "Late CI correction requires another bounded review.", summary: "Verified the correction and its focused regression test." }));
+    // A ninth ordinary turn needs authorization. Finalization uses its own allowance.
     expect(check(save({ ...r, followUps: [...r.followUps, { ...finalize(["docs/runbooks/guide.md"]), finalization: undefined }] }))[0]?.message).toContain("humanAuthorization");
     const covered = docCommit("Explains the behaviour that was already reviewed.");
     r.covered = covered;
@@ -991,12 +997,12 @@ describe("one automatic finalization-only turn", () => {
   it("keeps finalization outside the count when an ordinary correction follows it", () => {
     const r = cleared();
     const turn = { reviewerSession: session, commit: r.covered, outcome: "cleared" as const, elapsedMinutes: 2, scopeReason: "Late correction after finalization.", summary: "Verified the correction." };
-    // Initial, one cleared turn, finalization (uncounted), then ordinary turns three to seven.
-    r.followUps!.push(...Array.from({ length: 5 }, () => ({ ...turn })));
+    // Initial, one cleared turn, finalization (uncounted), then ordinary turns three to eight.
+    r.followUps!.push(...Array.from({ length: 6 }, () => ({ ...turn })));
     expect(check(save(r))).toEqual([]);
     r.followUps!.push({ ...turn });
-    expect(check(save(r))[0]?.message).toContain("review turn 8 is beyond the 7 automatic turns");
-    r.followUps![7]!.humanAuthorization = { approvedBy: "Chris Heinrich", approvedAt: "2026-09-28T23:09:04Z", reason: "Explicitly authorized the eighth ordinary review turn for this PR." };
+    expect(check(save(r))[0]?.message).toContain("review turn 9 is beyond the 8 automatic turns");
+    r.followUps![8]!.humanAuthorization = { approvedBy: "Chris Heinrich", approvedAt: "2026-09-28T23:09:04Z", reason: "Explicitly authorized the ninth ordinary review turn for this PR." };
     expect(check(save(r))).toEqual([]);
   });
   it("cannot resolve substantive findings by itself", () => {
@@ -1606,11 +1612,11 @@ describe("incomplete turns and fresh reviewers", () => {
   });
   const follow = (outcome: Turn["outcome"], over: Partial<Turn> = {}): Turn => ({ reviewerSession: original, commit: reviewed, outcome, elapsedMinutes: 2, summary: `The turn returned ${outcome}.`, ...over });
 
-  it("counts an incomplete initial review and incomplete follow-ups toward the seven", () => {
-    const followUps = [...Array.from({ length: 5 }, () => follow("incomplete")), follow("cleared")];
+  it("counts an incomplete initial review and incomplete follow-ups toward the eight", () => {
+    const followUps = [...Array.from({ length: 6 }, () => follow("incomplete")), follow("cleared")];
     const r: LocalReviewRecord = { ...record(), initialOutcome: "incomplete", followUps };
     expect(check(save(r))).toEqual([]);
-    expect(check(save({ ...r, followUps: [follow("incomplete"), ...followUps] }))[0]?.message).toContain("review turn 8 is beyond the 7 automatic turns");
+    expect(check(save({ ...r, followUps: [follow("incomplete"), ...followUps] }))[0]?.message).toContain("review turn 9 is beyond the 8 automatic turns");
   });
   it("lets a fresh reviewer take over an incomplete initial review with no humanAuthorization", () => {
     // Shaped like darwin-health/evo#665: the initial reviewer returned incomplete with one finding,

@@ -849,7 +849,7 @@ Follow \`morpheus wait-ci <n> --required-only\`, fix failures and verify the aut
 **The authoring agent owns the entire review loop.** Finish the relevant focused tests and inspect
 results before the reviewer's first turn; send the full packet and available UI evidence. If tests
 cannot run, document why and keep the PR draft pending validation. Aim for an initial review and
-one focused response. Seven ordinary turns run without anyone's approval, including the initial
+one focused response. Eight ordinary turns run without anyone's approval, including the initial
 and incomplete turns. A reviewer blocks only on substantive problems. Resume the reviewer if
 possible; otherwise start a fresh one with the earlier findings. After committing, run
 \`morpheus review prepare --base origin/main\` (it only prints a packet) and name the governing

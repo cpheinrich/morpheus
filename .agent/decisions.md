@@ -1,12 +1,14 @@
 # Decisions
 
-## Seven automatic ordinary review turns — 2026-12-07
+## Eight automatic ordinary review turns — 2026-12-07
 
 [MO-26-12-07-09.22.50](../hq/product/roadmap/MO-26-12-07-09.22.50-raise-review-limit.md)
-raises the automatic limit to seven ordinary turns, counting the initial review and all incomplete
-turns. Aim for an initial review and one focused response. Each ordinary turn after the seventh
-requires its own explicit `humanAuthorization`. One bounded finalization-only turn stays outside
-the count. Historical records keep their existing compatibility.
+raises the automatic limit to eight ordinary turns, counting the initial review and all incomplete
+turns. Chris chose eight to bound review churn while giving long sessions room for genuine ongoing
+iterations. Aim for an initial review and one focused response. Fix substantive findings, avoid
+unnecessary changes, and ship promptly once the review clears and required checks pass.
+Each ordinary turn after the eighth requires its own explicit `humanAuthorization`. One bounded
+finalization-only turn stays outside the count. Historical records keep their existing compatibility.
 
 Supersedes: [Reviews never wait on approval inside five turns, and any fresh reviewer may continue](#reviews-never-wait-on-approval-inside-five-turns-and-any-fresh-reviewer-may-continue)
 only for the numerical cap. The fresh-reviewer handoff, substantive blocking, timing, clearance,

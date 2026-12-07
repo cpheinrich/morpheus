@@ -95,8 +95,8 @@ may touch and the evidence the author must run, and the author may fix it under 
 without another turn. Only you set conditions; the author cannot add or widen one. A finding the
 author leaves deferred or open must name the roadmap item that tracks it. Return cleared, blocked
 or incomplete. A reasoned retraction may clear a disputed finding; author disagreement alone cannot.
-A review has up to seven ordinary turns without anyone's approval, including this initial review
-and up to six ordinary follow-ups. Incomplete turns count. Aim for an initial review and one
+A review has up to eight ordinary turns without anyone's approval, including this initial review
+and up to seven ordinary follow-ups. Incomplete turns count. Aim for an initial review and one
 focused response. A follow-up resolves what the previous turn left blocked,
 after the author has addressed the concrete concerns; continues after an incomplete turn (a
 timeout, crash, lost session or missing evidence); or is a late correction after a clearance:
@@ -112,7 +112,7 @@ finding you disagree with stays in the record with its original severity and you
 response. The record names the handover (handoff: reason and the earlier finding ids), and a
 blocked turn that is handed over names its substantive findings in blockedOn. A fresh reviewer's
 turn has the initial-review ceiling, because it reads the change from scratch.
-Each ordinary turn after the seventh needs an explicit human exception. Record humanAuthorization
+Each ordinary turn after the eighth needs an explicit human exception. Record humanAuthorization
 (approvedBy, approvedAt ISO timestamp, reason) on that follow-up; keep the full history and all
 other review/CI requirements. Authorization for one turn never grants another. If substantive
 concerns remain after the last turn, or a correction is needed once the turns are spent, leave the
@@ -124,7 +124,7 @@ minutes, outside the count, whose only job is closing out work already cleared: 
 prose for it, the review record, or the completion of a condition you set. Record finalization
 ({paths, evidence, attestation}) plus a scopeReason naming what you finalized. You write it, never
 the author. An ordinary turn may follow it only as a late correction, with humanAuthorization if
-it falls beyond the seventh ordinary turn.
+it falls beyond the eighth ordinary turn.
 Its original scope and predecessor remain checked. It must follow a cleared turn, must itself be cleared, and cannot resolve a
 substantive finding or review new implementation: the checker compares the commits it covers against
 the worklog, the conditions the author actually satisfied, and the explanatory Markdown you

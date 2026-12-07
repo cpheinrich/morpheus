@@ -198,7 +198,7 @@ domain-specific, or every candidate is unmaintained. Record the outcome in `.age
   Suggested context, spawn **one fresh reviewer** with repository access, the packet and no
   inherited history, then handle findings, record, CI and merge yourself. If no independent session
   can start, leave the PR open with auto-merge off — never self-review.
-- *Turns:* Aim for an initial review and one focused response. Seven ordinary turns run without
+- *Turns:* Aim for an initial review and one focused response. Eight ordinary turns run without
   anyone's approval, including the initial and incomplete turns. A reviewer blocks only on
   substantive problems. Resume the reviewer when possible. If the session cannot resume, start a
   fresh one with the earlier findings.

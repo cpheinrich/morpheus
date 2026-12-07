@@ -81,7 +81,7 @@ export type ReviewFollowUp = z.infer<typeof FollowUp>;
  * and incomplete turns. Each ordinary turn beyond the cap carries its own `humanAuthorization`.
  * The one automatic finalization turn is outside the count.
  */
-export const MAX_REVIEW_TURNS = 7;
+export const MAX_REVIEW_TURNS = 8;
 export const MAX_FOLLOW_UPS = MAX_REVIEW_TURNS - 1;
 /**
  * Where the three-turn contract put its one bounded `verification` turn: the fourth. Records that
