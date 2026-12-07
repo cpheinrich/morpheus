@@ -66,15 +66,21 @@ struct ScreenQALiveMarkers: View {
     let theme: ScreenQATheme
 
     var body: some View {
-        ZStack {
-            ForEach(live.markers) { marker in
-                ScreenCommentPinBadge(theme: theme, number: marker.id)
-                    .scaleEffect(0.7)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Pin \(marker.id)")
-                    .accessibilityIdentifier("screenQALivePin-\(marker.id)")
-                    .transition(.scale(scale: 0.01, anchor: .bottom))
-                    .position(x: marker.overlayPoint.x, y: marker.overlayPoint.y - 13)
+        GeometryReader { overlay in
+            ZStack {
+                ForEach(live.markers) { marker in
+                    let point = marker.overlayPoint
+                    // The positioned badge fills the overlay's layout bounds.
+                    let anchor = UnitPoint(x: point.x / max(1, overlay.size.width),
+                                           y: point.y / max(1, overlay.size.height))
+                    ScreenCommentPinBadge(theme: theme, number: marker.id)
+                        .scaleEffect(0.7)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Pin \(marker.id)")
+                        .accessibilityIdentifier("screenQALivePin-\(marker.id)")
+                        .position(x: point.x, y: point.y - 13)
+                        .transition(.scale(scale: 0.01, anchor: anchor))
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
