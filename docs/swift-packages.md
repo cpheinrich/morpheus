@@ -197,10 +197,10 @@ Set `enablesPins: true` in `ScreenQALiveSessionConfiguration` before starting th
 Live is connected, a 0.55-second press on the foreground app window captures the screen at that
 point. On a button, an eligible stationary hold places a pin and consumes that press. A short
 tap still activates the button. An accepted press plays one light haptic and briefly shows the
-numbered QA badge. The badge scales in and out at its 20-second expiry and disappears immediately
-when the original screen, target, capture eligibility, or call goes away. Reduce Motion disables
-scaling. The badge uses the accessibility identifier `screenQALivePin-<number>`. The manual QA editor still
-opens from the toolbar's pin action.
+numbered QA badge. The badge scales up around the pressed point and shrinks around that same
+point after 20 seconds. It disappears immediately when the original screen, target, capture
+eligibility, or call goes away. Reduce Motion disables scaling. The badge uses the accessibility
+identifier `screenQALivePin-<number>`. The manual QA editor still opens from the toolbar's pin action.
 
 `ScreenQALiveFrame.pin` is `ScreenQALivePin?`. Its `number` is an `Int` starting at 1 per call
 and capped at 9,999. `pinX` and `pinY` are `Double` values in `[0, 1]`, measured from the
