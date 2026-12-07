@@ -30,7 +30,7 @@ const FollowUp = z.object({
   commit: Sha,
   base: Sha.optional(),
   scopeReason: Text.optional(),
-  // A separate, explicit human decision is required for each ordinary turn beyond the automatic five.
+  // A separate, explicit human decision is required for every ordinary turn beyond the automatic cap.
   humanAuthorization: z.object({
     approvedBy: z.string().trim().min(1),
     approvedAt: isoDatetimeWithOptionalSeconds({ offset: true }),
