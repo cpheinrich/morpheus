@@ -3,11 +3,12 @@ import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { call } from "../src/client.mjs";
-import { fleetControllerPath, home } from "../src/config.mjs";
+import { home } from "../src/config.mjs";
 import { atomic, key, readJSON } from "../src/store.mjs";
 import { readPlacement } from "../src/fleet-placement.mjs";
 import { checkoutInfo, gitEnv } from "../src/workspace.mjs";
 import { authorizeFleetProjects, fleetOperation } from "./fleet-mcp.mjs";
+import { readControllerEnrollment } from "./fleet-session.mjs";
 
 const states = {
   TASK_STATE_SUBMITTED: "starting",
@@ -57,8 +58,7 @@ async function submit(method, args, authorize) {
   checkOptions(args);
   if (method === "delegate" && !args.display)
     throw new Error("A new Fleet task requires a short display.title and display.summary for the Infra dashboard.");
-  const { readFleetConfig } = await import("../src/fleet-client.mjs");
-  const config = await readFleetConfig(fleetControllerPath()).catch(error => {
+  const config = await readControllerEnrollment().catch(error => {
     if (error.code === "ENOENT") throw new Error("No Fleet enrollment exists on this controller. Use explicit local placement only if requested.");
     throw error;
   });
@@ -112,7 +112,7 @@ async function reply(method, args, { checkoutPath, checkoutPaths }, operate = fl
   return projectRun(await operate(args.rootId, { ...body, op: "get" }), args.runId);
 }
 
-export async function dispatchFleet(method, args, { authorize = call, operate } = {}) {
+export async function dispatchFleet(method, args, { authorize = call, operate, signal } = {}) {
   if (!args.runId) {
     const placement = args.placement ?? await readPlacement();
     return placement === "fleet" ? submit(method, args, authorize) : undefined;
@@ -130,6 +130,6 @@ export async function dispatchFleet(method, args, { authorize = call, operate } 
     if (response.reason) throw new Error(`Fleet cancellation refused: ${response.reason}`);
     return { stopping: args.runId };
   }
-  const snapshot = await fleetOperation(args.rootId, { ...body, op: method === "wait" ? "wait" : "get" }, { seconds: args.seconds });
+  const snapshot = await fleetOperation(args.rootId, { ...body, op: method === "wait" ? "wait" : "get" }, { seconds: args.seconds, signal });
   return projectRun(snapshot, args.runId);
 }

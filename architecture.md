@@ -3597,8 +3597,11 @@ an owner-only local configuration. Factory activation remains a separate device 
 A Firebase-authenticated HTTPS service verifies enrollment and owns the
 Firestore task, message, and lease transactions. Native listeners watch
 per-client wake documents. Workstations fetch the authoritative snapshot from
-the service after a wake or a timed reconciliation. Each supervisor
-journals admissions before launching the enrolled gateway worker as a
+the service after a wake or a timed reconciliation. A Codex controller MCP process
+shares one in-memory Firebase session for its current authentication configuration.
+Each operation rereads private enrollment and carries its own Codex root and authority
+checks. The Firebase SDK refreshes ID tokens and active calls drain when a session retires.
+Each supervisor journals admissions before launching the enrolled gateway worker as a
 separate OS user. The slot and checkout remain held until cleanup is verified.
 
 Live QA source inspection can use a separate HTTPS route on the mirror host.

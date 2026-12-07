@@ -69,7 +69,8 @@ async function main() {
   const auth = getAuth(initializeApp({ projectId: config.firebaseProjectId }));
   const verifyToken = createSourceTokenVerifier({ auth, users, firebaseApiKey: config.firebaseApiKey });
   const source = createSourceInspectionReader(config.projects, config.deepSource);
-  const api = createFleetApi({ config: { users }, verifyToken, inspectSource: source.inspectSource });
+  const api = createFleetApi({ config: { users }, verifyToken: token => verifyToken(token).catch(() => null),
+    inspectSource: source.inspectSource });
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5_000 }, api);
   server.once("error", () => {
     console.error("Factory source inspection could not bind its loopback port");

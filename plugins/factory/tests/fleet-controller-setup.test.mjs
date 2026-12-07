@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test } from "node:test";
+import { deleteApp, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { createFleetApi } from "../src/fleet-api.mjs";
 import { sendFleetPasswordReset } from "../src/fleet-client.mjs";
 import { configureController, requestPasswordReset, verifyController } from "../src/fleet-controller-setup.mjs";
@@ -128,6 +130,40 @@ test("setup readiness requests satisfy the live service schema for granted and d
   assert.deepEqual(await configureController(f.path, profile, f.paths, email, readPassword, connect), ready);
   assert.deepEqual(await verifyController(f.path, "outside", connect), ready);
   assert.deepEqual(statuses, [["app", 200], ["lib", 200], ["app", 200], ["lib", 200], ["outside", 403]]);
+});
+
+test("Fleet API denies invalid Firebase identities and returns a redacted 503 for verifier outages", async t => {
+  const app = initializeApp({ projectId: "demo-fleet" }, "fleet-api-auth-test");
+  t.after(() => deleteApp(app));
+  const token = "malformed-fixture-token";
+  const denied = [401, { error: "Invalid Factory identity" }];
+  const unavailable = [503, { error: "Factory identity verification temporarily unavailable" }];
+  const reject = (code, message = `Private verifier details for ${token}`) => async () => {
+    throw Object.assign(new Error(message), { code, status: 402 });
+  };
+  const calls = [];
+  const activity = [];
+  for (const [verify, expected] of [
+    [value => getAuth(app).verifyIdToken(value, true), denied],
+    [reject("auth/id-token-revoked"), denied],
+    [reject("auth/id-token-expired"), denied],
+    [reject("auth/user-disabled"), denied],
+    [reject("auth/user-not-found"), denied],
+    [reject("app/network-error"), unavailable],
+    [reject("auth/internal-error"), unavailable],
+    [reject("auth/argument-error", `Error fetching public keys for Google certs: ${token}`), unavailable],
+    [reject(undefined), unavailable],
+  ]) {
+    const api = createFleetApi({ verifyToken: value => { calls.push(value); return verify(value); },
+      db: { doc: path => activity.push(path) }, log: (...args) => activity.push(args) });
+    const request = { method: "POST", url: "/v1", headers: { authorization: `Bearer ${token}` },
+      async *[Symbol.asyncIterator]() { activity.push("read body"); yield "{}"; } };
+    const response = { setHeader() {}, end(body) { this.value = JSON.parse(body); } };
+    await api(request, response);
+    assert.deepEqual([response.statusCode, response.value], expected);
+  }
+  assert.deepEqual(calls, Array(9).fill(token));
+  assert.deepEqual(activity, []);
 });
 
 test("password reset validates the profile and email before requesting one Firebase reset", async () => {

@@ -515,10 +515,31 @@ async function parseBody(request, limit = bodyLimit) {
   catch { throw failure(400, "Invalid Factory JSON request"); }
 }
 
+const rejectedIdentityCodes = new Set([
+  "auth/id-token-expired", "auth/id-token-revoked", "auth/invalid-id-token", "auth/user-disabled", "auth/user-not-found",
+]);
+// The pinned Admin SDK also wraps signing-key fetch errors as argument errors.
+// Recognize only the explicit JWT validation messages within that code.
+const rejectedTokenMessages = [
+  /^Decoding Firebase ID token failed\./,
+  /^verifyIdToken\(\) expects an ID token, but was given a (?:legacy )?custom token\./,
+  /^Firebase ID token has (?:no "(?:kid|sub)"|an empty "sub"|a "sub"|incorrect (?:algorithm|"aud"|"iss")|invalid signature\.|"kid" claim which does not correspond)/,
+];
+
+function firebaseIdentityRejected(error) {
+  if (rejectedIdentityCodes.has(error?.code)) return true;
+  return error?.code === "auth/argument-error" &&
+    rejectedTokenMessages.some(pattern => pattern.test(error.message));
+}
+
 async function authenticate(request, verifyToken, config) {
   const token = /^Bearer ([^\s]+)$/.exec(request.headers.authorization ?? "")?.[1];
   if (!token) throw failure(401, "Factory authentication required");
-  const identity = await verifyToken(token).catch(() => null);
+  let identity;
+  try { identity = await verifyToken(token); }
+  catch (error) {
+    if (!firebaseIdentityRejected(error)) throw failure(503, "Factory identity verification temporarily unavailable");
+  }
   if (!identity || !id.safeParse(identity.uid).success) throw failure(401, "Invalid Factory identity");
   const { uid } = identity;
   const principal = Object.hasOwn(config.users, uid) && config.users[uid];
