@@ -63,7 +63,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         private final class WeakController {
             weak var value: UIViewController?
             let originalInsets: UIEdgeInsets
@@ -81,6 +81,13 @@ struct ScreenCommentGesture: UIViewRepresentable {
         private var modalInsets: [ObjectIdentifier: WeakController] = [:]
         private var modalRefreshTimer: Timer?
         private var keyboardObservers: [NSObjectProtocol] = []
+        private lazy var livePress: UILongPressGestureRecognizer = {
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(placeLivePin(_:)))
+            press.minimumPressDuration = 0.55
+            press.delaysTouchesEnded = false
+            press.delegate = self
+            return press
+        }()
 
         func attach(to newWindow: UIWindow?) {
             // SwiftUI briefly removes the probe while replacing tab/navigation content.
@@ -90,7 +97,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
             for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
                 keyboardObservers.append(
                     NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
-                        [weak self] notification in
+                        notification in
                         let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
                         MainActor.assumeIsolated {
                             QADeviceDiagnostics.keyboardFrame =
@@ -102,6 +109,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
         }
 
         func detach() {
+            if let window { window.removeGestureRecognizer(livePress) }
             if let live = configuration?.live, live.window === window { live.window = nil }
             restoreModalInsets()
             headerWindow?.isHidden = true
@@ -118,6 +126,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
 
         func updateHeader() {
             configuration?.live?.window = window
+            updateLivePress()
             guard let configuration, let window, let scene = window.windowScene,
                 configuration.showsLauncher || configuration.showsHeader || configuration.reservesHeaderSpace
             else {
@@ -163,6 +172,38 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 modalRefreshTimer = nil
                 restoreModalInsets()
             }
+        }
+
+        private func updateLivePress() {
+            guard let window else { return }
+            if configuration?.configuration.liveSession?.enablesPins == true {
+                if livePress.view == nil { window.addGestureRecognizer(livePress) }
+            } else if livePress.view != nil {
+                window.removeGestureRecognizer(livePress)
+            } else {
+                return
+            }
+            Task { [weak live = configuration?.live] in live?.refreshPinUploads() }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let live = configuration?.live, let window, let hitView = touch.view else { return false }
+            return live.canPlacePin(at: touch.location(in: window), in: window, hitView: hitView)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let live = configuration?.live, let window else { return false }
+            let point = gestureRecognizer.location(in: window)
+            guard let hitView = window.hitTest(point, with: nil) else { return false }
+            return live.canPlacePin(at: point, in: window, hitView: hitView)
+        }
+
+        @objc private func placeLivePin(_ press: UILongPressGestureRecognizer) {
+            guard press.state == .began, let live = configuration?.live, let window else { return }
+            let point = press.location(in: window)
+            guard let hitView = window.hitTest(point, with: nil),
+                live.placePin(at: point, in: window, hitView: hitView) else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
 
         private func updateLauncher(

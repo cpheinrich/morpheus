@@ -524,5 +524,178 @@ import UIKit
         #expect(configuration.liveSession == nil)
         #expect(controller.session.isActive)
         #expect(controller.live.state == .ready)
+        #expect(!ScreenQALiveSessionConfiguration { _ in throw FixtureError.offline }.enablesPins)
+    }
+
+    private final class PinFixture {
+        let live = ScreenQALiveSession()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 400))
+        let target = UIButton(frame: CGRect(x: 5, y: 90, width: 100, height: 140))
+        let point = CGPoint(x: 50, y: 200)
+        var route = "Projects"
+        var policy = ScreenQALiveCapture.allow
+        var paused = false
+        var eligible = true
+        var image: CGImage
+        var offers: [ScreenQALiveFrame] = []
+        var delivered: [ScreenQALiveFrame] = []
+        var request: ScreenQALiveStart?
+        var holdNext = false
+        private(set) var release: CheckedContinuation<Void, Never>?
+
+        init(image: CGImage) {
+            self.image = image
+            window.rootViewController = UIViewController()
+            window.rootViewController?.view.addSubview(target)
+            target.accessibilityIdentifier = "fixture-private-identifier"
+            window.isHidden = false
+            window.layoutIfNeeded()
+            live.window = window
+        }
+
+        func start() {
+            let configuration = ScreenQALiveSessionConfiguration(enablesPins: true) { request in
+                self.request = request
+                return ScreenQALiveTransport(send: { frame in
+                    self.offers.append(frame)
+                    if self.holdNext {
+                        self.holdNext = false
+                        await withCheckedContinuation { self.release = $0 }
+                        try Task.checkCancellation()
+                    }
+                    self.delivered.append(frame)
+                }, setMuted: { _, _ in }, end: { _ in })
+            }
+            live.start(
+                accountID: "fixture", configuration: configuration, eligible: { self.eligible },
+                context: {
+                    guard !self.paused, self.policy != .exclude else { return nil }
+                    return .init(screenName: self.route, size: self.window.bounds.size, policy: self.policy)
+                },
+                pinPolicy: { _, _ in self.paused ? nil : self.policy },
+                capture: { _ in self.image })
+        }
+
+        func place(at point: CGPoint? = nil) -> Bool {
+            live.placePin(at: point ?? self.point, in: window, hitView: target)
+        }
+
+        func unblock() {
+            let continuation = release
+            release = nil
+            continuation?.resume()
+        }
+
+        func cleanUp() {
+            live.stop()
+            unblock()
+            window.isHidden = true
+        }
+    }
+
+    @Test func pinsKeepTheirImagesAndOrderWhileTheTransportIsSlow() async throws {
+        let original = try canvas(7)
+        let fixture = PinFixture(image: original)
+        fixture.holdNext = true
+        fixture.start()
+        defer { fixture.cleanUp() }
+        try await waitFor { fixture.release != nil }
+        #expect(fixture.offers.map(\.pin) == [nil])
+        for _ in 1...8 { #expect(fixture.place()) }
+        #expect(!fixture.place(), "a full priority queue must decline the press")
+        #expect(fixture.live.markers.map(\.id) == Array(1...8))
+        fixture.route = "Details"
+        fixture.image = try canvas(8)
+        fixture.live.refreshPinUploads()
+        #expect(fixture.live.markers.isEmpty)
+        fixture.unblock()
+        try await waitFor { fixture.delivered.compactMap(\.pin).count == 8 }
+
+        let pinned = fixture.delivered.filter { $0.pin != nil }
+        #expect(pinned.compactMap(\.pin?.number) == Array(1...8))
+        #expect(pinned.allSatisfy { $0.jpeg == fixture.delivered[0].jpeg })
+        let start = try #require(fixture.request?.event)
+        let sequences = pinned.map(\.event.sequence)
+        let firstSequence = try #require(sequences.first)
+        #expect(firstSequence > fixture.delivered[0].event.sequence)
+        #expect(sequences == (0..<8).map { firstSequence + UInt64($0) })
+        #expect(pinned.allSatisfy { $0.event.capturedAt >= start.capturedAt })
+        #expect(pinned.map(\.event.elapsedMilliseconds) == pinned.map(\.event.elapsedMilliseconds).sorted())
+        let pin = try #require(pinned.first?.pin)
+        #expect(pin == ScreenQALivePin(number: 1, pinX: 0.25, pinY: 0.5, screenID: "Projects",
+                                      elementClass: "UIButton"))
+        #expect(fixture.place())
+        try await waitFor { fixture.delivered.contains { $0.pin?.number == 9 } }
+        #expect(fixture.delivered.first { $0.pin?.number == 9 }?.pin?.screenID == "Details")
+    }
+
+    enum PinPause: CaseIterable { case scene, manual, owner, policy }
+
+    @Test(arguments: PinPause.allCases)
+    func pinWorkCancelsAtTheCaptureBoundary(pause: PinPause) async throws {
+        let fixture = PinFixture(image: try canvas(7))
+        fixture.start()
+        defer { fixture.cleanUp() }
+        try await waitFor { fixture.delivered.count == 1 }
+        fixture.holdNext = true
+        #expect(fixture.place())
+        try await waitFor { fixture.release != nil }
+        #expect(fixture.place())
+        switch pause {
+        case .scene: fixture.live.sceneActivationChanged(.foregroundInactive)
+        case .manual: fixture.paused = true
+        case .owner:
+            fixture.eligible = false
+            fixture.live.captureEligibilityChanged()
+        case .policy: fixture.policy = .exclude
+        }
+        fixture.live.refreshPinUploads()
+        #expect(fixture.live.markers.isEmpty)
+        #expect(!fixture.place())
+        fixture.unblock()
+        if pause == .owner {
+            try await waitFor { fixture.live.state == .ready }
+            fixture.eligible = true
+            fixture.start()
+        } else {
+            fixture.paused = false
+            fixture.policy = .allow
+            fixture.live.sceneActivationChanged(.foregroundActive)
+        }
+        try await waitFor { fixture.live.state == .live }
+        #expect(fixture.place())
+        let expectedNumber = pause == .owner ? 1 : 3
+        try await waitFor { fixture.delivered.compactMap(\.pin?.number) == [expectedNumber] }
+        #expect(fixture.offers.compactMap(\.pin?.number) == [1, expectedNumber])
+    }
+
+    @Test func maskedPressesAndTextEditingLeaveTheSequenceUnused() async throws {
+        let fixture = PinFixture(image: try canvas(7))
+        fixture.policy = .mask([CGRect(x: 40, y: 190, width: 20, height: 20)])
+        fixture.start()
+        defer { fixture.cleanUp() }
+        try await waitFor { fixture.delivered.count == 1 }
+        #expect(!fixture.place())
+        let allowedPoint = CGPoint(x: 20, y: 160)
+        let text = UITextField(frame: fixture.target.frame)
+        fixture.window.rootViewController?.view.addSubview(text)
+        #expect(!fixture.live.placePin(at: allowedPoint, in: fixture.window, hitView: text))
+        text.removeFromSuperview()
+        #expect(fixture.place(at: allowedPoint))
+        try await waitFor { fixture.delivered.count == 2 }
+        #expect(fixture.delivered.last?.pin
+                == ScreenQALivePin(number: 1, pinX: 0.1, pinY: 0.4, screenID: "Projects", elementClass: nil))
+
+        fixture.target.removeFromSuperview()
+        fixture.live.refreshPinUploads()
+        #expect(fixture.live.markers.isEmpty)
+    }
+
+    @Test func pinIdentifiersEnforceTheReceiverLimitInUTF16() {
+        let nonBMP = "\u{1F4CC}"
+        let sixtyPins = String(repeating: nonBMP, count: 60)
+        #expect(ScreenQALivePin.bounded("  \(sixtyPins)\(nonBMP)  ") == sixtyPins)
+        #expect(ScreenQALivePin.bounded("Projects\u{200D}Details") == nil)
+        #expect(ScreenQALivePin.bounded("  ") == nil)
     }
 }

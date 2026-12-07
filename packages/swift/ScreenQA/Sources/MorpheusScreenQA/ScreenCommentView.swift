@@ -35,6 +35,27 @@ public enum ScreenCommentCapture {
         }
     }
 
+    @MainActor static func liveMaskCovers(_ point: CGPoint, size: CGSize, scale: CGFloat, regions: [CGRect]) -> Bool {
+        guard !regions.isEmpty else { return false }
+        let canvas = CGRect(origin: .zero, size: size)
+        guard validLiveMasks(regions, in: canvas) else { return true }
+        let scale = liveScale(size: size, scale: scale)
+        return regions.contains { pixelAlignedMask($0, scale: scale).contains(point) }
+    }
+
+    private static func validLiveMasks(_ regions: [CGRect], in canvas: CGRect) -> Bool {
+        regions.allSatisfy { !$0.isNull && !$0.isInfinite && !$0.isEmpty && canvas.contains($0) }
+    }
+
+    private static func liveScale(size: CGSize, scale: CGFloat) -> CGFloat {
+        min(scale, CGFloat(ScreenQALiveImage.maximumEdge) / max(size.width, size.height))
+    }
+
+    private static func pixelAlignedMask(_ region: CGRect, scale: CGFloat) -> CGRect {
+        region.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+            .applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+    }
+
     @MainActor static func renderLiveScreen(
         size: CGSize, scale: CGFloat, policy: ScreenQALiveCapture, draw: (CGRect) -> Bool
     ) -> CGImage? {
@@ -43,8 +64,7 @@ public enum ScreenCommentCapture {
         let canvas = CGRect(origin: .zero, size: size)
         let masks: [CGRect]
         if case .mask(let regions) = policy {
-            guard regions.allSatisfy({ !$0.isNull && !$0.isInfinite && !$0.isEmpty && canvas.contains($0) })
-            else { return nil }
+            guard validLiveMasks(regions, in: canvas) else { return nil }
             masks = regions
         } else {
             masks = []
@@ -52,15 +72,14 @@ public enum ScreenCommentCapture {
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
         format.preferredRange = .standard
-        format.scale = min(scale, CGFloat(ScreenQALiveImage.maximumEdge) / longest)
+        format.scale = liveScale(size: size, scale: scale)
         var rendered = false
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             rendered = draw(canvas)
             context.cgContext.setFillColor(UIColor.black.cgColor)
             let scale = format.scale
             for region in masks {
-                let pixels = region.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
-                context.cgContext.fill(pixels.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)))
+                context.cgContext.fill(pixelAlignedMask(region, scale: scale))
             }
         }.cgImage
         guard rendered, let image, max(image.width, image.height) <= ScreenQALiveImage.maximumEdge else { return nil }
@@ -302,6 +321,10 @@ struct ScreenCommentOverlay: View {
 
     var body: some View {
         ZStack(alignment: .top) {
+            if let live, configuration.liveSession?.enablesPins == true {
+                ScreenQALiveMarkers(live: live, theme: configuration.theme)
+                    .ignoresSafeArea()
+            }
             if isPlacing {
                 Color.black.opacity(0.4)
                     .contentShape(Rectangle())
@@ -355,6 +378,8 @@ struct ScreenCommentPinBadge: View {
         VStack(spacing: -2) {
             Text("\(number)")
                 .font(.system(size: 14, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(.white)
                 .frame(width: 30, height: 30)
                 .background(theme.danger, in: Circle())
