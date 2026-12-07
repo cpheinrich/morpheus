@@ -2,6 +2,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { register } from "node:module";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { createFleetApi } from "../src/fleet-api.mjs";
 
 // Preloaded only by the stdio test child. Exercise the real MCP and Fleet HTTP client
 // without credentials, network calls, or a Firestore emulator.
@@ -26,6 +27,7 @@ export async function signInWithEmailAndPassword(auth) {
   log("sign-in", id);
   const { signIn } = control();
   if (signIn === "hang") await new Promise(() => setInterval(() => {}, 1000));
+  while (control().signIn === "paused") await setTimeout(10);
   await setTimeout(60);
   if (signIn === "fail") throw new Error("Fixture password verification refused");
   return { user: { uid: "fixture", async getIdToken(...args) {
@@ -52,12 +54,22 @@ export async function signOut(auth) {
   live.delete(auth.app);
 }
 
+function verifierFailure(token, code) {
+  const api = createFleetApi({
+    verifyToken: async () => { throw Object.assign(new Error("Private verifier details"), { code }); },
+  });
+  const request = { method: "POST", url: "/v1", headers: { authorization: token } };
+  const response = { setHeader() {}, end(body) { this.value = new Response(body, { status: this.statusCode }); } };
+  return api(request, response).then(() => response.value);
+}
+
 globalThis.fetch = async (url, { body, headers }) => {
   if (url.hostname !== "example.invalid" || url.pathname !== "/v1") throw new Error("Unexpected fixture endpoint");
   const { op, rootId, taskId } = JSON.parse(body);
-  const { errors, owners, state, revision } = control();
+  const { errors, owners, state, revision, verifierError } = control();
   const token = headers.Authorization;
   log("request", token, op, rootId, taskId ?? null);
+  if (verifierError) return verifierFailure(token, verifierError);
   if (errors?.[op]) {
     const [status, error] = errors[op];
     return Response.json({ error }, { status });

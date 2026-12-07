@@ -34,8 +34,9 @@ async function boundedRequest(ms, request) {
   } finally { signal.removeEventListener("abort", onTimeout); }
 }
 
-async function requestFleet(endpoint, user, op, body, signal) {
+async function requestFleet(endpoint, user, op, body, signal, beforeSend) {
   const token = await user.getIdToken();
+  if (beforeSend) await beforeSend();
   signal.throwIfAborted();
   const response = await fetch(endpoint, {
     method: "POST", redirect: "error", signal,
@@ -88,8 +89,8 @@ export async function connectFleet(config, signIn = signInWithEmailAndPassword) 
   }
   return {
     uid: user.uid,
-    call: (op, body) => boundedRequest(requestTimeout(op),
-      signal => requestFleet(endpoint, user, op, body, signal)),
+    call: (op, body, beforeSend) => boundedRequest(requestTimeout(op),
+      signal => requestFleet(endpoint, user, op, body, signal, beforeSend)),
     listen(wake, error) { return onSnapshot(doc(db, "factorySignals", user.uid), wake, error); },
     async close() {
       try {

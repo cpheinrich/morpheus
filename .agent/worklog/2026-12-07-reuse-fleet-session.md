@@ -14,4 +14,10 @@ The pinned stdio transport only watches stdin data and errors. Parent EOF now cl
 
 The stdio fixture uses synthetic sign-in and transport responses to check one password verification across status, wait and artifact download, concurrent cold calls, failed sign-in, auth rejection without mutation replay, configuration rotation and refusal, redaction of malformed configuration contents, root and write authorization, listener cleanup, and EOF during a hung sign-in. The controller owns exact-candidate publication, independent Fleet review, protected CI, and verification after controller-only installation and restart.
 
+## Independent review corrections
+
+Fleet `/v1` keeps HTTP 401 for confirmed identity denial and returns a generic HTTP 503 if Firebase Admin cannot verify an identity. Both stop before reading the request body. A 503 keeps the controller session. Submit and answer reload project mappings at local authorization. Submit, answer and cancel check the acquired session again before each HTTP dispatch, and submit and answer also verify the authorized paths. A changed session or authorized path refuses the write and requires an explicit new call.
+
+Deploy the reviewed Fleet API image to the existing Cloud Run service and verify its revision before installing the reviewed controller MCP plugin and restarting Codex. The old API reports verifier outages as identity denials. Follow the [existing service deployment procedure](../../plugins/factory/README.md#provision-the-service) and record the deployed image digest and controller checks privately.
+
 [Roadmap](../../hq/product/roadmap/MO-26-12-07-12.20.56-reuse-fleet-session.md) · [Acceptance](../../qa/acceptance/MO-26-12-07-12.20.56.md) · [Fleet architecture](../../architecture.md#180-optional-personal-agent-plugins)

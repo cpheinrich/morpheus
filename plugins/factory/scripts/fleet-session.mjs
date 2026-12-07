@@ -24,8 +24,8 @@ function start(key, config, connect) {
   const session = { key, closed, finishClose, active: 0 };
   session.client = connect(config).then(client => ({
     ...client,
-    async call(op, body) {
-      try { return await client.call(op, body); }
+    async call(op, body, beforeSend) {
+      try { return await client.call(op, body, beforeSend); }
       catch (error) {
         if (authenticationRejected(error)) retire(session);
         throw error;
@@ -75,12 +75,16 @@ function authenticationRejected(error) {
 }
 
 export async function withFleetSession(operation) {
-  const { session, config } = await readEnrollment((config, key, connect) => {
+  const session = await readEnrollment((config, key, connect) => {
     const session = current ??= start(key, config, connect);
     session.active++;
-    return { session, config };
+    return session;
   });
-  try { return await operation(await session.client, config); }
+  const reread = () => readEnrollment(config => {
+    if (session !== current) throw new Error("Factory authentication changed during the write. Retry explicitly.");
+    return config;
+  });
+  try { return await operation(await session.client, reread); }
   finally {
     session.active--;
     if (session.active === 0 && session !== current) dispose(session);

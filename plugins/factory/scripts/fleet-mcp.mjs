@@ -26,26 +26,40 @@ const operation = z.discriminatedUnion("op", [
 
 export async function authorizeFleetProjects(config, rootId, project, workspace, { checkoutPath, checkoutPaths } = {}, authorize = call) {
   const projects = workspace ? Object.keys(workspace.revisions ?? Object.fromEntries(workspace.repositories.map(r => [r.project, r.revision]))) : [project];
+  const authorizedPaths = new Map();
   for (const target of projects) {
     const projectPath = config.projects?.[target];
     if (!projectPath) throw new Error("Workspace project has no controller enrollment");
     await authorize("factory.remoteAuthorize", { rootId, projectPath, checkoutPath: checkoutPaths?.[target] ?? (target === project ? checkoutPath : undefined) });
+    authorizedPaths.set(target, projectPath);
   }
+  return authorizedPaths;
+}
+
+async function fleetWriteGuard(client, reread, rootId, operation, checkout) {
+  const { op, taskId } = operation;
+  if (op === "cancel") return reread;
+  if (op !== "submit" && op !== "answer") return;
+  const source = op === "submit" ? operation : (await client.call("get", { rootId, taskId })).task.source;
+  const authorizedPaths = await authorizeFleetProjects(await reread(), rootId, source.project, source.workspace, checkout);
+  return async () => {
+    const config = await reread();
+    for (const [project, path] of authorizedPaths) {
+      if (config.projects?.[project] !== path) throw new Error("Factory project enrollment changed during the write. Retry explicitly.");
+    }
+  };
 }
 
 export async function fleetOperation(rootId, operation, { seconds, checkoutPath, checkoutPaths, signal } = {}) {
   if (process.env[delegatedMarker]) throw new Error("Delegated workers cannot use the remote Factory.");
   const { submitFleetTask, waitForFleetTask } = await import("../src/fleet-client.mjs");
-  return withFleetSession(async (client, config) => {
+  return withFleetSession(async (client, reread) => {
     const { op, ...input } = operation;
     const body = { ...input, rootId };
-    if (op === "submit" || op === "answer") {
-      const project = op === "submit" ? input.project : (await client.call("get", { rootId, taskId: input.taskId })).task.source.project;
-      const workspace = op === "submit" ? input.workspace : (await client.call("get", { rootId, taskId: input.taskId })).task.source.workspace;
-      await authorizeFleetProjects(config, rootId, project, workspace, { checkoutPath, checkoutPaths });
-    }
+    const beforeSend = await fleetWriteGuard(client, reread, rootId, operation, { checkoutPath, checkoutPaths });
     let result = op === "wait" ? await waitForFleetTask(client, body, seconds, { signal }) :
-      op === "submit" ? await submitFleetTask(client, body) : await client.call(op, body);
+      op === "submit" ? await submitFleetTask({ call: (op, body) => client.call(op, body, beforeSend) }, body) :
+      await client.call(op, body, beforeSend);
     if (op === "download") {
       const directory = join(home(), "fleet-downloads");
       await mkdir(directory, { recursive: true, mode: 0o700 });

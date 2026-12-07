@@ -216,10 +216,7 @@ test("Fleet /v1 gives dedicated Firebase identities only their source operation 
   } };
   const handler = createFleetApi({
     config, inspectSource: input => { calls.push(input); return reader(input); },
-    verifyToken: async token => {
-      if (token === "invalid") throw new Error("Expired token fixture");
-      return { uid: token };
-    },
+    verifyToken: async token => token === "invalid" ? null : { uid: token },
   });
   const server = createServer(handler);
   server.listen(0, "127.0.0.1");

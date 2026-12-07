@@ -21,6 +21,7 @@ const enrollment = {
   password: "fixture-password",
   projects: { app: "/fixture/project" },
 };
+const submission = { project: "app", revision: "a".repeat(40), text: "Synthetic request", messageId: "request", display: { title: "Fixture", summary: "Check write permission" } };
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), "factory-fleet-mcp-"));
@@ -113,9 +114,9 @@ test("failed sign-in and auth rejection recover on a later call without replayin
   for (const response of first) error(response, "Fixture password verification refused");
   assert.deepEqual(await mcp.events("sign-in"), [["sign-in", 1]]);
   assert.deepEqual(await mcp.events("request"), []);
-  await mcp.control({ errors: { get: [503, "Temporary Fleet outage"] } });
-  error(await mcp.tool("status", { runId }), "Temporary Fleet outage");
-  await mcp.control({ errors: { cancel: [401, "Invalid Factory identity"] } });
+  await mcp.control({ verifierError: "app/network-error" });
+  error(await mcp.tool("status", { runId }), "Factory identity verification temporarily unavailable");
+  await mcp.control({ verifierError: "auth/id-token-revoked" });
   error(await mcp.remote("cancel", { taskId: runId }), "Invalid Factory identity");
   assert.deepEqual(await mcp.events("request"), [
     ["request", "Bearer session-2", "get", "left", runId], ["request", "Bearer session-2", "cancel", "left", runId],
@@ -171,8 +172,7 @@ test("a changed enrollment drains active waits and private-file failures retire 
   assert.deepEqual(await mcp.events("exit"), [["exit", 0]]);
 });
 
-test("a warm session rechecks local write authority and project mappings on each submission", async t => {
-  const mcp = await fixture(t);
+async function writeBridge(t, mcp, authorize) {
   const requests = [];
   const bridge = createServer(async (req, res) => {
     let body = "";
@@ -180,21 +180,57 @@ test("a warm session rechecks local write authority and project mappings on each
     const { method, args } = JSON.parse(body);
     if (method === "ping") return res.end(JSON.stringify({ result: { installationId } }));
     requests.push({ method, args });
-    res.end(JSON.stringify(requests.length === 1 ? { result: { authorized: true } } : { error: "Fixture permission revoked" }));
+    res.end(JSON.stringify(await authorize(requests.length)));
   });
   bridge.listen(join(mcp.root, "bridge.sock"));
   await once(bridge, "listening");
   t.after(() => new Promise(resolve => bridge.close(resolve)));
-  const fields = { project: "app", revision: "a".repeat(40), text: "Synthetic request", messageId: "request", display: { title: "Fixture", summary: "Check write permission" } };
-  assert.equal(result(await mcp.remote("submit", fields)).task.state, "TASK_STATE_COMPLETED");
+  return requests;
+}
+
+test("a warm session rechecks local write authority and project mappings on each submission", async t => {
+  const mcp = await fixture(t);
+  const requests = await writeBridge(t, mcp, count => count === 1 ? { result: { authorized: true } } : { error: "Fixture permission revoked" });
+  assert.equal(result(await mcp.remote("submit", submission)).task.state, "TASK_STATE_COMPLETED");
   await mcp.config({ ...enrollment, projects: { app: "/fixture/updated" } });
-  error(await mcp.remote("submit", { ...fields, messageId: "other" }, "right"), "Fixture permission revoked");
+  error(await mcp.remote("submit", { ...submission, messageId: "other" }, "right"), "Fixture permission revoked");
   assert.deepEqual(requests, [
     { method: "factory.remoteAuthorize", args: { rootId: "left", projectPath: "/fixture/project" } },
     { method: "factory.remoteAuthorize", args: { rootId: "right", projectPath: "/fixture/updated" } },
   ]);
   assert.deepEqual(await mcp.events("sign-in"), [["sign-in", 1]]);
   assert.deepEqual(await mcp.events("request"), [["request", "Bearer session-1", "submit", "left", null]]);
+});
+
+test("a submission suspended at sign-in refuses a mapping removed before local authorization", async t => {
+  const mcp = await fixture(t);
+  const requests = await writeBridge(t, mcp, () => ({ result: { authorized: true } }));
+  await mcp.control({ signIn: "paused" });
+  const submit = mcp.remote("submit", submission);
+  await mcp.until("sign-in");
+  await mcp.config({ ...enrollment, projects: {} });
+  await mcp.control();
+  error(await submit, "Workspace project has no controller enrollment");
+  assert.deepEqual(requests, []);
+  assert.deepEqual(await mcp.events("request"), []);
+  assert.deepEqual(await mcp.events("sign-in"), [["sign-in", 1]]);
+});
+
+test("rotation during local authorization refuses the write and the next call signs in again", async t => {
+  const mcp = await fixture(t);
+  const requests = await writeBridge(t, mcp, async count => {
+    if (count === 1) await mcp.config({ ...enrollment, password: "rotated-fixture-password" });
+    return { result: { authorized: true } };
+  });
+  error(await mcp.remote("submit", submission), "Factory authentication changed during the write. Retry explicitly.");
+  assert.deepEqual(await mcp.events("request"), []);
+  assert.deepEqual(await mcp.events("sign-in"), [["sign-in", 1]]);
+  await mcp.until("sign-out");
+  assert.deepEqual(await mcp.events("sign-out"), [["sign-out", 1]]);
+  assert.equal(result(await mcp.remote("submit", submission)).task.state, "TASK_STATE_COMPLETED");
+  assert.deepEqual(requests, [1, 2].map(() => ({ method: "factory.remoteAuthorize", args: { rootId: "left", projectPath: "/fixture/project" } })));
+  assert.deepEqual(await mcp.events("sign-in"), [["sign-in", 1], ["sign-in", 2]]);
+  assert.deepEqual(await mcp.events("request"), [["request", "Bearer session-2", "submit", "left", null]]);
 });
 
 test("parent stdin EOF bounds shutdown even during a stuck sign-in", async t => {
