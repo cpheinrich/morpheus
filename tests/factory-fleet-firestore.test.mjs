@@ -159,7 +159,8 @@ test("authenticated fleet API isolates roles, wakes both clients and returns a p
   const server = createServer(createFleetApi({
     db, config, clock: () => now,
     async verifyToken(token) {
-      if (token === "invalid") throw new Error("Invalid token");
+      if (token === "invalid") return null;
+      if (token === "verifier-unavailable") throw new Error("Verifier unavailable");
       return { uid: token };
     },
     objects: {
@@ -194,6 +195,7 @@ test("authenticated fleet API isolates roles, wakes both clients and returns a p
   await call("viewer", "work", { project: "git-source" }, 400);
   await call("pro", "submit", { ...input, display: { ...display, logUrl: "https://example.test" } }, 400);
   await call("invalid", "submit", input, 401);
+  await call("verifier-unavailable", "submit", input, 503);
   await call("unenrolled", "submit", input, 403);
   await call("studio", "submit", input, 403);
   await call("pro", "submit", { ...input, model: "not-enrolled" }, 403);
