@@ -7,6 +7,10 @@ Rung 1 — tests, types, lint, build, `morpheus check pr` — has already passed
 Reporting that a test is missing when CI would have caught a missing test is noise, and noise is
 how a review stage gets bypassed.
 
+The author-managed independent review allows eight ordinary turns without human approval,
+including the initial review and incomplete turns. Its authorization and finalization rules are
+in the [independent review runbook](https://github.com/cpheinrich/morpheus/blob/main/docs/runbooks/independent-review.md#policy).
+
 Your job is the gap between *the checks pass* and *a human read it*: code that compiles, passes its
 own tests, and does the wrong thing.
 

@@ -847,15 +847,15 @@ Use a \`[WIP]\` title for explicit holds in repos with GitHub Manager enabled.
 Follow \`morpheus wait-ci <n> --required-only\`, fix failures and verify the authorized merge.
 
 **The authoring agent owns the entire review loop.** Finish the relevant focused tests and inspect
-results before the reviewer's first turn; send the full packet and available UI evidence. If a test
-cannot run, document why and keep the PR draft until validation finishes. Aim for one review and
-one response; five turns run without anyone's approval, a ceiling, not a plan. A reviewer blocks
-only on substantive problems; style and wording notes never block. When a reviewer times out or
-cannot be resumed, start a fresh one with the earlier findings. After committing, run
+results before the reviewer's first turn; send the full packet and available UI evidence. If tests
+cannot run, document why and keep the PR draft pending validation. Aim for an initial review and
+one focused response. Eight ordinary turns run without anyone's approval, including the initial
+and incomplete turns. A reviewer blocks only on substantive problems. Resume the reviewer if
+possible; otherwise start a fresh one with the earlier findings. After committing, run
 \`morpheus review prepare --base origin/main\` (it only prints a packet) and name the governing
-records in its Suggested context. The authoring agent must spawn one fresh reviewer subagent/session with
-repository access and that packet, without inheriting the author's conversation history.
-The author handles findings, records, CI and merge; CI and PR monitors never start this review.
+records in its Suggested context. The author must spawn one fresh reviewer subagent/session with
+repo access and the packet, without inheriting the author's conversation history.
+The author handles findings, records, CI and merge. CI and PR monitors never start this review.
 Measure each turn from runner metadata or actual clock readings, never estimates; record the
 timing source, milliseconds and evidence.
 If no independent session can start, say so and keep the PR open with auto-merge disabled;
