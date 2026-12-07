@@ -198,10 +198,10 @@ domain-specific, or every candidate is unmaintained. Record the outcome in `.age
   Suggested context, spawn **one fresh reviewer** with repository access, the packet and no
   inherited history, then handle findings, record, CI and merge yourself. If no independent session
   can start, leave the PR open with auto-merge off — never self-review.
-- *Turns:* Aim for an initial review and one focused response. Five turns run without anyone's
-  approval; they are a ceiling, not a plan. A reviewer blocks only on substantive problems; style
-  and wording notes never block. When a reviewer times out or cannot be resumed, start a fresh one
-  with the earlier findings.
+- *Turns:* Aim for an initial review and one focused response. Seven ordinary turns run without
+  anyone's approval, including the initial and incomplete turns. A reviewer blocks only on
+  substantive problems. Resume the reviewer when possible. If the session cannot resume, start a
+  fresh one with the earlier findings.
 - *Recording:* Commit the record and run `morpheus review validate` before pushing; open the PR
   with the label already applied (`gh pr create --label agent-reviewed`), or as a draft if it must
   exist earlier — an unlabelled draft waits instead of failing. Merge trunk rather than rebase

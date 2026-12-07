@@ -11,8 +11,8 @@ incomplete until the author supplies final-build evidence.
 If a test cannot
 run, record the exact limitation and keep the PR draft until validation finishes. CI can run in
 parallel, but an avoidable late test correction consumes a review turn. Aim for an initial review
-and one focused response; five turns run without anyone's approval, and that is a ceiling, not a
-plan. Commit implementation
+and one focused response. Use as few turns as possible within the seven ordinary turns available
+without approval. Commit implementation
 and tests. When CI, visual evidence or PR metadata matters to review, move the item to `review`
 and open an unlabelled draft first; the reviewer should see that evidence and the final ticket
 state. Then
@@ -171,7 +171,7 @@ The author must enforce deadlines and, where available, runner token/cost ceilin
 validates reported durations; it cannot interrupt a provider's session or measure its billing.
 No reviewer subagents or full-suite reruns by default. On timeout, budget exhaustion or missing
 evidence, record that turn incomplete and keep the PR open; the next turn resumes the reviewer or
-starts a fresh one, within the five automatic turns.
+starts a fresh one, within the seven automatic turns.
 
 ### Measure each turn; do not ask the reviewer to estimate it
 
@@ -240,12 +240,11 @@ documentation that explains the fix in the same way, for the same reason. A cond
 an unconditional substantive finding still needs its turn. This is Alex's proposal from #241: a
 two-line fix should not need a human or a fresh session re-deriving the whole context.
 
-**Five review turns run without anyone's approval** (Chris, 2026-10-30, for every Morpheus
-project): the initial review and up to four follow-ups, incomplete turns included. Three proved too
-few; agents stalled waiting for a human to approve another round. A follow-up is spent one of
-three ways. It resolves what the previous turn left `blocked` (or the substantive findings of the
-initial review), after the author has addressed those concrete concerns. It continues after an
-`incomplete` turn: a timeout, a crash, a lost session or missing evidence. Or it is a **late
+**Seven ordinary review turns run without anyone's approval** for every Morpheus project.
+The initial review and up to six ordinary follow-ups count, including incomplete turns. A
+follow-up is spent one of three ways. It resolves what the previous turn left `blocked` (or the
+substantive findings of the initial review) after the author addresses those concrete concerns.
+It continues after an `incomplete` turn: a timeout, a crash, a lost session or missing evidence. Or it is a **late
 correction after a clearance**: when full CI, or a test the reviewer did not run, shows a fix is
 needed after a turn already cleared the code, the author commits the fix and spends a remaining
 turn, naming the scope decision in that turn's `scopeReason` ("late CI correction: two legacy UI
@@ -259,7 +258,7 @@ Keep every verdict, incomplete ones included. A turn that renders a verdict (`cl
 of time is recorded `incomplete` with its real measured duration; it clears nothing, and the next
 turn continues, so a timed-out reviewer never blocks the record for good. The cap is what stops an author and reviewers
 trading fixes and findings indefinitely, at a session's cost per turn. Each ordinary turn after
-the fifth needs its own `humanAuthorization` ([below](#beyond-five-turns)). Unresolved substantive
+the seventh needs its own `humanAuthorization` ([below](#beyond-seven-turns)). Unresolved substantive
 concerns after the last turn, or a correction needed once the turns are spent and no human has
 authorized another, mean blocked: remove `agent-reviewed`, disable auto-merge, and flag the
 remaining work for the human.
@@ -269,8 +268,8 @@ remaining work for the human.
 A follow-up does not have to be the original reviewer session. Resume it when you can. When it
 timed out, crashed or cannot be recovered, start a fresh reviewer exactly as the first was started
 (a new session, no inherited author history) and give it the packet, every earlier finding with
-its response, and the record so far. Nobody's approval is needed. Record that turn's own
-`reviewerSession`, plus `handoff: { reason, findings }`: why the earlier reviewer did not continue,
+its response, and the record so far. Use the same authorization rule for every ordinary turn.
+Record that turn's own `reviewerSession`, plus `handoff: { reason, findings }`: why the earlier reviewer did not continue,
 and the ids of every finding recorded before this turn. A finding raised after the initial review
 carries `turn` (1 is the initial review, the default), so the checker knows which findings came
 earlier. Every `blocked` follow-up before a fresh reviewer's turn names the substantive findings
@@ -299,8 +298,8 @@ it stays validated as it was: `late-test` covers only test files, `finding-fix` 
 finding's paths and tests, the attested paths must exactly match the changed author-commit paths
 (at most four, with 80 test and 40 non-test lines), normative policy is excluded, the turn is
 capped at five minutes with cumulative ordinary time within twice the initial ceiling, it cannot
-follow an incomplete turn or finalization, and it must clear. Under five automatic turns it is no
-longer needed: spend an ordinary turn instead.
+follow an incomplete turn or finalization, and it must clear. New records can use an ordinary turn
+instead.
 
 **One automatic finalization-only turn per pull request.** Finishing an approved change should
 not cost a human decision. Beyond the cap — and after an authorized extra turn, if there was one —
@@ -317,14 +316,13 @@ record prose. It requires an already cleared turn and cannot assess new implemen
 attempt to do paperwork does not create code-review clearance or justify asking for an extra
 implementation review; use a remaining ordinary follow-up for an actual late correction.
 
-It is bounded on every side, because an automatic turn that could approve implementation would
-simply be a sixth review with no decision behind it:
+Its limits keep it focused on closing out work the reviewer already cleared.
 
-- **One per pull request.** A second is recorded as an ordinary turn, under the five-turn cap.
+- **One per pull request.** A second is recorded as an ordinary turn, under the seven-turn cap.
 - **Five minutes.** Anything that takes longer is a review and spends a turn.
-- **Outside the count, not a back door.** It does not count toward the five. An ordinary turn may
-  follow it only as a late correction with its `scopeReason`, within the five, or beyond them with
-  `humanAuthorization`. Preserve the finalization record and validate its original scope and predecessor.
+- **Outside the count.** An ordinary turn may follow it only as a late correction with its
+  `scopeReason`. An ordinary turn beyond seven needs its own `humanAuthorization`. Preserve the
+  finalization record and validate its original scope and predecessor.
 - **`cleared` only, and it follows a clearance.** A reviewer with a remaining concern records
   `blocked` or `incomplete`, and the pull request stays blocked — including when the turn before
   the finalization turn is the one that blocked. It cannot resolve a substantive finding: the
@@ -353,16 +351,16 @@ the exception: a reviewer setting a condition should name the related documentat
 counterparts in `condition.paths` from the start.** The finalization turn is the backstop, not the
 plan.
 
-### Beyond five turns
+### Beyond seven turns
 
-An explicit human decision may authorize each ordinary turn after the fifth. Add
+An explicit human decision may authorize each ordinary turn after the seventh. Add
 `humanAuthorization: { approvedBy, approvedAt, reason }` to that `followUps` entry,
 using an ISO timestamp and a reason identifying the human's decision and scope. Every
 turn beyond the cap needs its own authorization; preserve all earlier turns.
 This attestation is human-auditable, not cryptographic proof. Never infer approval from
 a merge request or manufacture it. Clearance, coverage, budget and CI checks still apply.
-Records written under earlier contracts that carry `humanAuthorization` on a turn inside the five
-stay valid; the field is simply no longer needed there.
+Records written under earlier contracts that carry `humanAuthorization` on a turn inside the seven
+stay valid. The field is optional there.
 The parser accepts at most 20 recorded follow-ups as an input-size bound, not authorization.
 
 
@@ -374,8 +372,7 @@ session has ended and the pull request sits, the scheduled GitHub Manager takes 
 review; and it fixes its own findings in the same session, because handing them back to an absent
 author is the stall again. That is a separate, narrower record (`morpheus-manager-review`, selected
 by a `manager-reviewed` label that only `morpheus-gh-manager[bot]` may apply), not a turn in this
-contract: the five-turn cap, `humanAuthorization` and finalization rules here are unchanged, and
-an existing `morpheus-review` record is left as the history the manager read.
+contract. The manager leaves any existing `morpheus-review` record as the history it read.
 
 An author must still never wait for it. It acts only after a cooldown, it cannot clear a change to
 normative policy, and its use is reported as a waiver on every check.
@@ -405,8 +402,8 @@ but the same path within the same parent session cannot review another task. Fol
 retain the exact path and inherit the record's parent provenance. A task name supplied
 to a spawn request is not evidence; use the canonical path the runner actually returns.
 These fields attest provenance; their syntax cannot prove a session was launched.
-For follow-up turns, add `followUps`, at most four entries without authorization.
-Human-authorized and finalization turns remain separately bounded. Each has the `reviewerSession`
+For follow-up turns, add `followUps`. Up to six ordinary follow-ups run without authorization.
+The one bounded finalization-only turn is outside that count. Each entry has the `reviewerSession`
 of the session that took it, `commit`, `outcome` (`cleared`, `incomplete`, `blocked`),
 `elapsedMinutes`, and `summary`, plus `handoff` when its reviewer differs from the turn before
 and `blockedOn` on a `blocked` turn a fresh reviewer took over from. Every entry but the last must
@@ -473,7 +470,7 @@ Records written under the 2026-09-16 documentation-only rule may still carry
 above covers those merges too.
 
 Unresolved substantive findings, incomplete reviews and code commits after coverage remain
-blocked; exhausting the five turns never means automatic merge regardless of findings.
+blocked, including when all seven automatic ordinary turns have been spent.
 
 Put a visible line in the PR body (not inside a comment or code fence):
 

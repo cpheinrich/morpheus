@@ -1966,15 +1966,15 @@ subagent/session without author chat, responds once, and resumes the reviewer
 if substantive findings were raised. Minor-only findings need no second pass. A reviewer blocks
 only on substantive problems (correctness, missing or wrong tests for changed behaviour, security or
 data loss, a broken contract, documentation made untrue); wording, style, naming and optional
-refactors are non-blocking notes the author may decline in one line. A review has five ordinary
-turns without anyone's approval, counting the initial review and incomplete turns; a follow-up
+refactors are non-blocking notes the author may decline in one line. A review has seven ordinary
+turns without anyone's approval, counting the initial review and incomplete turns. A follow-up
 resolves a blocked turn, continues after an incomplete one, or spends a remaining turn on a late
 correction after clearance, named by its scope reason. Any follow-up may be taken by a fresh
 reviewer when the earlier session timed out or cannot be resumed; its `handoff` names every earlier
 finding it was given, and a handed-over blocked turn names its findings in `blockedOn`, so
 replacement cannot drop what an earlier reviewer found. Unresolved substantive disagreements,
 incomplete review, exhausted budgets and a correction needed after the last turn leave the PR
-open and flagged, with auto-merge disabled. Each ordinary turn after the fifth needs an explicit
+open and flagged, with auto-merge disabled. Each ordinary turn after the seventh needs an explicit
 human exception, recorded as `humanAuthorization` (approver, ISO timestamp and reason),
 preserving the full history and all other checks; one authorization never permits subsequent
 turns. One automatic

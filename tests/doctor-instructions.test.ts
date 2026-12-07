@@ -29,7 +29,7 @@ describe("instruction anchors", () => {
       "## Local testing: focused first",
       "**Refresh again only when a gated command refuses**, and then re-read.",
     ].join("\n");
-    expect(names(evo)).toEqual(["wait-ci", "wait-ci for workflow runs", "simplicity first", "five review turns", "early visual planning"]);
+    expect(names(evo)).toEqual(["wait-ci", "wait-ci for workflow runs", "simplicity first", "seven review turns", "early visual planning"]);
     expect(names("# agents\n")).toEqual(INSTRUCTION_ANCHORS.map((a) => a.name));
   });
 
@@ -39,17 +39,24 @@ describe("instruction anchors", () => {
       "loops.** run `morpheus",
       "wait-ci <n>` once, or `morpheus wait-ci --run <id>`; focused tests first. Refresh again",
       "only when a gated command refuses. **Simplicity",
-      "first.** **Five turns run",
+      "first.** **Seven ordinary turns run",
       "without anyone's approval.**",
       "Before implementation, use `morpheus skills guide visual-design`.",
     ].join("\n");
     expect(names(wrapped)).toEqual([]);
-    expect(names("Before implementation use morpheus skills guide visual-design. Break loops. morpheus wait-ci --runner; focused first; refresh only on refusal. Simplicity first. Five turns run without anyone's approval.")).toEqual(["wait-ci for workflow runs"]);
-    expect(names("Before implementation use morpheus skills guide visual-design. Break loops. morpheus wait-ci --workflow x; focused first; refresh whenever. Refusals happen. Simplicity first. Five turns run without anyone's approval.")).toEqual(["refresh on refusal"]);
-    expect(names("Before implementation use morpheus skills guide visual-design. Break loops. morpheus wait-ci --run 1; focused first; refresh only on refusal. Keep it simple. Five turns run without anyone's approval.")).toEqual(["simplicity first"]);
-    // The three-turn wording Evo, Lakina and Darwin were scaffolded with is not the rule.
-    expect(names("Before implementation use morpheus skills guide visual-design. Break loops. morpheus wait-ci --workflow x; focused first; refresh only on refusal. Simplicity first. The third turn is a ceiling.")).toEqual(["five review turns"]);
+    expect(names(wrapped.replace("Seven ordinary", "Seven"))).toEqual([]);
+    expect(names("Before implementation use morpheus skills guide visual-design. Break loops. morpheus wait-ci --runner; focused first; refresh only on refusal. Simplicity first. Seven ordinary turns run without anyone's approval.")).toEqual(["wait-ci for workflow runs"]);
+    expect(names("Before implementation use morpheus skills guide visual-design. Break loops. morpheus wait-ci --workflow x; focused first; refresh whenever. Refusals happen. Simplicity first. Seven ordinary turns run without anyone's approval.")).toEqual(["refresh on refusal"]);
+    expect(names("Before implementation use morpheus skills guide visual-design. Break loops. morpheus wait-ci --run 1; focused first; refresh only on refusal. Keep it simple. Seven ordinary turns run without anyone's approval.")).toEqual(["simplicity first"]);
   });
+
+  it.each(["Five turns run without anyone's approval.", "The third turn is a ceiling."])(
+    "reports outdated review guidance: %s",
+    guidance => {
+      const otherAnchors = "Before implementation use morpheus skills guide visual-design. Break loops. morpheus wait-ci --workflow x; focused first; refresh only on refusal. Simplicity first.";
+      expect(names(`${otherAnchors} ${guidance}`)).toEqual(["seven review turns"]);
+    },
+  );
 });
 
 describe("the Codex project-instruction budget", () => {
@@ -102,7 +109,7 @@ describe("doctor reports instruction and poll-guard drift", () => {
       `AGENTS.md lacks the template's "wait-ci" guidance — add ${INSTRUCTION_ANCHORS[0]!.add}. Source: \`agents()\` in Morpheus's src/init/templates.ts.`,
       `AGENTS.md lacks the template's "wait-ci for workflow runs" guidance — add ${INSTRUCTION_ANCHORS[1]!.add}. Source: \`agents()\` in Morpheus's src/init/templates.ts.`,
       `AGENTS.md lacks the template's "simplicity first" guidance — add ${INSTRUCTION_ANCHORS[5]!.add}. Source: \`agents()\` in Morpheus's src/init/templates.ts.`,
-      `AGENTS.md lacks the template's "five review turns" guidance — add ${INSTRUCTION_ANCHORS[6]!.add}. Source: \`agents()\` in Morpheus's src/init/templates.ts.`,
+      `AGENTS.md lacks the template's "seven review turns" guidance — add ${INSTRUCTION_ANCHORS[6]!.add}. Source: \`agents()\` in Morpheus's src/init/templates.ts.`,
       `AGENTS.md lacks the template's "early visual planning" guidance — add ${INSTRUCTION_ANCHORS[7]!.add}. Source: \`agents()\` in Morpheus's src/init/templates.ts.`,
     ]);
 

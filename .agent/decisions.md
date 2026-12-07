@@ -1,5 +1,17 @@
 # Decisions
 
+## Seven automatic ordinary review turns — 2026-12-07
+
+[MO-26-12-07-09.22.50](../hq/product/roadmap/MO-26-12-07-09.22.50-raise-review-limit.md)
+raises the automatic limit to seven ordinary turns, counting the initial review and all incomplete
+turns. Aim for an initial review and one focused response. Each ordinary turn after the seventh
+requires its own explicit `humanAuthorization`. One bounded finalization-only turn stays outside
+the count. Historical records keep their existing compatibility.
+
+Supersedes: [Reviews never wait on approval inside five turns, and any fresh reviewer may continue](#reviews-never-wait-on-approval-inside-five-turns-and-any-fresh-reviewer-may-continue)
+only for the numerical cap. The fresh-reviewer handoff, substantive blocking, timing, clearance,
+and coverage rules still apply.
+
 ## Claude CLI context credit follows a literal target checkout — 2026-11-30
 
 MO-26-11-30-12.18.18, issue #687. Recognize only a literal absolute cd plus a
@@ -409,6 +421,8 @@ index missed all 22 typo targets in each corpus; the stock JavaScript loader
 also grows WASM memory for every query. Keep the existing search implementation
 and deploy nothing. The [combined comparison and limits](worklog/2026-12-03-evaluate-tinysearch-hq.md)
 extend the Orama result above.
+
+<a id="reviews-never-wait-on-approval-inside-five-turns-and-any-fresh-reviewer-may-continue"></a>
 
 **Reviews never wait on approval inside five turns, and any fresh reviewer may continue** —
 2026-10-30. MO-26-10-30-14.56.24. Evo's CD staging channel stalled from 2026-10-26 because a

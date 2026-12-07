@@ -74,16 +74,14 @@ const FollowUp = z.object({
 }).strict();
 /**
  * Ordinary review turns a pull request gets without anyone's approval, counting the initial review
- * (Chris, 2026-10-30). Three proved too few: agents stalled waiting for a human to approve another
- * round. The cap still exists, because an author and a reviewer trading fixes and findings
- * indefinitely burns a session per turn; beyond it each ordinary turn carries `humanAuthorization`.
- * Incomplete turns count. The one automatic finalization turn does not, as before.
+ * and incomplete turns. Each ordinary turn beyond the cap carries its own `humanAuthorization`.
+ * The one automatic finalization turn is outside the count.
  */
-export const MAX_REVIEW_TURNS = 5;
+export const MAX_REVIEW_TURNS = 7;
 export const MAX_FOLLOW_UPS = MAX_REVIEW_TURNS - 1;
 /**
  * Where the three-turn contract put its one bounded `verification` turn: the fourth. Records that
- * used it stay valid, so it stays checked there; under five automatic turns it is no longer needed.
+ * used it stay valid, so it stays checked there. New records can use an ordinary turn instead.
  */
 export const VERIFICATION_TURN_INDEX = 2;
 export const FINAL_VERIFICATION_CEILING_MINUTES = 5;
@@ -413,7 +411,6 @@ function checkTurnTimings(record, turns) {
         }
     }
 }
-/** Five ordinary turns need nobody's approval, the initial review and incomplete turns included; each one after that carries its own humanAuthorization. Finalization stays outside the count. */
 function checkTurnCount(turns) {
     let ordinal = 1;
     for (const turn of turns) {
@@ -421,7 +418,7 @@ function checkTurnCount(turns) {
             continue;
         ordinal += 1;
         if (ordinal > MAX_REVIEW_TURNS && !turn.humanAuthorization) {
-            throw new Error(`review turn ${ordinal} is beyond the ${MAX_REVIEW_TURNS} automatic turns (the initial review counts); each ordinary turn after the fifth needs explicit humanAuthorization`);
+            throw new Error(`review turn ${ordinal} is beyond the ${MAX_REVIEW_TURNS} automatic turns (the initial review counts); each ordinary turn beyond the cap needs explicit humanAuthorization`);
         }
     }
 }
@@ -450,10 +447,10 @@ function checkReviewFloor(record, turns, resumed, trivialChange) {
     throw new Error(`an initial review under 30 seconds at normal or high risk needs a later turn of at least 30 seconds that clears${why}`);
 }
 /**
- * One automatic finalization-only turn per pull request, outside the five-turn count. It finishes
+ * One automatic finalization-only turn per pull request, outside the ordinary turn count. It finishes
  * an approved change: it cannot resolve a substantive finding, run long, or be repeated, and a
  * reviewer that still has a concern records blocked or incomplete instead, which stays blocked.
- * An ordinary turn may follow it within the automatic five, as a late correction with its scope reason.
+ * An ordinary turn may follow it as a late correction with its scope reason and any authorization the cap requires.
  */
 function checkFinalization(turns, resumed, unconditional) {
     const finalizations = turns.filter(turn => turn.finalization);
