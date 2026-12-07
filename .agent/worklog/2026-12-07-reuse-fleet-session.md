@@ -12,7 +12,7 @@ The Codex MCP process now shares pending sign-in and the authenticated client fo
 
 The pinned stdio transport only watches stdin data and errors. Parent EOF now closes the MCP transport, releases active wait listeners, and gives Firebase up to one second to finish cleanup. The one-shot callers still own their client lifetimes.
 
-The stdio fixture uses synthetic sign-in and transport responses to check one password verification across status, wait and artifact download, concurrent cold calls, failed sign-in, auth rejection without mutation replay, configuration rotation and refusal, redaction of malformed configuration contents, root and write authorization, listener cleanup, and EOF during a hung sign-in. The controller owns exact-candidate publication, independent Fleet review, protected CI, and verification after controller-only installation and restart.
+The stdio fixture uses synthetic sign-in and transport responses to check one password verification across status, wait and artifact download, concurrent cold calls, failed sign-in, auth rejection without mutation replay, configuration rotation and refusal, redaction of malformed configuration contents, root and write authorization, listener cleanup, and EOF during a hung sign-in. The controller owns exact-candidate publication, independent Fleet review, protected CI, and verification after API rollout, controller installation and restart.
 
 ## Independent review corrections
 
