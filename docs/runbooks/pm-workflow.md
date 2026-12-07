@@ -74,7 +74,8 @@ Existing task worktrees remain usable at their original paths, including when th
 resume never moves their uncommitted work. `pm worktrees` warns about checkouts still under the
 current system temporary directory. Finish and clean those tasks normally; new claims use the durable root.
 A recovered remote-only claim uses the current root. Cleanup retains the same merge, activity and
-local-data proofs at either location. No repository-level location setting is needed.
+local-data proofs at either location. Roots on another filesystem are supported: intake and
+archived search state are copied before their originals are removed. Copy failure retains the source.
 
 Use `morpheus pm resume <ID>` to continue an explicitly named existing task. It reuses the
 worktree holding its claimed branch, or checks out that branch in a worktree when needed.

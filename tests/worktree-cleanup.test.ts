@@ -97,6 +97,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   const listing = await git(root, "worktree", "list", "--porcelain");
   for (const path of listing.split("\n").filter(line => line.startsWith("worktree ")).map(line => line.slice(9))) {
@@ -156,11 +157,16 @@ describe("completed task worktree cleanup", () => {
     expect(await readFile(join(target, "private.txt"), "utf8")).toBe("keep this\n");
   });
 
-  it("archives ignored search state before removing a completed worktree", async () => {
+  it.each([false, true])("archives ignored search state before removing a completed worktree (crossVolume=%s)", async (crossVolume) => {
     await generatedReceipt();
     const local = join(target, "local/context-search/traces");
     await mkdir(local, { recursive: true });
     await writeFile(join(local, "2026-11-07.jsonl"), "keep trace\n");
+    const rename = fs.rename;
+    if (crossVolume) vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (from === join(target, "local/context-search")) throw Object.assign(new Error("cross device"), { code: "EXDEV" });
+      return rename(from, to);
+    });
     const archive = join(root, ".git/morpheus-context-archives");
     await cleanupTask(root, join(root, "hq/product"), id, true);
     await expect(fs.readdir(archive)).rejects.toMatchObject({ code: "ENOENT" });
@@ -168,6 +174,18 @@ describe("completed task worktree cleanup", () => {
     const [entry] = await fs.readdir(archive);
     expect(await readFile(join(archive, entry!, "context-search/traces/2026-11-07.jsonl"), "utf8")).toBe("keep trace\n");
     await expect(fs.stat(target)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("retains context state and the checkout when a cross-volume archive copy fails", async () => {
+    await generatedReceipt();
+    const local = join(target, "local/context-search");
+    await mkdir(local, { recursive: true });
+    await writeFile(join(local, "keep.txt"), "keep original");
+    vi.spyOn(fs, "rename").mockRejectedValue(Object.assign(new Error("cross device"), { code: "EXDEV" }));
+    vi.spyOn(fs, "cp").mockRejectedValue(Object.assign(new Error("copy failed"), { code: "ENOSPC" }));
+    await expect(cleanupTask(root, join(root, "hq/product"), id)).rejects.toMatchObject({ code: "ENOSPC" });
+    expect(await readFile(join(local, "keep.txt"), "utf8")).toBe("keep original");
+    expect(await git(root, "worktree", "list", "--porcelain")).toContain(target);
   });
 
   it("archives search state when only the search directory is ignored", async () => {

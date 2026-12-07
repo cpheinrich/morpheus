@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { listWorktrees, assertWorktreePolicy } from "./worktrees.js";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -72,6 +72,14 @@ export async function unbindMissingTask(cwd: string, task: string, sessionId?: s
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
 
+/** Move task-owned intake or idle search state; keep the source until a cross-volume copy succeeds. */
+export async function moveTaskData(source: string, destination: string): Promise<void> {
+  try { await rename(source, destination); return; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error; }
+  await cp(source, destination, { recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true });
+  await rm(source, { recursive: true });
+}
+
 /** A device-local override keeps checkout placement independent of repository content. */
 export function taskWorktreeRoot(): string {
   const override = process.env["MORPHEUS_WORKTREE_ROOT"];
@@ -120,7 +128,7 @@ export async function prepareTask(root: string, productDir: string, id: string):
     const currentItems = await parseArtifact(join(target, relative(checkout.root, await realpath(productDir))), "roadmap");
     if (currentItems.items.some(i => i.data.id === id)) throw new Error(`${id} now exists on trunk. Read ${target} before claiming it.`);
     await mkdir(dirname(join(target, itemRel)), { recursive: true });
-    await rename(item.path, join(target, itemRel));
+    await moveTaskData(item.path, join(target, itemRel));
   }
   return realpath(target);
 }

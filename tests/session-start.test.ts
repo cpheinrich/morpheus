@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import * as leaseStore from "../src/session/store.js";
 import * as sessionTrunk from "../src/session/git.js";
 import { execFile, execFileSync } from "node:child_process";
@@ -238,17 +239,34 @@ describe("one worktree per implementation task", () => {
     expect(await readFile(join(target, "code.txt"), "utf8")).toBe("task edits\n");
     expect((await boundTask(local, "session-b"))?.root).toBe(target);
   });
-  it("moves only a newly filed untracked roadmap item", async () => {
+  it.each([false, true])("moves only a newly filed untracked roadmap item (crossVolume=%s)", async (crossVolume) => {
     const newId = "MO-26-09-13-17.08.16";
     const newRel = rel.replace(id, newId);
     await writeFile(join(local, newRel), body.replace(id, newId));
     await writeFile(join(local, "unrelated.txt"), "stay here");
+    const rename = fs.rename;
+    if (crossVolume) vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (from === join(local, newRel)) throw Object.assign(new Error("cross device"), { code: "EXDEV" });
+      return rename(from, to);
+    });
     const target = (await prepareTask(local, join(local, "hq/product"), newId))!;
     expect(await readFile(join(target, newRel), "utf8")).toBe(body.replace(id, newId));
     expect(await git(target, "status", "--porcelain")).toBe(`?? ${newRel}`);
     await expect(readFile(join(local, newRel))).rejects.toThrow();
     expect(await readFile(join(local, "unrelated.txt"), "utf8")).toBe("stay here");
   });
+  it.each(["EXDEV", "EACCES"])("retains original intake when transfer fails with %s", async (code) => {
+    const newId = "MO-26-09-13-17.08.16";
+    const newRel = rel.replace(id, newId);
+    const intake = body.replace(id, newId);
+    await writeFile(join(local, newRel), intake);
+    vi.spyOn(fs, "rename").mockRejectedValue(Object.assign(new Error("rename refused"), { code }));
+    const copy = vi.spyOn(fs, "cp").mockRejectedValue(Object.assign(new Error("copy failed"), { code: "ENOSPC" }));
+    await expect(prepareTask(local, join(local, "hq/product"), newId)).rejects.toMatchObject({ code: code === "EXDEV" ? "ENOSPC" : "EACCES" });
+    expect(await readFile(join(local, newRel), "utf8")).toBe(intake);
+    expect(copy).toHaveBeenCalledTimes(code === "EXDEV" ? 1 : 0);
+  });
+
   it("resumes a remote-only claim and preserves its existing branch code", async () => {
     const branch = `${id.toLowerCase()}-remote-task`;
     await git(source, "checkout", "-b", branch);

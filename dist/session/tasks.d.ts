@@ -7,6 +7,8 @@ export declare function bindTask(cwd: string, task: string, sessionId?: string, 
 export declare function boundTask(cwd: string, sessionId?: string): Promise<TaskBinding | null>;
 /** Explicit recovery for one missing checkout, without changing any worktree or claim. */
 export declare function unbindMissingTask(cwd: string, task: string, sessionId?: string): Promise<void>;
+/** Move task-owned intake or idle search state; keep the source until a cross-volume copy succeeds. */
+export declare function moveTaskData(source: string, destination: string): Promise<void>;
 /** A device-local override keeps checkout placement independent of repository content. */
 export declare function taskWorktreeRoot(): string;
 /** Prepare only; the destination must be read/certified before claim can push. */

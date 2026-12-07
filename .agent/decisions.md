@@ -10,6 +10,9 @@ This supersedes only the storage location in the October 13 system-temp decision
 checkouts outside source directories and removing them after verified merge still apply.
 Use native Node path/filesystem and the existing Git lifecycle; this small domain-specific location
 change needs no generic module or dependency. One device override suffices; no manifest setting.
+Intake and idle search-state moves share an EXDEV-only copy fallback, preserving source data until
+copy succeeds. Considered fs-extra 11.4.1 (registry modified 2026-09-22, three dependencies);
+native Node cp/rename/rm cover these two owned paths without that dependency.
 
 ## Eight automatic ordinary review turns — 2026-12-07
 

@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import matter from "@11ty/gray-matter";
 import { checkoutIdentity, fetchTrunk, sessionGit as git } from "../session/start.js";
 import { listWorktrees, missingDirectory, type Worktree } from "../session/worktrees.js";
-import { assertNoOtherTaskBindings, clearTaskBindings, temporaryTasks } from "../session/tasks.js";
+import { assertNoOtherTaskBindings, clearTaskBindings, moveTaskData, temporaryTasks } from "../session/tasks.js";
 import { projectPolicy, sessionId } from "../session/policy.js";
 import { readLease } from "../session/store.js";
 import { resolveTrunk } from "../session/git.js";
@@ -92,7 +92,7 @@ async function archiveSearchState(root: string, common: string): Promise<void> {
   if (await realpath(archives) !== archives) throw new Error("Context search archive must stay in Git metadata.");
   const destination = await mkdtemp(join(archives, "worktree-"));
   // Preserve the entire directory so no trace or unexpected local file is lost.
-  await rename(state, join(destination, "context-search"));
+  await moveTaskData(state, join(destination, "context-search"));
 }
 
 /**
