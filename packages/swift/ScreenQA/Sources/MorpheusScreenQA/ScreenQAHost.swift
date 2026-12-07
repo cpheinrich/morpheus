@@ -247,6 +247,11 @@ public final class ScreenQAController: ObservableObject {
                     && scene?.activationState == .foregroundActive
             },
             context: { [weak self, weak window] in self?.liveCaptureContext(in: window) },
+            pinPolicy: { [weak self] name, size in
+                guard let self, !self.isLiveCapturePaused, !self.showingAccessExplanation,
+                    let live = self.configuration?.liveSession, live.enablesPins else { return nil }
+                return live.capture(name, size)
+            },
             capture: { [weak window] context in
                 guard let window else { return nil }
                 return ScreenCommentCapture.liveScreen(in: window, policy: context.policy)
@@ -263,12 +268,15 @@ public final class ScreenQAController: ObservableObject {
 
     private func liveCaptureContext(in window: UIWindow?) -> ScreenQALiveSession.CaptureContext? {
         guard let configuration, let live = configuration.liveSession, let window,
-            !placing, !capturing, candidate == nil, !showingReview, !showingExit
-        else { return nil }
+            !isLiveCapturePaused else { return nil }
         let size = window.bounds.size
         let policy = live.capture(configuration.screenName, size)
         guard policy != .exclude else { return nil }
         return .init(screenName: configuration.screenName, size: size, policy: policy)
+    }
+
+    private var isLiveCapturePaused: Bool {
+        placing || capturing || candidate != nil || showingReview || showingExit
     }
 
     /// Ends QA mode and every sheet, prompt and pin it had open.

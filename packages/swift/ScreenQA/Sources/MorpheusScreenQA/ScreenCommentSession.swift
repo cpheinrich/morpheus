@@ -139,6 +139,14 @@ public enum ScreenCommentTargetResolver {
         return (element, scroll, identified)
     }
 
+    static func livePinElementClass(in window: UIWindow, hitView: UIView, masks: [CGRect]) -> String? {
+        let (element, scroll, identified) = anchors(from: hitView, in: window)
+        let anchor = element ?? scroll ?? identified ?? hitView
+        let frame = anchor.convert(anchor.bounds, to: window).offsetBy(dx: -window.bounds.minX, dy: -window.bounds.minY)
+        guard !masks.contains(where: { $0.intersects(frame) }) else { return nil }
+        return String(describing: type(of: anchor))
+    }
+
     public static func capture(
         in window: UIWindow, point: CGPoint, hitView: UIView?, tab: String
     ) -> (ScreenCommentMetadata, ScreenCommentLiveTarget) {
