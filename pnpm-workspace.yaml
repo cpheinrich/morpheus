@@ -17,3 +17,4 @@ overrides:
   "@grpc/grpc-js@1.9.16": 1.13.6
   source-map-js@1.2.1: 1.2.2
   minimatch@10.2.6: 11.0.1
+  cross-spawn@7.0.6: 7.1.0
