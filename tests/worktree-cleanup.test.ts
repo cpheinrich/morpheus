@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanupTask, pruneStaleWorktrees } from "../src/pm/cleanup.js";
+import { cleanupTask, pruneStaleWorktrees, worktreeStatus } from "../src/pm/cleanup.js";
 import { worktrees } from "../src/cli/pm.js";
-import { bindTask, prepareTask } from "../src/session/tasks.js";
+import { bindTask, prepareTask, resumeTask } from "../src/session/tasks.js";
 import { sessionId } from "../src/session/policy.js";
 import { writeLease } from "../src/session/store.js";
 
@@ -57,6 +57,7 @@ async function generatedReceipt(worktree = target): Promise<void> {
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "morpheus-cleanup-test-"));
+  vi.stubEnv("MORPHEUS_WORKTREE_ROOT", join(dir, "task-roots"));
   root = join(dir, "repo");
   target = join(dir, "legacy-task-worktree");
   bare = join(dir, "remote.git");
@@ -96,6 +97,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   const listing = await git(root, "worktree", "list", "--porcelain");
   for (const path of listing.split("\n").filter(line => line.startsWith("worktree ")).map(line => line.slice(9))) {
     if (path === root) continue;
@@ -111,6 +113,22 @@ afterEach(async () => {
 });
 
 describe("completed task worktree cleanup", () => {
+  it("warns about legacy temp storage without moving or removing the checkout", async () => {
+    const lines = await worktreeStatus(root);
+    expect(lines.find(line => line.startsWith(`${target} [`))).toContain("system temp storage (OS may purge uncommitted work)");
+    expect(lines.find(line => line.startsWith(`${root} [`))).not.toContain("OS may purge");
+    expect(await readFile(join(target, "implementation.txt"), "utf8")).toBe("implemented\n");
+  });
+
+  it("cleans a merged remote claim recovered into the configured root", async () => {
+    await git(root, "worktree", "remove", target);
+    target = await resumeTask(root, id);
+    expect(dirname(dirname(target))).toBe(join(await realpath(dir), "task-roots"));
+    expect((await cleanupTask(root, join(root, "hq/product"), id)).path).toBe(target);
+    expect(await git(root, "ls-remote", "--heads", "origin", `refs/heads/${branch}`)).toBe("");
+    await expect(readFile(join(target, "implementation.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("removes a clean merged legacy checkout and both branch refs", async () => {
     const preview = await cleanupTask(root, join(root, "hq/product"), id, true);
     expect(preview).toMatchObject({ path: target, branch, pr: 42, dryRun: true });
@@ -269,10 +287,10 @@ describe("completed task worktree cleanup", () => {
     }
   });
 
-  it("removes an unclaimed prepared temp checkout only with its marker and trunk proof", async () => {
+  it("removes an unclaimed prepared checkout only with its marker and trunk proof", async () => {
     await cleanupTask(root, join(root, "hq/product"), id);
     const prepared = (await prepareTask(root, join(root, "hq/product"), id))!;
-    expect(prepared.startsWith(join(await realpath(tmpdir()), "morpheus-worktrees"))).toBe(true);
+    expect(dirname(dirname(prepared))).toBe(join(await realpath(dir), "task-roots"));
     expect((await cleanupTask(root, join(root, "hq/product"), id)).path).toBe(prepared);
     await expect(readFile(join(prepared, "implementation.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   });

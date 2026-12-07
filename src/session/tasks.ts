@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { listWorktrees, assertWorktreePolicy } from "./worktrees.js";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { checkoutIdentity, fetchTrunk, sessionGit as git, sessionKey } from "./start.js";
 import { findClaims } from "../pm/claim.js";
 import { ROADMAP_ID, roadmapIdFromBranch } from "../pm/id.js";
@@ -72,12 +72,20 @@ export async function unbindMissingTask(cwd: string, task: string, sessionId?: s
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
 
+/** A device-local override keeps checkout placement independent of repository content. */
+export function taskWorktreeRoot(): string {
+  const override = process.env["MORPHEUS_WORKTREE_ROOT"];
+  if (override === undefined) return join(homedir(), ".morpheus", "worktrees");
+  if (!isAbsolute(override)) throw new Error("MORPHEUS_WORKTREE_ROOT must be an absolute directory path.");
+  return resolve(override);
+}
+
 async function destination(root: string, task: string): Promise<string> {
   const { common } = await checkoutIdentity(root);
   // Keep task checkouts out of the operator's source directory. The common
   // Git directory keys paths so repositories with the same basename cannot
   // collide; Git still owns registration and cleanup.
-  const parent = join(tmpdir(), "morpheus-worktrees", `${basename(dirname(common))}-${sessionKey(common).slice(0, 12)}`);
+  const parent = join(taskWorktreeRoot(), `${basename(dirname(common))}-${sessionKey(common).slice(0, 12)}`);
   await mkdir(parent, { recursive: true });
   return mkdtemp(join(parent, `${task.toLowerCase()}-`));
 }
