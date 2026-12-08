@@ -1,0 +1,41 @@
+name: ScreenQASceneProbe
+options:
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  Morpheus:
+    path: ${MORPHEUS_SCREEN_QA_ROOT}
+targets:
+  ScreenQASceneProbe:
+    type: application
+    platform: iOS
+    sources: [Host.swift]
+    dependencies:
+      - package: Morpheus
+        product: MorpheusScreenQA
+    info:
+      path: Info.plist
+      properties:
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations: {}
+        UILaunchScreen: {}
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: org.morpheus.screenqa.scene-probe
+  ScreenQASceneTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [LauncherSceneTests.swift]
+    dependencies:
+      - target: ScreenQASceneProbe
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      PRODUCT_BUNDLE_IDENTIFIER: org.morpheus.screenqa.scene-tests
+schemes:
+  ScreenQASceneProbe:
+    build:
+      targets:
+        ScreenQASceneProbe: all
+        ScreenQASceneTests: [test]
+    test:
+      targets: [ScreenQASceneTests]
