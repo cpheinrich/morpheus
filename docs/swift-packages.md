@@ -117,6 +117,20 @@ identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfig
 accessory and a busy binding. The caller can use that binding to disable submission during dictation.
 Setting `isEditable` to false disables the field and hides the dictation accessory.
 
+### Idle Screen QA launcher
+
+Set `configuration.inactiveLauncherEdge = .leading` before passing the `ScreenQAConfiguration`
+to `ScreenQAHost` to leave the trailing side of a custom header available for host controls.
+`.leading` and `.trailing` follow the host's layout direction. The default `nil` keeps the
+launcher at the physical right edge.
+
+In a custom header, read `screenQAInactiveLauncherLeadingInset` and
+`screenQAInactiveLauncherTrailingInset` from the SwiftUI environment and apply them as
+directional padding inside the hardware safe area. Only the edge occupied by the idle launcher
+has a nonzero inset. Use `.screenQAReserveLauncherRow()` on content that needs a full row above
+it regardless of the launcher's edge. These host reservations persist while capture hides the
+launcher. The active toolbar has its own `screenQAActiveToolbarHeight` reservation.
+
 ### Live Screen QA
 
 Pass `liveSession: ScreenQALiveSessionConfiguration(...)` to `ScreenQAConfiguration` to offer a

@@ -4,6 +4,7 @@ import UIKit
 /// Observes the app window and keeps QA controls above sheets without taking key-window ownership.
 struct ScreenCommentGesture: UIViewRepresentable {
     let configuration: ScreenQAConfiguration
+    let layoutDirection: LayoutDirection
     var live: ScreenQALiveSession? = nil
     var showsLive = false
     var onStartLive: () -> Void = {}
@@ -137,7 +138,6 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 restoreModalInsets()
                 return
             }
-            let frame = ScreenCommentLauncher.frame(in: window.bounds, safeArea: window.safeAreaInsets)
             if headerWindow == nil {
                 let header = ScreenCommentHeaderWindow(windowScene: scene)
                 header.windowLevel = .normal + 1
@@ -158,7 +158,10 @@ struct ScreenCommentGesture: UIViewRepresentable {
             headerWindow?.showsQASheet = showsQASheet
             headerWindow?.isHidden = false
             updateLauncher(
-                frame: frame, scene: scene, configuration: configuration,
+                frame: ScreenCommentLauncher.frame(
+                    in: window.bounds, safeArea: window.safeAreaInsets,
+                    edge: configuration.configuration.inactiveLauncherEdge, direction: configuration.layoutDirection),
+                scene: scene, configuration: configuration,
                 visible: configuration.showsLauncher && !showsQASheet)
             if configuration.reservesHeaderSpace || configuration.showsLauncher {
                 refreshModalInsets()
