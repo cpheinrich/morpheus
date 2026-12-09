@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 /// Observes the app window and keeps QA controls above sheets without taking key-window ownership.
+/// The controls draw in their own windows: the app window, its presentations and their safe areas
+/// stay as the app laid them out.
 struct ScreenCommentGesture: UIViewRepresentable {
     let configuration: ScreenQAConfiguration
     var live: ScreenQALiveSession? = nil
@@ -9,7 +11,8 @@ struct ScreenCommentGesture: UIViewRepresentable {
     var onStartLive: () -> Void = {}
     let enabled: Bool
     let showsHeader: Bool
-    let reservesHeaderSpace: Bool
+    /// Keeps the overlay window, which hosts the editor, Review and exit prompt, while QA is active.
+    let keepsOverlay: Bool
     let showsLauncher: Bool
     let launcherEnabled: Bool
     @Binding var showingExit: Bool
@@ -64,22 +67,10 @@ struct ScreenCommentGesture: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        private final class WeakController {
-            weak var value: UIViewController?
-            let originalInsets: UIEdgeInsets
-
-            init(_ value: UIViewController) {
-                self.value = value
-                originalInsets = value.additionalSafeAreaInsets
-            }
-        }
-
         weak var window: UIWindow?
         var headerWindow: ScreenCommentHeaderWindow?
         private var launcherWindow: ScreenCommentHeaderWindow?
         var configuration: ScreenCommentGesture?
-        private var modalInsets: [ObjectIdentifier: WeakController] = [:]
-        private var modalRefreshTimer: Timer?
         private var keyboardObservers: [NSObjectProtocol] = []
         private lazy var livePress: UILongPressGestureRecognizer = {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(placeLivePin(_:)))
@@ -111,13 +102,10 @@ struct ScreenCommentGesture: UIViewRepresentable {
         func detach() {
             if let window { window.removeGestureRecognizer(livePress) }
             if let live = configuration?.live, live.window === window { live.window = nil }
-            restoreModalInsets()
             headerWindow?.isHidden = true
             headerWindow = nil
             launcherWindow?.isHidden = true
             launcherWindow = nil
-            modalRefreshTimer?.invalidate()
-            modalRefreshTimer = nil
             keyboardObservers.forEach(NotificationCenter.default.removeObserver)
             keyboardObservers = []
             QADeviceDiagnostics.keyboardFrame = nil
@@ -128,13 +116,10 @@ struct ScreenCommentGesture: UIViewRepresentable {
             configuration?.live?.window = window
             updateLivePress()
             guard let configuration, let window, let scene = window.windowScene,
-                configuration.showsLauncher || configuration.showsHeader || configuration.reservesHeaderSpace
+                configuration.showsLauncher || configuration.showsHeader || configuration.keepsOverlay
             else {
                 headerWindow?.isHidden = true
                 launcherWindow?.isHidden = true
-                modalRefreshTimer?.invalidate()
-                modalRefreshTimer = nil
-                restoreModalInsets()
                 return
             }
             let frame = ScreenCommentLauncher.frame(in: window.bounds, safeArea: window.safeAreaInsets)
@@ -160,18 +145,6 @@ struct ScreenCommentGesture: UIViewRepresentable {
             updateLauncher(
                 frame: frame, scene: scene, configuration: configuration,
                 visible: configuration.showsLauncher && !showsQASheet)
-            if configuration.reservesHeaderSpace || configuration.showsLauncher {
-                refreshModalInsets()
-                if modalRefreshTimer == nil {
-                    modalRefreshTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) {
-                        [weak self] _ in MainActor.assumeIsolated { self?.refreshModalInsets() }
-                    }
-                }
-            } else {
-                modalRefreshTimer?.invalidate()
-                modalRefreshTimer = nil
-                restoreModalInsets()
-            }
         }
 
         private func updateLivePress() {
@@ -244,36 +217,6 @@ struct ScreenCommentGesture: UIViewRepresentable {
             }
             launcherWindow?.launcherFrame = frame
             launcherWindow?.isHidden = !visible
-        }
-
-        private func refreshModalInsets() {
-            guard let configuration, configuration.reservesHeaderSpace || configuration.showsLauncher,
-                let root = window?.rootViewController
-            else { return }
-            // The inactive launcher also sits above sheets: keep their navigation actions below it.
-            let topInset =
-                configuration.reservesHeaderSpace
-                ? ScreenCommentToolbar.rowHeight : ScreenCommentLauncher.reservedRowHeight
-            var presented = root.presentedViewController
-            var activeIDs = Set<ObjectIdentifier>()
-            while let controller = presented {
-                let id = ObjectIdentifier(controller)
-                activeIDs.insert(id)
-                if modalInsets[id] == nil { modalInsets[id] = WeakController(controller) }
-                if let original = modalInsets[id]?.originalInsets {
-                    controller.additionalSafeAreaInsets.top = original.top + topInset
-                }
-                presented = controller.presentedViewController
-            }
-            for (id, stored) in modalInsets where !activeIDs.contains(id) {
-                stored.value?.additionalSafeAreaInsets = stored.originalInsets
-                modalInsets[id] = nil
-            }
-        }
-
-        private func restoreModalInsets() {
-            for stored in modalInsets.values { stored.value?.additionalSafeAreaInsets = stored.originalInsets }
-            modalInsets.removeAll()
         }
 
         private func overlay(configuration: ScreenCommentGesture) -> ScreenCommentOverlay {

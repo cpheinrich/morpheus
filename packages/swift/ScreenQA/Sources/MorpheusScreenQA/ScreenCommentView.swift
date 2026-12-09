@@ -236,7 +236,6 @@ struct ScreenCommentLauncher: View {
     static let diameter: CGFloat = 40
     /// Keep the tap target below the system status bar's touch region.
     static let trailingInset: CGFloat = 35
-    static let reservedRowHeight: CGFloat = 45
     let onToggle: () -> Void
 
     /// Start at the safe-area boundary: the highest position with a fully tappable target.

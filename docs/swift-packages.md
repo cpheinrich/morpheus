@@ -110,6 +110,16 @@ Declare `https://github.com/cpheinrich/morpheus` in the app's `Package.swift` or
 reference with a release version requirement. Link the selected library product to the app target,
 resolve dependencies with the app's toolchain, and commit the resulting `Package.resolved`.
 
+Screen QA draws its launcher and toolbar in scene-scoped overlay windows above the app and every
+sheet. It does not change the host's layout or a presented screen's safe area when QA becomes
+available, opens, closes, or hides its chrome for a capture, so pins land on the layout the tester
+sees. Touches outside the launcher, the active toolbar row, armed placement, and QA's own sheets
+and prompts reach the app. `screenQAActiveToolbarHeight` and
+`screenQAInactiveLauncherTrailingInset` stay 0 and `screenQAReserveLauncherRow` changes nothing.
+They are deprecated and kept so an app can bump its pin and remove them in its own reviewed change.
+If a control now sits under the launcher or toolbar, place the control in that app; do not reserve
+room for Screen QA again.
+
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
 Host-owned review screens can use `ScreenQAReviewNotes` with their own title, prompt, accessibility
