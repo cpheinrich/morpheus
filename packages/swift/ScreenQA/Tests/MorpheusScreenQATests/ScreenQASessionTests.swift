@@ -76,33 +76,68 @@ private func waitUntil(_ condition: () -> Bool) async throws {
 
 @MainActor
 struct ScreenQASessionTests {
+    @Test func batchReferenceRequiresAUUIDAndNormalizesItsFirstTwoGroups() {
+        #expect(ScreenCommentSession.batchReference(for: "1abc23ef-45de-6789-abcd-1234567890ef") == "QA-1ABC23EF-45DE")
+        #expect(ScreenCommentSession.batchReference(for: "1abc23ef-45de") == nil)
+        #expect(ScreenCommentSession.batchReference(for: "1abc23ef-45de-6789-abcd-1234567890eg") == nil)
+    }
+
+    @Test func emptySessionHasNoBatchReferenceBeforeOrAfterSend() async {
+        let uid = "screen-qa-empty-batch-\(UUID().uuidString)"
+        let session = makeSession()
+        session.useAccount(uid)
+        #expect(session.batchReference == nil)
+        await session.submit(currentUserID: uid, isAllowed: true) { _, _, _, _, _, _ in
+            Issue.record("An empty session has no report to send.")
+        }
+        #expect(session.batchReference == nil)
+        #expect(session.completedBatchReference == nil)
+    }
+
     @Test func batchNotesSurviveRelaunchAndStayFixedAcrossAPartialSend() async throws {
         let uid = "screen-qa-batch-notes-\(UUID().uuidString)"
         let original = makeSession()
         original.useAccount(uid)
         try addComments(2, to: original)
         original.updateNotes("  Keep the two screens consistent.  ")
+        let batch = original.sessionID
+        let reference = try #require(original.batchReference)
+        #expect(reference == "QA-\(batch.prefix(13))")
 
         let resumed = makeSession()
         resumed.useAccount(uid)
         defer { try? resumed.discard() }
         #expect(resumed.notes == "  Keep the two screens consistent.  ")
+        #expect(resumed.batchReference == reference)
         let ids = resumed.records.map(\.id)
         var sent: [String] = []
-        await resumed.submit(currentUserID: uid, isAllowed: true) { record, _, _, notes, _, _ in
+        await resumed.submit(currentUserID: uid, isAllowed: true) { record, _, sessionID, notes, _, _ in
+            #expect(sessionID == batch)
+            #expect(resumed.isUploading)
+            #expect(resumed.batchReference == reference)
             #expect(notes == "Keep the two screens consistent.")
             sent.append(record.id)
             if record.id == ids[1] { throw URLError(.timedOut) }
         }
+        #expect(resumed.batchReference == reference)
+        #expect(resumed.completedBatchReference == nil)
         #expect(!resumed.canEditNotes)
         resumed.updateNotes("A different note")
-        await resumed.submit(currentUserID: uid, isAllowed: true) { record, _, _, notes, _, _ in
+        await resumed.submit(currentUserID: uid, isAllowed: true) { record, _, sessionID, notes, _, _ in
+            #expect(sessionID == batch)
+            #expect(resumed.batchReference == reference)
             #expect(notes == "Keep the two screens consistent.")
             sent.append(record.id)
         }
         #expect(sent == [ids[0], ids[1], ids[1]])
         #expect(resumed.didComplete)
         #expect(resumed.notes.isEmpty)
+        #expect(resumed.sessionID != batch)
+        #expect(resumed.batchReference == nil)
+        #expect(resumed.completedBatchReference == reference)
+        resumed.useAccount(nil)
+        #expect(!resumed.didComplete)
+        #expect(resumed.completedBatchReference == nil)
     }
 
     @Test func withoutAReviewerNothingIsReviewedAndSendAllSendsEveryComment() async throws {
@@ -323,7 +358,8 @@ struct ScreenQASessionTests {
         let folder = Self.folder(for: uid)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let reportID = UUID().uuidString
-        let sessionID = UUID().uuidString
+        let sessionID = "5f2b70a4-7c9d-41ef-b234-567890abcdef"
+        let reference = "QA-5F2B70A4-7C9D"
         let manifest = """
             {"sessionID":"\(sessionID)","records":[{"id":"\(reportID)","kindRaw":"Bug report",
             "message":"Legacy synthetic comment","capturedAt":720000000,"uploaded":false,
@@ -345,6 +381,7 @@ struct ScreenQASessionTests {
         #expect(record.snapshot == nil)
         #expect(record.metadata.elementID == nil)
         #expect(session.sessionID == sessionID)
+        #expect(session.batchReference == reference)
         #expect(session.image(for: record) != nil)
 
         var sent: (String, String, [String: Any]?)?
@@ -353,6 +390,7 @@ struct ScreenQASessionTests {
         }
         #expect(sent?.0 == reportID)
         #expect(sent?.1 == sessionID)
+        #expect(session.completedBatchReference == reference)
         // The saved review still reaches the report, labelled for a host without a reviewer now.
         #expect(sent?.2?["handoff"] as? String == "Old handoff.")
         #expect(sent?.2?["transcript"] as? String == "Reviewer: Ok.")
@@ -421,20 +459,28 @@ struct ScreenQASessionTests {
             session.useAccount(uid)
             session.uploadStallTimeout = 0.3
             try addComments(1, to: session)
+            let oldBatch = session.sessionID
+            let oldReference = try #require(session.batchReference)
             let gate = SendGate()
             var sent = [String]()
-            let stalling: ScreenCommentSession.Sender = { record, _, _, _, _, _ in
+            let stalling: ScreenCommentSession.Sender = { record, _, sessionID, _, _, _ in
+                #expect(sessionID == oldBatch)
                 sent.append(record.id)
                 try await gate.wait()
             }
             await session.submit(currentUserID: uid, isAllowed: true, send: stalling)
             #expect(session.uploadError == ScreenCommentSessionError.uploadStalled(appName: "Sample App").localizedDescription)
+            #expect(session.batchReference == oldReference)
+            #expect(session.completedBatchReference == nil)
 
             let current = change == "discard" ? uid : "\(uid)-next"
             if change == "discard" { try session.discard() } else { session.useAccount(current) }
             #expect(session.sendingRecordID == nil)
+            #expect(session.batchReference == nil)
             try addComments(1, to: session)
             let fresh = try #require(session.records.first?.id)
+            let freshBatch = session.sessionID
+            let freshReference = "QA-\(freshBatch.prefix(13))"
 
             // The old send lands now; the new session's comment and state stay untouched.
             gate.open()
@@ -442,13 +488,19 @@ struct ScreenQASessionTests {
             #expect(session.records.map(\.id) == [fresh], "\(change)")
             #expect(session.records.map(\.uploaded) == [false], "\(change)")
             #expect(!session.didComplete, "\(change)")
+            #expect(session.batchReference == freshReference, "\(change)")
+            #expect(session.completedBatchReference == nil, "\(change)")
 
             // And the next Send sends it rather than joining the detached send.
-            await session.submit(currentUserID: current, isAllowed: true) { record, _, _, _, _, _ in
+            await session.submit(currentUserID: current, isAllowed: true) { record, _, sessionID, _, _, _ in
+                #expect(sessionID == freshBatch)
                 sent.append(record.id)
             }
             #expect(sent.last == fresh, "\(change)")
             #expect(session.didComplete, "\(change)")
+            #expect(session.completedBatchReference == freshReference, "\(change)")
+            try session.discard()
+            #expect(session.completedBatchReference == nil, "\(change)")
         }
     }
 
@@ -572,6 +624,7 @@ struct ScreenQASessionTests {
         try addComments(2, to: session)
         let ids = session.records.map(\.id)
         let batch = session.sessionID
+        let reference = "QA-\(batch.prefix(13))"
         var sent = [String]()
         var attempts = 0
         let send: ScreenCommentSession.Sender = { record, _, _, _, _, _ in sent.append(record.id) }
@@ -587,6 +640,8 @@ struct ScreenQASessionTests {
             currentUserID: uid, isAllowed: true, handoff: true, maximumHandoffMessageBytes: 12_000, queue: queue,
             send: send)
         #expect(!session.didComplete)
+        #expect(session.batchReference == reference)
+        #expect(session.completedBatchReference == nil)
         #expect(attempts == 1)
         #expect(session.handoffOption == true)
         // The batch is frozen while its handoff is pending.
@@ -596,11 +651,13 @@ struct ScreenQASessionTests {
 
         let relaunched = makeSession()
         relaunched.useAccount(uid)
+        #expect(relaunched.batchReference == reference)
         #expect(relaunched.handoffOption == true)
         #expect(relaunched.records.map(\.uploaded) == [true, true])
         await relaunched.submit(currentUserID: uid, isAllowed: true, queue: queue, send: send)
         #expect(relaunched.didComplete)
         #expect(relaunched.didQueueHandoff)
+        #expect(relaunched.completedBatchReference == reference)
         #expect(sent == ids)
         #expect(attempts == 2)
     }
