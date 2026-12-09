@@ -71,7 +71,7 @@
     "croner": "11.0.0",
     "jose": "^6.2.5",
     "js-tiktoken": "1.0.21",
-    "minimatch": "11.0.8",
+    "minimatch": "11.0.10",
     "minisearch": "^7.2.0",
     "modern-screenshot": "4.7.0",
     "serve-sim": "0.1.47",

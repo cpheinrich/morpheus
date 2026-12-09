@@ -2,17 +2,28 @@ import Combine
 import SwiftUI
 import UIKit
 
+private struct ScreenQAActiveToolbarHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 private struct ScreenQAInactiveLauncherTrailingInsetKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
 extension EnvironmentValues {
-    /// Full-screen controls that lay out against the hardware inset can add this row above themselves.
-    @Entry public var screenQAActiveToolbarHeight: CGFloat = 0
+    /// Screen QA no longer sets this, so it stays 0: the toolbar draws in its own window above the app.
+    @available(
+        *, deprecated, message: "Screen QA no longer reserves layout. Remove the reserved row; this stays 0."
+    )
+    public var screenQAActiveToolbarHeight: CGFloat {
+        get { self[ScreenQAActiveToolbarHeightKey.self] }
+        set { self[ScreenQAActiveToolbarHeightKey.self] = newValue }
+    }
 
-    /// Horizontal room for an inactive QA tile in a custom full-screen header. Consumers that
-    /// use this space can lay out against the hardware safe area rather than a modal's QA inset.
-    /// Keep the reservation during capture so hiding QA chrome does not move the underlying UI.
+    /// Screen QA no longer sets this, so it stays 0: the launcher draws in its own window above the app.
+    @available(
+        *, deprecated, message: "Screen QA no longer reserves layout. Remove the reserved inset; this stays 0."
+    )
     public var screenQAInactiveLauncherTrailingInset: CGFloat {
         get { self[ScreenQAInactiveLauncherTrailingInsetKey.self] }
         set { self[ScreenQAInactiveLauncherTrailingInsetKey.self] = newValue }
@@ -20,24 +31,10 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Reserves the launcher's row on screens whose headers cannot share its trailing slot.
+    /// No longer changes layout: QA controls draw above the app without moving it.
+    @available(*, deprecated, message: "Screen QA no longer reserves layout. Remove this modifier.")
     public func screenQAReserveLauncherRow(when needed: Bool = true, background: Color = .clear) -> some View {
-        modifier(ScreenQALauncherRow(needed: needed, background: background))
-    }
-}
-
-private struct ScreenQALauncherRow: ViewModifier {
-    @Environment(\.screenQAInactiveLauncherTrailingInset) private var launcherInset
-    let needed: Bool
-    let background: Color
-
-    func body(content: Content) -> some View {
-        let reservesRow = needed && launcherInset > 0
-        content
-            .padding(.top, reservesRow ? ScreenCommentLauncher.reservedRowHeight : 0)
-            .background {
-                if reservesRow { background.ignoresSafeArea(edges: .top) }
-            }
+        self
     }
 }
 
@@ -376,8 +373,9 @@ public final class ScreenQAController: ObservableObject {
     }
 }
 
-/// Hosts QA mode around the app's content: the header's reserved row, the launcher and header
-/// windows above every sheet, the editor and Review, and the account and availability lifecycle.
+/// Hosts QA mode around the app's content: the launcher and header windows above every sheet, the
+/// editor and Review, and the account and availability lifecycle. The app's content and its
+/// presentations keep their own layout and safe areas while QA opens, closes or captures.
 public struct ScreenQAHost<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var controller: ScreenQAController
@@ -394,8 +392,8 @@ public struct ScreenQAHost<Content: View>: View {
         self.content = content()
     }
 
-    private var reservesToolbarRow: Bool { session.isActive && configuration.canComment }
-    private var offersLauncher: Bool { configuration.showsLauncher && !reservesToolbarRow }
+    private var isCommenting: Bool { session.isActive && configuration.canComment }
+    private var offersLauncher: Bool { configuration.showsLauncher && !isCommenting }
     private var liveOwner: String? {
         guard configuration.isAvailable, configuration.liveSession?.isAvailable == true
         else { return nil }
@@ -409,17 +407,7 @@ public struct ScreenQAHost<Content: View>: View {
     public var body: some View {
         controller.configuration = configuration
         controller.liveSceneIsActive = scenePhase == .active
-        return VStack(spacing: 0) {
-            if reservesToolbarRow {
-                Color.clear.frame(height: ScreenCommentToolbar.rowHeight)
-            }
-            content
-        }
-        .environment(
-            \.screenQAInactiveLauncherTrailingInset,
-            offersLauncher
-                ? ScreenCommentLauncher.trailingInset + ScreenCommentLauncher.size : 0
-        )
+        return content
         .overlay(alignment: .bottom) {
             if controller.showingHint && session.isActive {
                 Label("Tap + for another comment", systemImage: "plus.circle.fill")
@@ -432,7 +420,6 @@ public struct ScreenQAHost<Content: View>: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .environment(\.screenQAActiveToolbarHeight, reservesToolbarRow ? ScreenCommentToolbar.rowHeight : 0)
         .background(gesture)
         .onAppear {
             session.useAccount(configuration.accountID)
@@ -529,8 +516,8 @@ public struct ScreenQAHost<Content: View>: View {
             enabled: canComment && !editing && !controller.showingExit,
             showsHeader: canComment && session.isActive && !controller.capturing && !editing
                 && !controller.showingExit,
-            // Capture hides the chrome without moving the app or its sheets beneath the pin.
-            reservesHeaderSpace: reservesToolbarRow,
+            // Keeps the editor, Review and exit prompt's window while capture hides the chrome.
+            keepsOverlay: isCommenting,
             showsLauncher: offersLauncher && !controller.capturing,
             launcherEnabled: !editing && !session.isUploading,
             showingExit: $controller.showingExit,

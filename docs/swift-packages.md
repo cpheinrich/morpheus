@@ -110,6 +110,19 @@ Declare `https://github.com/cpheinrich/morpheus` in the app's `Package.swift` or
 reference with a release version requirement. Link the selected library product to the app target,
 resolve dependencies with the app's toolchain, and commit the resulting `Package.resolved`.
 
+Screen QA floats its launcher and toolbar above the app and its sheets. They start in the lower
+part of the window, leaving top navigation accessible. Tap **Move** to switch between the lower
+and upper positions and uncover a host control or pin target. A docked software keyboard
+places both positions in the space above it. The scene keeps the selected position when the
+keyboard hides and when switching between the launcher and toolbar. Outside the QA controls,
+taps reach the app except when placement is armed or a QA sheet or prompt is open. When
+placement is armed, Move keeps it armed. Tap Cancel placement to use the host controls again.
+
+The host owns its layout and safe areas throughout the QA session. The deprecated
+`screenQAActiveToolbarHeight` and `screenQAInactiveLauncherTrailingInset` both return zero, and
+`screenQAReserveLauncherRow` returns the view unchanged. Apps that treat warnings as errors
+should remove these calls when adopting the release.
+
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
 
