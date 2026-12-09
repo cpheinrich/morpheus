@@ -43,33 +43,43 @@ struct ScreenQAHostLayoutTests {
         style: UIModalPresentationStyle
     ) async throws {
         let scene = try #require(Self.windowScene)
+        let priorKey = scene.windows.first(where: \.isKeyWindow)
         let fixture = HostFixture()
         let window = UIWindow(windowScene: scene)
         fixture.show(in: window)
-        defer { window.isHidden = true }
+        window.makeKey()
+        defer {
+            window.isHidden = true
+            priorKey?.makeKey()
+        }
         await fixture.settle(window)
 
         let presented = ProbeViewController()
         let original = UIEdgeInsets(top: 3, left: 0, bottom: 0, right: 0)
         presented.additionalSafeAreaInsets = original
-        presented.modalPresentationStyle = style
-        fixture.hosting.present(presented, animated: false)
+        let navigation = UINavigationController(rootViewController: presented)
+        navigation.modalPresentationStyle = style
+        if style == .pageSheet { navigation.sheetPresentationController?.detents = [.medium(), .large()] }
+        await withCheckedContinuation { continuation in
+            fixture.hosting.present(navigation, animated: false) { continuation.resume() }
+        }
         await fixture.settle(window)
         let content = try #require(fixture.content.current)
         let sheet = try #require(presented.probe.current)
         fixture.content.history = [content]
         presented.probe.history = [sheet]
+        let wasKey = window.isKeyWindow
 
         let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-        let launcher = ScreenCommentLauncher.frame(in: window.bounds, safeArea: window.safeAreaInsets)
-        func overlays() -> [ScreenCommentHeaderWindow] {
-            scene.windows.compactMap { $0 as? ScreenCommentHeaderWindow }.filter { !$0.isHidden }
-        }
-        func claims(_ point: CGPoint) -> Bool {
-            overlays().contains { $0.point(inside: $0.convert(point, from: window), with: nil) }
-        }
-        #expect(claims(CGPoint(x: launcher.midX, y: launcher.midY)))
-        #expect(!claims(center))
+        let route = HostTouchRoute(window: window, scene: scene)
+        let launcher = try #require(route.overlay(for: ScreenCommentLauncherOverlay.self))
+        let launcherCenter = window.convert(CGPoint(x: launcher.controlsFrame.midX, y: launcher.controlsFrame.midY), from: launcher)
+        let save = route.center(of: presented.save)
+        #expect(route.claims(launcherCenter))
+        #expect(!route.claims(center))
+        // The window probe checks QA pass-through. Native sheet controls also run through the
+        // simulator UI acceptance, which delivers taps through UIKit's presentation machinery.
+        try #require(!route.claims(save))
 
         for (name, step) in fixture.steps {
             step()
@@ -78,13 +88,134 @@ struct ScreenQAHostLayoutTests {
             #expect(presented.probe.history == [sheet], "\(name)")
             #expect(presented.additionalSafeAreaInsets == original, "\(name)")
             // Only armed placement takes ordinary touches; elsewhere they reach the app.
-            #expect(claims(center) == fixture.controller.placing, "\(name)")
+            #expect(route.claims(center) == fixture.controller.placing, "\(name)")
+            #expect(route.claims(save) == fixture.controller.placing, "\(name)")
+            #expect(window.isKeyWindow == wasKey, "\(name)")
         }
 
-        presented.dismiss(animated: false)
+        try #require(!route.claims(route.center(of: presented.done)))
+        await withCheckedContinuation { continuation in
+            navigation.dismiss(animated: false) { continuation.resume() }
+        }
+        await fixture.settle(window)
+        #expect(fixture.hosting.presentedViewController == nil)
         await fixture.unmount(window)
-        #expect(overlays().isEmpty)
+        #expect(route.overlays.isEmpty)
         #expect(presented.additionalSafeAreaInsets == original)
+    }
+
+    @Test(.enabled("Needs the test host's window scene for touch routing") {
+        await ScreenQAHostLayoutTests.windowScene != nil
+    })
+    func movingControlsUncoversAHostButtonAndKeepsPlacementArmed() async throws {
+        let scene = try #require(Self.windowScene)
+        let priorKey = scene.windows.first(where: \.isKeyWindow)
+        let fixture = HostFixture()
+        let window = UIWindow(windowScene: scene)
+        fixture.show(in: window)
+        window.makeKey()
+        defer {
+            window.isHidden = true
+            priorKey?.makeKey()
+        }
+        await fixture.settle(window)
+        let screen = ProbeViewController()
+        let navigation = UINavigationController(rootViewController: screen)
+        navigation.modalPresentationStyle = .overFullScreen
+        fixture.hosting.present(navigation, animated: false)
+        await fixture.settle(window)
+        let route = HostTouchRoute(window: window, scene: scene)
+        let lowerLauncher = try route.root(ScreenCommentLauncherOverlay.self)
+        #expect(!lowerLauncher.isUpper)
+        let sheetBaseline = try #require(screen.probe.current)
+        let hostBaseline = try #require(fixture.content.current)
+        screen.probe.history = [sheetBaseline]
+        fixture.content.history = [hostBaseline]
+        let launcherWindow = try #require(route.overlay(for: ScreenCommentLauncherOverlay.self))
+        let covered = window.convert(CGPoint(x: lowerLauncher.frame.midX, y: lowerLauncher.frame.midY), from: launcherWindow)
+        screen.addCoveredButton(at: screen.probe.convert(covered, from: window))
+
+        #expect(route.claims(covered))
+        lowerLauncher.onMove()
+        await fixture.settle(window)
+        let upperLauncher = try route.root(ScreenCommentLauncherOverlay.self)
+        #expect(upperLauncher.isUpper)
+        #expect(route.claims(window.convert(
+            CGPoint(x: upperLauncher.frame.midX, y: upperLauncher.frame.midY), from: launcherWindow)))
+        #expect(screen.coveredTaps == 0)
+        try route.tap(screen.covered, at: covered)
+        #expect(screen.coveredTaps == 1)
+
+        upperLauncher.onToggle()
+        await fixture.settle(window)
+        let armed = try route.root(ScreenCommentOverlay.self)
+        #expect(armed.isUpper && armed.isPlacing)
+        let save = route.center(of: screen.save)
+        armed.onMove()
+        await fixture.settle(window)
+        let movedWhileArmed = try route.root(ScreenCommentOverlay.self)
+        #expect(!movedWhileArmed.isUpper && movedWhileArmed.isPlacing)
+        #expect(route.claims(save))
+
+        movedWhileArmed.onCancelPlacement()
+        await fixture.settle(window)
+        #expect(route.claims(covered))
+        #expect(!route.claims(save))
+        let lowerToolbar = try route.root(ScreenCommentOverlay.self)
+        lowerToolbar.onMove()
+        await fixture.settle(window)
+        let upperToolbar = try route.root(ScreenCommentOverlay.self)
+        #expect(upperToolbar.isUpper && !upperToolbar.isPlacing)
+        let header = try #require(route.overlay(for: ScreenCommentOverlay.self))
+        #expect(route.claims(window.convert(
+            CGPoint(x: upperToolbar.frame.midX, y: upperToolbar.frame.midY), from: header)))
+        #expect(screen.coveredTaps == 1)
+        try route.tap(screen.covered, at: covered)
+        #expect(screen.coveredTaps == 2)
+        #expect(fixture.controller.session.records.isEmpty)
+        #expect(fixture.content.history == [hostBaseline])
+        #expect(screen.probe.history == [sheetBaseline])
+        #expect(window.isKeyWindow)
+
+        upperToolbar.onExit()
+        await fixture.settle(window)
+        let restoredLauncher = try route.root(ScreenCommentLauncherOverlay.self)
+        #expect(restoredLauncher.isUpper)
+        restoredLauncher.onMove()
+        await fixture.unmount(window)
+    }
+}
+
+private struct HostTouchRoute {
+    let window: UIWindow
+    let scene: UIWindowScene
+
+    var overlays: [ScreenCommentHeaderWindow] {
+        scene.windows.compactMap { $0 as? ScreenCommentHeaderWindow }.filter { !$0.isHidden }
+    }
+
+    func overlay<Root: View>(for _: Root.Type) -> ScreenCommentHeaderWindow? {
+        overlays.first { $0.rootViewController is UIHostingController<Root> }
+    }
+
+    func root<Root: View>(_ type: Root.Type) throws -> Root {
+        try #require((overlay(for: type)?.rootViewController as? UIHostingController<Root>)?.rootView)
+    }
+
+    func claims(_ point: CGPoint) -> Bool {
+        overlays.contains { $0.hitTest($0.convert(point, from: window), with: nil) != nil }
+    }
+
+    func center(of button: UIButton) -> CGPoint {
+        button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: window)
+    }
+
+    /// Probe the overlay and host windows at the same point before exercising the native action.
+    func tap(_ button: UIButton, at point: CGPoint) throws {
+        try #require(!claims(point))
+        let hit = try #require(window.hitTest(point, with: nil))
+        try #require(hit === button || hit.isDescendant(of: button))
+        button.sendActions(for: .touchUpInside)
     }
 }
 
@@ -119,10 +250,32 @@ final class LayoutProbeView: UIView {
 
 final class ProbeViewController: UIViewController {
     let probe = LayoutProbeView()
+    let save = UIButton(type: .system)
+    let done = UIButton(type: .system)
+    let covered = UIButton(type: .system)
+    private(set) var coveredTaps = 0
 
     override func loadView() {
         probe.backgroundColor = .white
         view = probe
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        save.setTitle("Save", for: .normal)
+        save.accessibilityIdentifier = "fixtureSheetSave"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: save)
+        done.setTitle("Done", for: .normal)
+        done.accessibilityIdentifier = "fixtureSheetDone"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: done)
+    }
+
+    func addCoveredButton(at center: CGPoint) {
+        covered.frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
+        covered.setTitle("Cell", for: .normal)
+        covered.accessibilityIdentifier = "fixtureCoveredCell"
+        covered.addAction(UIAction { [weak self] _ in self?.coveredTaps += 1 }, for: .touchUpInside)
+        probe.addSubview(covered)
     }
 }
 
