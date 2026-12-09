@@ -164,43 +164,49 @@ struct ScreenCommentToolbar: View {
     }
 
     private var reviewButton: some View {
-        Button(action: onReview) {
-            pill {
-                Text("Review \(session.records.count)")
-            }
+        let title = Text("Review \(session.records.count)")
+        let hasQuestion = session.hasUnansweredQuestion
+        return Button(action: onReview) {
+            pill(title, symbol: "text.bubble", textInset: hasQuestion ? 14 : 8)
             .overlay(alignment: .topTrailing) {
-                if session.hasUnansweredQuestion {
+                if hasQuestion {
                     Circle().fill(Color.orange).frame(width: 7, height: 7)
-                        .padding(4).allowsHitTesting(false)
+                        .padding(8).allowsHitTesting(false)
                 }
             }
         }
+        .accessibilityLabel(title)
+        .accessibilityValue(hasQuestion ? Text("Unanswered question") : Text(""))
         .accessibilityIdentifier("reviewScreenComments")
     }
 
     @ViewBuilder private var sessionButtons: some View {
         reviewButton
         Button(action: onSend) {
-            pill(foreground: theme.onPrimary, background: theme.primary) {
-                Text("Send All")
-            }
+            pill(Text("Send All"), symbol: "paperplane.fill", foreground: theme.onPrimary, background: theme.primary)
         }
         .disabled(session.records.isEmpty || session.isUploading)
         .opacity(session.records.isEmpty ? 0.55 : 1)
+        .accessibilityLabel("Send All")
         .accessibilityIdentifier("sendScreenCommentsFromHeader")
         Button(action: onExit) {
-            pill { Text("Exit") }
+            pill(Text("Exit"), symbol: "rectangle.portrait.and.arrow.right")
         }
         .disabled(session.isUploading)
+        .accessibilityLabel("Exit")
         .accessibilityIdentifier("closeScreenComments")
     }
 
-    private func pill<Label: View>(
+    private func pill(
+        _ title: Text, symbol: String, textInset: CGFloat = 8,
         foreground: Color = Color(uiColor: Self.pillForeground),
-        background: Color = Color(uiColor: Self.pillBackground),
-        @ViewBuilder label: () -> Label
+        background: Color = Color(uiColor: Self.pillBackground)
     ) -> some View {
-        label()
+        ViewThatFits {
+            title.fixedSize().padding(.horizontal, textInset)
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+        }
+            .padding(.vertical, 4)
             .frame(minWidth: ScreenCommentLauncher.size, maxWidth: .infinity)
             .frame(height: ScreenCommentLauncher.size)
             .foregroundStyle(foreground)
@@ -264,14 +270,16 @@ private struct ScreenCommentMoveButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 1) {
-                Image(systemName: isUpper ? "arrow.down" : "arrow.up")
-                    .font(.system(size: 12, weight: .semibold))
-                Text("Move")
-                    .font(.caption2.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+            let arrow = Image(systemName: isUpper ? "arrow.down" : "arrow.up")
+            ViewThatFits {
+                VStack(spacing: 1) {
+                    arrow.font(.system(size: 12, weight: .semibold))
+                    Text("Move").font(.caption2.weight(.semibold)).lineLimit(1)
+                }
+                .fixedSize()
+                arrow.font(.system(size: 16, weight: .semibold))
             }
+            .padding(4)
             .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
             .foregroundStyle(Color(uiColor: ScreenCommentToolbar.pillForeground))
             .background(Color(uiColor: ScreenCommentToolbar.pillBackground), in: Circle().inset(by: 2))
