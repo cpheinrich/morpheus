@@ -257,6 +257,7 @@ struct ScreenCommentToolbar: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 14).fill(theme.primary.opacity(0.14))
                 }
+                .padding(.vertical, 2)
         }
     }
 }

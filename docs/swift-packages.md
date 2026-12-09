@@ -128,8 +128,9 @@ ScreenQAHost(controller: screenQA, configuration: configuration) {
 When `showsLauncher` is true for a signed-in, eligible account, the row reserves a 44-point slot
 at its leading edge. The launcher stays in the slot through activation and exit. Tap it in
 active mode to leave QA using the same draft prompt as Exit. Ineligible accounts get the
-full tab row. The active toolbar sits 6 points above the row and is 46 points high at default
-size when it fits on one line. The toolbar wraps on narrow screens and uses symbols with
+full tab row. The toolbar layout sits 6 points above the row. At default size its visible
+background is 42 points high, with at least 44-point button hit areas. The toolbar wraps
+on narrow screens and uses symbols with
 accessible labels where text cannot fit.
 
 QA windows draw the controls separately from screenshots of the app window. On screens without
