@@ -7,45 +7,38 @@ import UIKit
 /// Pin targets, live anchors, the QA windows' touch handling, and screenshot encoding.
 @MainActor
 struct ScreenQATargetTests {
-    @Test func launcherStartsAtTheTopmostSafeTouchBoundary() {
-        let bounds = CGRect(x: 0, y: 0, width: 390, height: 844)
-        // The system owns the status row, so the launcher starts below its safe area.
-        #expect(
-            ScreenCommentLauncher.frame(
-                in: bounds, safeArea: UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0))
-                == CGRect(x: 311, y: 59, width: 44, height: 44))
-        // A taller inset moves the launcher down with the safe area.
-        #expect(
-            ScreenCommentLauncher.frame(
-                in: CGRect(x: 0, y: 0, width: 402, height: 874),
-                safeArea: UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0))
-                == CGRect(x: 323, y: 62, width: 44, height: 44))
-        // Landscape's side inset keeps it clear of the sensor housing; no inset at the top stays on screen.
-        #expect(
-            ScreenCommentLauncher.frame(
-                in: CGRect(x: 0, y: 0, width: 844, height: 390),
-                safeArea: UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59))
-                == CGRect(x: 706, y: 0, width: 44, height: 44))
+    @Test func controlPositionsShareTheSafeAreaQuarterPoints() {
+        let safeBounds = CGRect(x: 0, y: 59, width: 390, height: 751)
+        let lower = ScreenCommentControlLayout(in: safeBounds, showsLive: false, isUpper: false)
+        let upper = ScreenCommentControlLayout(in: safeBounds, showsLive: false, isUpper: true)
+        #expect(lower.toolbar == CGRect(x: 8, y: 596.25, width: 374, height: 52))
+        #expect(upper.toolbar == CGRect(x: 8, y: 220.75, width: 374, height: 52))
+        #expect(lower.launcher == CGRect(x: 290, y: 600.25, width: 92, height: 44))
+        #expect(upper.launcher == CGRect(x: 290, y: 224.75, width: 92, height: 44))
     }
 
-    @Test func idleOverlayPassesTouchesThroughExceptAtLauncher() {
+    @Test func compactLiveToolbarFitsAtBothPositions() {
+        let safeBounds = CGRect(x: 20, y: 0, width: 300, height: 210)
+        let lower = ScreenCommentControlLayout(in: safeBounds, showsLive: true, isUpper: false)
+        let upper = ScreenCommentControlLayout(in: safeBounds, showsLive: true, isUpper: true)
+        #expect(lower.wraps && upper.wraps)
+        #expect(lower.toolbar == CGRect(x: 28, y: 107.5, width: 284, height: 100))
+        #expect(upper.toolbar == CGRect(x: 28, y: 2.5, width: 284, height: 100))
+        #expect(!lower.toolbar.intersects(upper.toolbar))
+    }
+
+    @Test func overlayClaimsItsControlsAndAllowsExplicitFullWindowRouting() {
         let window = ScreenCommentHeaderWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.launcherFrame = CGRect(x: 318, y: 63, width: 44, height: 44)
-        #expect(window.point(inside: CGPoint(x: 340, y: 85), with: nil))
-        #expect(!window.point(inside: CGPoint(x: 200, y: 775), with: nil))
-        #expect(!window.point(inside: CGPoint(x: 100, y: 20), with: nil))
-        window.showsHeader = true
-        window.headerTopInset = 115
-        #expect(window.point(inside: CGPoint(x: 100, y: 20), with: nil))
-        #expect(!window.point(inside: CGPoint(x: 100, y: 400), with: nil))
-        window.isPlacing = true
-        #expect(window.point(inside: CGPoint(x: 100, y: 400), with: nil))
-        window.isPlacing = false
-        window.showingExit = true
-        #expect(window.point(inside: CGPoint(x: 100, y: 400), with: nil))
-        window.showingExit = false
-        window.showsQASheet = true
-        #expect(window.point(inside: CGPoint(x: 100, y: 400), with: nil))
+        window.controlsFrame = CGRect(x: 290, y: 600, width: 92, height: 44)
+        #expect(window.point(inside: CGPoint(x: 290, y: 600), with: nil))
+        #expect(!window.point(inside: CGPoint(x: 289, y: 600), with: nil))
+        let navigation = CGPoint(x: 100, y: 80)
+        #expect(!window.point(inside: navigation, with: nil))
+        window.capturesAllTouches = true
+        #expect(window.point(inside: navigation, with: nil))
+        #expect(!window.point(inside: CGPoint(x: -1, y: 80), with: nil))
+        window.capturesAllTouches = false
+        #expect(!window.point(inside: navigation, with: nil))
     }
 
     @Test func transientProbeDetachmentDoesNotLoseActiveWindow() {

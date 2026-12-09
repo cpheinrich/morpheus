@@ -2,6 +2,8 @@ import SwiftUI
 import UIKit
 
 /// Observes the app window and keeps QA controls above sheets without taking key-window ownership.
+/// The controls draw in their own windows: the app window, its presentations and their safe areas
+/// stay as the app laid them out.
 struct ScreenCommentGesture: UIViewRepresentable {
     let configuration: ScreenQAConfiguration
     var live: ScreenQALiveSession? = nil
@@ -9,7 +11,8 @@ struct ScreenCommentGesture: UIViewRepresentable {
     var onStartLive: () -> Void = {}
     let enabled: Bool
     let showsHeader: Bool
-    let reservesHeaderSpace: Bool
+    /// Keeps the overlay window, which hosts the editor, Review and exit prompt, while QA is active.
+    let keepsOverlay: Bool
     let showsLauncher: Bool
     let launcherEnabled: Bool
     @Binding var showingExit: Bool
@@ -64,23 +67,13 @@ struct ScreenCommentGesture: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        private final class WeakController {
-            weak var value: UIViewController?
-            let originalInsets: UIEdgeInsets
-
-            init(_ value: UIViewController) {
-                self.value = value
-                originalInsets = value.additionalSafeAreaInsets
-            }
-        }
-
+        private static let upperPositions = NSMapTable<UIWindowScene, NSNumber>.weakToStrongObjects()
         weak var window: UIWindow?
         var headerWindow: ScreenCommentHeaderWindow?
         private var launcherWindow: ScreenCommentHeaderWindow?
         var configuration: ScreenCommentGesture?
-        private var modalInsets: [ObjectIdentifier: WeakController] = [:]
-        private var modalRefreshTimer: Timer?
         private var keyboardObservers: [NSObjectProtocol] = []
+        private var keyboard: (frame: CGRect, screenBounds: CGRect)?
         private lazy var livePress: UILongPressGestureRecognizer = {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(placeLivePin(_:)))
             press.minimumPressDuration = 0.55
@@ -97,29 +90,35 @@ struct ScreenCommentGesture: UIViewRepresentable {
             for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
                 keyboardObservers.append(
                     NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
-                        notification in
-                        let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                        [weak self] notification in
                         MainActor.assumeIsolated {
-                            QADeviceDiagnostics.keyboardFrame =
-                                name == UIResponder.keyboardWillHideNotification ? nil : frame
+                            self?.updateKeyboard(notification)
                         }
                     })
             }
             updateHeader()
         }
 
+        private func updateKeyboard(_ notification: Notification) {
+            guard let screen = window?.windowScene?.screen else { return }
+            if let source = notification.object as? UIScreen, source !== screen { return }
+            let frame = notification.name == UIResponder.keyboardWillHideNotification
+                ? nil : notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            QADeviceDiagnostics.keyboardFrame = frame
+            keyboard = frame.map { ($0, screen.coordinateSpace.bounds) }
+            updateOverlay()
+        }
+
         func detach() {
             if let window { window.removeGestureRecognizer(livePress) }
             if let live = configuration?.live, live.window === window { live.window = nil }
-            restoreModalInsets()
             headerWindow?.isHidden = true
             headerWindow = nil
             launcherWindow?.isHidden = true
             launcherWindow = nil
-            modalRefreshTimer?.invalidate()
-            modalRefreshTimer = nil
             keyboardObservers.forEach(NotificationCenter.default.removeObserver)
             keyboardObservers = []
+            keyboard = nil
             QADeviceDiagnostics.keyboardFrame = nil
             window = nil
         }
@@ -127,51 +126,69 @@ struct ScreenCommentGesture: UIViewRepresentable {
         func updateHeader() {
             configuration?.live?.window = window
             updateLivePress()
+            updateOverlay()
+        }
+
+        private func updateOverlay() {
             guard let configuration, let window, let scene = window.windowScene,
-                configuration.showsLauncher || configuration.showsHeader || configuration.reservesHeaderSpace
+                configuration.showsLauncher || configuration.showsHeader || configuration.keepsOverlay
             else {
                 headerWindow?.isHidden = true
                 launcherWindow?.isHidden = true
-                modalRefreshTimer?.invalidate()
-                modalRefreshTimer = nil
-                restoreModalInsets()
                 return
             }
-            let frame = ScreenCommentLauncher.frame(in: window.bounds, safeArea: window.safeAreaInsets)
-            if headerWindow == nil {
-                let header = ScreenCommentHeaderWindow(windowScene: scene)
-                header.windowLevel = .normal + 1
-                header.backgroundColor = .clear
-                header.rootViewController = UIHostingController(rootView: overlay(configuration: configuration))
-                header.rootViewController?.view.backgroundColor = .clear
-                headerWindow = header
-            } else {
-                (headerWindow?.rootViewController as? UIHostingController<ScreenCommentOverlay>)?
-                    .rootView = overlay(configuration: configuration)
+            let header = makeHeader(in: scene)
+            let safeBounds = header.bounds.inset(by: header.safeAreaInsets)
+            let isUpper = Self.upperPositions.object(forKey: scene)?.boolValue ?? false
+            let layout = ScreenCommentControlLayout(
+                in: safeBounds, keyboardFrame: keyboardFrame(in: header, on: scene.screen),
+                showsLive: configuration.showsLive, isUpper: isUpper)
+            let onMove: () -> Void = { [weak self, weak scene] in
+                guard let self, let scene, self.window?.windowScene === scene else { return }
+                Self.upperPositions.setObject(NSNumber(value: !isUpper), forKey: scene)
+                self.updateOverlay()
             }
-            headerWindow?.isPlacing = configuration.enabled && configuration.isPlacing
-            headerWindow?.showsHeader = configuration.showsHeader
-            headerWindow?.headerTopInset = window.safeAreaInsets.top
-            headerWindow?.showingExit = configuration.showingExit
-            headerWindow?.showingAccessExplanation = configuration.showingAccessExplanation
-            let showsQASheet = configuration.candidate != nil || configuration.showingReview
-            headerWindow?.showsQASheet = showsQASheet
-            headerWindow?.isHidden = false
+            let root = overlay(configuration: configuration, layout: layout, isUpper: isUpper, onMove: onMove)
+            let showsModal = configuration.candidate != nil || configuration.showingReview
+                || configuration.showingExit || configuration.showingAccessExplanation
+            updateHeaderWindow(header, root: root, capturesAllTouches: root.isPlacing || showsModal)
             updateLauncher(
-                frame: frame, scene: scene, configuration: configuration,
-                visible: configuration.showsLauncher && !showsQASheet)
-            if configuration.reservesHeaderSpace || configuration.showsLauncher {
-                refreshModalInsets()
-                if modalRefreshTimer == nil {
-                    modalRefreshTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) {
-                        [weak self] _ in MainActor.assumeIsolated { self?.refreshModalInsets() }
-                    }
-                }
+                frame: header.convert(layout.launcher, to: launcherWindow ?? header),
+                scene: scene, configuration: configuration, isUpper: isUpper, onMove: onMove,
+                visible: configuration.showsLauncher && !showsModal)
+        }
+
+        private func keyboardFrame(in header: UIWindow, on screen: UIScreen) -> CGRect? {
+            let space = screen.coordinateSpace
+            // A rotation can lay out the window before UIKit reports the keyboard's new frame.
+            guard let keyboard, keyboard.screenBounds == space.bounds else { return nil }
+            return header.convert(keyboard.frame, from: space)
+        }
+
+        private func updateHeaderWindow(
+            _ header: ScreenCommentHeaderWindow, root: ScreenCommentOverlay, capturesAllTouches: Bool
+        ) {
+            header.controlsFrame = root.showsHeader ? root.frame : .null
+            header.capturesAllTouches = capturesAllTouches
+            if let hosting = header.rootViewController as? UIHostingController<ScreenCommentOverlay> {
+                hosting.rootView = root
             } else {
-                modalRefreshTimer?.invalidate()
-                modalRefreshTimer = nil
-                restoreModalInsets()
+                header.rootViewController = UIHostingController(rootView: root)
+                header.rootViewController?.view.backgroundColor = .clear
             }
+            header.isHidden = false
+        }
+
+        private func makeHeader(in scene: UIWindowScene) -> ScreenCommentHeaderWindow {
+            if let headerWindow { return headerWindow }
+            let header = ScreenCommentHeaderWindow(windowScene: scene)
+            header.windowLevel = .normal + 1
+            header.backgroundColor = .clear
+            header.geometryDidChange = { [weak self] in
+                Task { @MainActor [weak self] in self?.updateOverlay() }
+            }
+            headerWindow = header
+            return header
         }
 
         private func updateLivePress() {
@@ -222,14 +239,14 @@ struct ScreenCommentGesture: UIViewRepresentable {
         }
 
         private func updateLauncher(
-            frame: CGRect, scene: UIWindowScene, configuration: ScreenCommentGesture, visible: Bool
+            frame: CGRect, scene: UIWindowScene, configuration: ScreenCommentGesture, isUpper: Bool,
+            onMove: @escaping () -> Void, visible: Bool
         ) {
             let root = ScreenCommentLauncherOverlay(
                 theme: configuration.configuration.theme,
                 frame: frame,
-                enabled: configuration.launcherEnabled && !configuration.showingExit
-                    && !configuration.showingAccessExplanation,
-                onToggle: configuration.onToggle)
+                enabled: configuration.launcherEnabled, isUpper: isUpper,
+                onToggle: configuration.onToggle, onMove: onMove)
             if launcherWindow == nil {
                 let launcher = ScreenCommentHeaderWindow(windowScene: scene)
                 // Keep the tile above app presentations that can be annotated.
@@ -242,47 +259,20 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 (launcherWindow?.rootViewController as? UIHostingController<ScreenCommentLauncherOverlay>)?
                     .rootView = root
             }
-            launcherWindow?.launcherFrame = frame
+            launcherWindow?.controlsFrame = visible ? frame : .null
             launcherWindow?.isHidden = !visible
         }
 
-        private func refreshModalInsets() {
-            guard let configuration, configuration.reservesHeaderSpace || configuration.showsLauncher,
-                let root = window?.rootViewController
-            else { return }
-            // The inactive launcher also sits above sheets: keep their navigation actions below it.
-            let topInset =
-                configuration.reservesHeaderSpace
-                ? ScreenCommentToolbar.rowHeight : ScreenCommentLauncher.reservedRowHeight
-            var presented = root.presentedViewController
-            var activeIDs = Set<ObjectIdentifier>()
-            while let controller = presented {
-                let id = ObjectIdentifier(controller)
-                activeIDs.insert(id)
-                if modalInsets[id] == nil { modalInsets[id] = WeakController(controller) }
-                if let original = modalInsets[id]?.originalInsets {
-                    controller.additionalSafeAreaInsets.top = original.top + topInset
-                }
-                presented = controller.presentedViewController
-            }
-            for (id, stored) in modalInsets where !activeIDs.contains(id) {
-                stored.value?.additionalSafeAreaInsets = stored.originalInsets
-                modalInsets[id] = nil
-            }
-        }
-
-        private func restoreModalInsets() {
-            for stored in modalInsets.values { stored.value?.additionalSafeAreaInsets = stored.originalInsets }
-            modalInsets.removeAll()
-        }
-
-        private func overlay(configuration: ScreenCommentGesture) -> ScreenCommentOverlay {
+        private func overlay(
+            configuration: ScreenCommentGesture, layout: ScreenCommentControlLayout, isUpper: Bool,
+            onMove: @escaping () -> Void
+        ) -> ScreenCommentOverlay {
             return ScreenCommentOverlay(
                 configuration: configuration.configuration,
                 live: configuration.showsLive ? configuration.live : nil,
                 onStartLive: configuration.onStartLive,
                 session: configuration.session, tab: configuration.tab,
-                topInset: window?.safeAreaInsets.top ?? 0,
+                frame: layout.toolbar, wraps: layout.wraps, isUpper: isUpper, onMove: onMove,
                 showsHeader: configuration.showsHeader,
                 showingExit: configuration.$showingExit,
                 showingAccessExplanation: configuration.$showingAccessExplanation,
@@ -313,18 +303,64 @@ struct ScreenCommentGesture: UIViewRepresentable {
     }
 }
 
+struct ScreenCommentControlLayout {
+    let toolbar: CGRect
+    let launcher: CGRect
+    let wraps: Bool
+
+    init(in safeBounds: CGRect, keyboardFrame: CGRect? = nil, showsLive: Bool, isUpper: Bool) {
+        let trailing = safeBounds.maxX - 8
+        let width = max(0, min(420, safeBounds.width - 16))
+        wraps = ScreenCommentToolbar.wraps(width: width, showsLive: showsLive)
+        let height = ScreenCommentToolbar.height(wraps: wraps)
+        let available = Self.boundsAboveKeyboard(safeBounds, keyboardFrame: keyboardFrame)
+        // Prefer the quarter points. Clamp in short windows to fit the safe bounds and keep
+        // the two positions disjoint whenever the safe height fits two toolbars.
+        let distance = min(max(available.height / 4, height / 2), max(0, (available.height - height) / 2))
+        let centerY = available.midY + (isUpper ? -distance : distance)
+        toolbar = CGRect(x: trailing - width, y: centerY - height / 2, width: width, height: height)
+        let launcherWidth = ScreenCommentLauncherOverlay.width
+        let launcherHeight = ScreenCommentLauncher.size
+        launcher = CGRect(
+            x: trailing - launcherWidth, y: centerY - launcherHeight / 2,
+            width: launcherWidth, height: launcherHeight)
+    }
+
+    private static func boundsAboveKeyboard(_ safeBounds: CGRect, keyboardFrame: CGRect?) -> CGRect {
+        // Only a keyboard that overlaps the bottom edge removes a strip from the layout.
+        guard let keyboardFrame, keyboardFrame.maxY >= safeBounds.maxY else { return safeBounds }
+        let overlap = safeBounds.intersection(keyboardFrame)
+        guard !overlap.isEmpty, overlap.minY > safeBounds.minY else { return safeBounds }
+        return CGRect(x: safeBounds.minX, y: safeBounds.minY, width: safeBounds.width,
+                      height: overlap.minY - safeBounds.minY)
+    }
+}
+
 final class ScreenCommentHeaderWindow: UIWindow {
-    var isPlacing = false
-    var showsHeader = false
-    var showingExit = false
-    var showingAccessExplanation = false
-    var showsQASheet = false
-    var launcherFrame = CGRect.null
-    var headerTopInset: CGFloat = 0
+    var controlsFrame = CGRect.null
+    var capturesAllTouches = false
+    var geometryDidChange: (() -> Void)?
+    private var lastSafeBounds = CGRect.null
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        reportGeometryChange()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        reportGeometryChange()
+    }
+
+    private func reportGeometryChange() {
+        let safeBounds = bounds.inset(by: safeAreaInsets)
+        guard safeBounds != lastSafeBounds else { return }
+        lastSafeBounds = safeBounds
+        geometryDidChange?()
+    }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        (isPlacing || showingExit || showingAccessExplanation || showsQASheet || launcherFrame.contains(point)
-            || (showsHeader && point.y <= headerTopInset + ScreenCommentToolbar.rowHeight))
+        (capturesAllTouches || controlsFrame.contains(point))
             && super.point(inside: point, with: event)
     }
 }

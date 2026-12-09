@@ -56,8 +56,9 @@ private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFlo
     private func renderToolbar(theme: ScreenQATheme, scheme: ColorScheme) throws -> UIImage {
         let session = makeSession()
         let toolbar = ScreenCommentToolbar(
-            theme: theme, session: session, topInset: 0, isPlacing: false,
-            onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {}
+            theme: theme, session: session, isPlacing: false,
+            onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {},
+            wraps: false, isUpper: false, onMove: {}
         )
         .frame(width: 390)
         .environment(\.colorScheme, scheme)
@@ -77,8 +78,8 @@ private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFlo
         lightAccent.primary = Color(white: 0.8)
         let rendered = try #require(renderToolbar(theme: lightAccent, scheme: scheme).cgImage)
         let pills = [
-            ("Review", CGRect(x: 40, y: 38, width: 1, height: 1), CGRect(x: 66, y: 24, width: 120, height: 31)),
-            ("Exit", CGRect(x: 492, y: 38, width: 1, height: 1), CGRect(x: 532, y: 25, width: 72, height: 29)),
+            ("Review", CGRect(x: 42, y: 52, width: 1, height: 1), CGRect(x: 49, y: 36, width: 103, height: 32)),
+            ("Exit", CGRect(x: 429, y: 52, width: 1, height: 1), CGRect(x: 448, y: 36, width: 78, height: 32)),
         ]
         for (label, fillRect, textRect) in pills {
             let fill = try #require(renderedLuminance(in: fillRect, image: rendered).first)

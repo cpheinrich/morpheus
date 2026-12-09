@@ -91,8 +91,9 @@ import UIKit
     private func render(_ session: ScreenQALiveSession, name: String, width: CGFloat = 390) throws {
         let renderer = ImageRenderer(content: VStack(spacing: 0) {
             ScreenCommentToolbar(
-                theme: .standard, session: makeSession(), topInset: 0, isPlacing: false,
-                onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {}, live: session)
+                theme: .standard, session: makeSession(), isPlacing: false,
+                onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {}, live: session,
+                wraps: ScreenCommentToolbar.wraps(width: width, showsLive: true), isUpper: false, onMove: {})
             dashboard(count: 7, width: width)
         }.frame(width: width).environment(\.colorScheme, .light))
         renderer.scale = 2
