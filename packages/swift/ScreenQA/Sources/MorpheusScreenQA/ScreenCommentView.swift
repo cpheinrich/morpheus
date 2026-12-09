@@ -25,7 +25,7 @@ public enum ScreenCommentCapture {
             .filter { $0.activationState == .foregroundActive
                 || (includingInactive && $0.activationState == .foregroundInactive) }
             .flatMap(\.windows)
-            .filter { !($0 is ScreenCommentHeaderWindow) && !$0.isHidden && $0.windowLevel == .normal }
+            .filter { !($0 is ScreenCommentOverlayWindow) && !$0.isHidden && $0.windowLevel == .normal }
         return windows.first(where: \.isKeyWindow) ?? windows.first
     }
 
@@ -137,7 +137,7 @@ public enum ScreenCommentCapture {
 
 struct ScreenCommentToolbar: View {
     private static let spacing: CGFloat = 4
-    /// Review, Exit and Move use system colors to keep their contrast in both appearances.
+    /// Review and Exit use system colors to keep their contrast in both appearances.
     static let pillForeground = UIColor.label
     static let pillBackground = UIColor.systemBackground
     let theme: ScreenQATheme
@@ -151,23 +151,21 @@ struct ScreenCommentToolbar: View {
     var live: ScreenQALiveSession? = nil
     var onStartLive: () -> Void = {}
     let wraps: Bool
-    let isUpper: Bool
-    let onMove: () -> Void
 
     static func wraps(width: CGFloat, showsLive: Bool) -> Bool {
-        // The live call can add a 71-point status button and a separate 44-point mute button.
-        width < (showsLive ? 380 : 244)
+        // Leave room for a 71-point Live status button and a separate 44-point mute button.
+        width < (showsLive ? 320 : 204)
     }
 
     static func height(wraps: Bool) -> CGFloat {
-        wraps ? 2 * ScreenCommentLauncher.size + 3 * spacing : ScreenCommentLauncher.size + 2 * spacing
+        wraps ? 2 * ScreenCommentLauncher.size + spacing + 2 : ScreenCommentLauncher.size + 2
     }
 
     private var reviewButton: some View {
         let title = Text("Review \(session.records.count)")
         let hasQuestion = session.hasUnansweredQuestion
         return Button(action: onReview) {
-            pill(title, symbol: "text.bubble", textInset: hasQuestion ? 14 : 8)
+            pill(title, symbol: "text.bubble", textInset: hasQuestion ? 12 : 6)
             .overlay(alignment: .topTrailing) {
                 if hasQuestion {
                     Circle().fill(Color.orange).frame(width: 7, height: 7)
@@ -198,7 +196,7 @@ struct ScreenCommentToolbar: View {
     }
 
     private func pill(
-        _ title: Text, symbol: String, textInset: CGFloat = 8,
+        _ title: Text, symbol: String, textInset: CGFloat = 6,
         foreground: Color = Color(uiColor: Self.pillForeground),
         background: Color = Color(uiColor: Self.pillBackground)
     ) -> some View {
@@ -206,7 +204,6 @@ struct ScreenCommentToolbar: View {
             title.fixedSize().padding(.horizontal, textInset)
             Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
         }
-            .padding(.vertical, 4)
             .frame(minWidth: ScreenCommentLauncher.size, maxWidth: .infinity)
             .frame(height: ScreenCommentLauncher.size)
             .foregroundStyle(foreground)
@@ -222,7 +219,7 @@ struct ScreenCommentToolbar: View {
             Image(systemName: isPlacing ? "xmark" : "plus")
                 .font(.system(size: 16.5, weight: .heavy))
                 .foregroundStyle(.white)
-                .frame(width: ScreenCommentLauncher.diameter, height: ScreenCommentLauncher.diameter)
+                .frame(width: 34, height: 34)
                 .background(isPlacing ? theme.danger : theme.primary, in: Circle())
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())
@@ -231,7 +228,6 @@ struct ScreenCommentToolbar: View {
         .opacity(session.isUploading || session.handoffOption != nil ? 0.6 : 1)
         .accessibilityLabel(isPlacing ? "Cancel comment placement" : "Add comment")
         .accessibilityIdentifier(isPlacing ? "cancelScreenCommentPlacement" : "addScreenComment")
-        ScreenCommentMoveButton(isUpper: isUpper, action: onMove)
     }
 
     var body: some View {
@@ -252,7 +248,8 @@ struct ScreenCommentToolbar: View {
         .font(.caption.weight(.semibold))
         .lineLimit(1)
         .minimumScaleFactor(0.65)
-        .padding(Self.spacing)
+        .padding(.horizontal, Self.spacing)
+        .padding(.vertical, 1)
         .frame(maxWidth: .infinity)
         .frame(height: Self.height(wraps: wraps))
         .background {
@@ -264,90 +261,61 @@ struct ScreenCommentToolbar: View {
     }
 }
 
-private struct ScreenCommentMoveButton: View {
-    let isUpper: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            let arrow = Image(systemName: isUpper ? "arrow.down" : "arrow.up")
-            ViewThatFits {
-                VStack(spacing: 1) {
-                    arrow.font(.system(size: 12, weight: .semibold))
-                    Text("Move").font(.caption2.weight(.semibold)).lineLimit(1)
-                }
-                .fixedSize()
-                arrow.font(.system(size: 16, weight: .semibold))
-            }
-            .padding(4)
-            .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
-            .foregroundStyle(Color(uiColor: ScreenCommentToolbar.pillForeground))
-            .background(Color(uiColor: ScreenCommentToolbar.pillBackground), in: Circle().inset(by: 2))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isUpper ? "Move QA controls down" : "Move QA controls up")
-        .accessibilityIdentifier("moveScreenQAControls")
-    }
-}
-
 struct ScreenCommentLauncher: View {
     let theme: ScreenQATheme
     /// The tap target; the visible circle is `diameter` inside it.
     static let size: CGFloat = 44
     static let diameter: CGFloat = 40
+    let isActive: Bool
     let onToggle: () -> Void
 
     var body: some View {
         Button(action: onToggle) {
-            Image(systemName: "text.bubble")
+            Image(systemName: isActive ? "text.bubble.fill" : "text.bubble")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(theme.primary)
+                .foregroundStyle(isActive ? theme.onPrimary : theme.primary)
                 .frame(width: Self.diameter, height: Self.diameter)
-                .background(theme.primary.opacity(0.06), in: Circle())
-                .modifier(LauncherGlass(shape: Circle()))
+                .modifier(LauncherBackground(theme: theme, isActive: isActive))
                 .overlay { Circle().strokeBorder(theme.primary.opacity(0.24), lineWidth: 1) }
                 .frame(width: Self.size, height: Self.size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Start QA mode")
+        .accessibilityLabel(isActive ? "Exit QA mode" : "Start QA mode")
         .accessibilityIdentifier("screenCommentLauncher")
     }
 
-    private struct LauncherGlass: ViewModifier {
-        let shape: Circle
+    private struct LauncherBackground: ViewModifier {
+        let theme: ScreenQATheme
+        let isActive: Bool
+
         @ViewBuilder func body(content: Content) -> some View {
-            if #available(iOS 26.0, *) {
-                content.glassEffect(.regular, in: shape)
+            if isActive {
+                content.background(theme.primary, in: Circle())
+            } else if #available(iOS 26.0, *) {
+                content.glassEffect(.regular.tint(theme.primary.opacity(0.06)), in: Circle())
             } else {
-                content.background(.thinMaterial, in: shape)
+                content.background(.thinMaterial, in: Circle())
             }
         }
     }
 }
 
 struct ScreenCommentLauncherOverlay: View {
-    static let width = 2 * ScreenCommentLauncher.size + 4
     let theme: ScreenQATheme
     let frame: CGRect
     let enabled: Bool
-    let isUpper: Bool
+    let isActive: Bool
     let onToggle: () -> Void
-    let onMove: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
-            ScreenCommentLauncher(theme: theme, onToggle: onToggle)
-                .disabled(!enabled)
-                .opacity(enabled ? 1 : 0.6)
-            ScreenCommentMoveButton(isUpper: isUpper, action: onMove)
-        }
-        .frame(width: frame.width, height: frame.height)
-        .position(x: frame.midX, y: frame.midY)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea()
-        .preferredColorScheme(theme.colorScheme)
+        ScreenCommentLauncher(theme: theme, isActive: isActive, onToggle: onToggle)
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.6)
+            .position(x: frame.midX, y: frame.midY)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea()
+            .preferredColorScheme(theme.colorScheme)
     }
 }
 
@@ -356,20 +324,16 @@ struct ScreenCommentOverlay: View {
     var live: ScreenQALiveSession? = nil
     var onStartLive: () -> Void = {}
     @ObservedObject var session: ScreenCommentSession
-    let tab: String
     let frame: CGRect
     let wraps: Bool
-    let isUpper: Bool
-    let onMove: () -> Void
-    let showsHeader: Bool
+    let showsHint: Bool
+    let showsToolbar: Bool
     @Binding var showingExit: Bool
-    @Binding var showingAccessExplanation: Bool
     @Binding var candidate: ScreenCommentCandidate?
     @Binding var showingReview: Bool
     let onSave: (ScreenCommentCandidate, String) throws -> Void
     let onEditorDismissed: () -> Void
     let isPlacing: Bool
-    let onToggle: () -> Void
     let onKeepDrafts: () -> Void
     let onDiscardDrafts: () -> Void
     let onAdd: () -> Void
@@ -391,13 +355,25 @@ struct ScreenCommentOverlay: View {
                     .accessibilityIdentifier("screenCommentPlacementSurface")
                     .gesture(SpatialTapGesture().onEnded { value in onPlace(value.location) })
             }
-            if showsHeader {
+            if showsToolbar {
                 ScreenCommentToolbar(
                     theme: configuration.theme, session: session, isPlacing: isPlacing,
                     onAdd: onAdd, onCancelPlacement: onCancelPlacement,
                     onReview: onReview, onSend: onSend, onExit: onExit, live: live, onStartLive: onStartLive,
-                    wraps: wraps, isUpper: isUpper, onMove: onMove)
+                    wraps: wraps)
                     .frame(width: frame.width, height: frame.height)
+                    .overlay(alignment: .top) {
+                        if showsHint {
+                            Label("Tap + for another comment", systemImage: "plus.circle.fill")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .foregroundStyle(.white)
+                                .background(.black.opacity(0.84), in: Capsule())
+                                .alignmentGuide(.top) { $0[.bottom] + 6 }
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .position(x: frame.midX, y: frame.midY)
             }
         }
@@ -424,11 +400,6 @@ struct ScreenCommentOverlay: View {
             Button("Continue commenting", role: .cancel) {}
         } message: {
             Text("Your unsent comments and screenshots are saved on this device.")
-        }
-        .alert("Screen comments", isPresented: $showingAccessExplanation) {
-            Button("OK") {}
-        } message: {
-            Text(configuration.accessExplanation)
         }
     }
 }
@@ -673,7 +644,7 @@ struct ScreenCommentReview: View {
                     if session.records.isEmpty {
                         ContentUnavailableView(
                             "No screen comments yet", systemImage: "text.bubble",
-                            description: Text("Tap + in the QA header, then tap a spot to add a comment.")
+                            description: Text("Tap + in the QA toolbar, then tap a spot to add a comment.")
                         )
                     }
                     if !session.records.isEmpty { summary }

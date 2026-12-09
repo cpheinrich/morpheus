@@ -11,6 +11,11 @@ private struct ScreenQAInactiveLauncherTrailingInsetKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    fileprivate var screenQAHasLauncherSlot: Bool {
+        get { self[ScreenQALauncherSlotKey.self] }
+        set { self[ScreenQALauncherSlotKey.self] = newValue }
+    }
+
     /// Screen QA no longer sets this, so it stays 0: the toolbar draws in its own window above the app.
     @available(
         *, deprecated, message: "Screen QA no longer reserves layout. Remove the reserved row; this stays 0."
@@ -30,11 +35,66 @@ extension EnvironmentValues {
     }
 }
 
+private struct ScreenQALauncherSlotKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct ScreenQABottomNavigationKey: PreferenceKey {
+    static let defaultValue: ScreenQABottomNavigationFrames? = nil
+
+    static func reduce(value: inout ScreenQABottomNavigationFrames?, nextValue: () -> ScreenQABottomNavigationFrames?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+struct ScreenQABottomNavigationFrames: Equatable {
+    let row: CGRect
+    let launcher: CGRect
+}
+
 extension View {
-    /// No longer changes layout: QA controls draw above the app without moving it.
-    @available(*, deprecated, message: "Screen QA no longer reserves layout. Remove this modifier.")
+    /// Apply to the bottom tab row inside a `ScreenQAHost`, before any full-width background.
+    /// Eligible accounts get a leading launcher slot while the tabs use the remaining width.
+    public func screenQABottomNavigation() -> some View {
+        modifier(ScreenQABottomNavigation())
+    }
+
+    /// Compatibility for apps that previously reserved a separate launcher row.
+    @available(*, deprecated, message: "Apply screenQABottomNavigation() to the app's bottom tab row.")
     public func screenQAReserveLauncherRow(when needed: Bool = true, background: Color = .clear) -> some View {
         self
+    }
+}
+
+private struct ScreenQABottomNavigation: ViewModifier {
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.screenQAHasLauncherSlot) private var hasLauncherSlot
+
+    func body(content: Content) -> some View {
+        if hasLauncherSlot {
+            HStack(spacing: 6) {
+                Color.clear
+                    .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                content
+                    .frame(maxWidth: .infinity)
+            }
+            .background {
+                GeometryReader { proxy in
+                    let row = proxy.frame(in: .global)
+                    let size = ScreenCommentLauncher.size
+                    let x = layoutDirection == .leftToRight ? row.minX : row.maxX - size
+                    Color.clear.preference(
+                        key: ScreenQABottomNavigationKey.self,
+                        value: ScreenQABottomNavigationFrames(
+                            row: row, launcher: CGRect(x: x, y: row.midY - size / 2, width: size, height: size)))
+                }
+                .allowsHitTesting(false)
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -137,12 +197,11 @@ public struct ScreenQAConfiguration {
     public var isAvailable: Bool
     /// Whether the app is in the foreground. Pins and automatic reviews need it.
     public var isForeground: Bool
-    /// Whether the launcher shows. It may show to people who cannot comment; they get the
-    /// access explanation instead.
+    /// Whether to offer the launcher to an eligible account.
     public var showsLauncher: Bool
     /// The current screen or tab name that prefixes each pin's screen identity.
     public var screenName: String
-    /// Why the launcher does nothing for an account without access.
+    /// Kept for source compatibility with configurations that supplied access prompt text.
     public var accessExplanation: String
     /// The transport: stores one comment as a report, idempotently on its stable id.
     public var send: ScreenCommentSession.Sender
@@ -161,7 +220,7 @@ public struct ScreenQAConfiguration {
 
     public init(
         appName: String, theme: ScreenQATheme = .standard, accountID: String?, isAvailable: Bool,
-        isForeground: Bool, showsLauncher: Bool, screenName: String, accessExplanation: String,
+        isForeground: Bool, showsLauncher: Bool, screenName: String, accessExplanation: String = "",
         send: @escaping ScreenCommentSession.Sender, snapshot: ((ScreenQAPinContext) -> QASnapshot?)? = nil,
         dictation: Dictation? = nil, decorateSheet: @escaping (AnyView) -> AnyView = { $0 },
         handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true,
@@ -214,7 +273,6 @@ public final class ScreenQAController: ObservableObject {
     @Published var error: String?
     @Published var showingHint = false
     @Published var showingExit = false
-    @Published var showingAccessExplanation = false
     /// The latest configuration the host rendered, read again after the capture delay.
     var configuration: ScreenQAConfiguration?
     var liveSceneIsActive = false
@@ -245,7 +303,7 @@ public final class ScreenQAController: ObservableObject {
             },
             context: { [weak self, weak window] in self?.liveCaptureContext(in: window) },
             pinPolicy: { [weak self] name, size in
-                guard let self, !self.isLiveCapturePaused, !self.showingAccessExplanation,
+                guard let self, !self.isLiveCapturePaused,
                     let live = self.configuration?.liveSession, live.enablesPins else { return nil }
                 return live.capture(name, size)
             },
@@ -281,7 +339,6 @@ public final class ScreenQAController: ObservableObject {
         live.stop()
         session.close()
         showingExit = false
-        showingAccessExplanation = false
         placing = false
         candidate = nil
         showingReview = false
@@ -292,8 +349,6 @@ public final class ScreenQAController: ObservableObject {
             requestExit()
         } else if canComment {
             begin()
-        } else {
-            showingAccessExplanation = true
         }
     }
 
@@ -373,11 +428,12 @@ public final class ScreenQAController: ObservableObject {
     }
 }
 
-/// Hosts QA mode around the app's content: the launcher and header windows above every sheet, the
+/// Hosts QA mode around the app's content: the launcher and toolbar windows above every sheet, the
 /// editor and Review, and the account and availability lifecycle. The app's content and its
 /// presentations keep their own layout and safe areas while QA opens, closes or captures.
 public struct ScreenQAHost<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
+    @State private var bottomNavigation: ScreenQABottomNavigationFrames?
     @ObservedObject private var controller: ScreenQAController
     @ObservedObject private var session: ScreenCommentSession
     private let configuration: ScreenQAConfiguration
@@ -393,7 +449,9 @@ public struct ScreenQAHost<Content: View>: View {
     }
 
     private var isCommenting: Bool { session.isActive && configuration.canComment }
-    private var offersLauncher: Bool { configuration.showsLauncher && !isCommenting }
+    private var offersLauncher: Bool {
+        configuration.showsLauncher && configuration.isAvailable && configuration.accountID != nil
+    }
     private var liveOwner: String? {
         guard configuration.isAvailable, configuration.liveSession?.isAvailable == true
         else { return nil }
@@ -408,18 +466,8 @@ public struct ScreenQAHost<Content: View>: View {
         controller.configuration = configuration
         controller.liveSceneIsActive = scenePhase == .active
         return content
-        .overlay(alignment: .bottom) {
-            if controller.showingHint && session.isActive {
-                Label("Tap + for another comment", systemImage: "plus.circle.fill")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 13)
-                    .foregroundStyle(.white)
-                    .background(.black.opacity(0.84), in: Capsule())
-                    .padding(.bottom, 86)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
+        .environment(\.screenQAHasLauncherSlot, offersLauncher)
+        .onPreferenceChange(ScreenQABottomNavigationKey.self) { bottomNavigation = $0 }
         .background(gesture)
         .onAppear {
             session.useAccount(configuration.accountID)
@@ -504,14 +552,15 @@ public struct ScreenQAHost<Content: View>: View {
             showsLive: showsLive,
             onStartLive: controller.startLive,
             enabled: canComment && !editing && !controller.showingExit,
-            showsHeader: canComment && session.isActive && !controller.capturing && !editing
+            showsToolbar: canComment && session.isActive && !controller.capturing && !editing
                 && !controller.showingExit,
             // Keeps the editor, Review and exit prompt's window while capture hides the chrome.
             keepsOverlay: isCommenting,
             showsLauncher: offersLauncher && !controller.capturing,
-            launcherEnabled: !editing && !session.isUploading,
+            launcherEnabled: canComment && !session.isUploading,
+            bottomNavigation: bottomNavigation,
+            showsHint: controller.showingHint,
             showingExit: $controller.showingExit,
-            showingAccessExplanation: $controller.showingAccessExplanation,
             candidate: $controller.candidate,
             showingReview: $controller.showingReview,
             onSave: { [session] candidate, message in
@@ -521,7 +570,6 @@ public struct ScreenQAHost<Content: View>: View {
             onEditorDismissed: { [controller, session] in if session.isActive { controller.showHint() } },
             isPlacing: controller.placing,
             session: session,
-            tab: configuration.screenName,
             onToggle: controller.toggle,
             onKeepDrafts: { [controller, session] in
                 controller.live.stop()

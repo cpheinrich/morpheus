@@ -58,7 +58,7 @@ private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFlo
         let toolbar = ScreenCommentToolbar(
             theme: theme, session: session, isPlacing: false,
             onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {},
-            wraps: false, isUpper: false, onMove: {}
+            wraps: false
         )
         .frame(width: 390)
         .environment(\.colorScheme, scheme)
@@ -70,6 +70,7 @@ private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFlo
     @Test(arguments: [ColorScheme.light, .dark])
     func rendersToolbarInEachAppearance(scheme: ColorScheme) throws {
         let image = try renderToolbar(theme: .standard, scheme: scheme)
+        #expect(image.size == CGSize(width: 390, height: 46))
         let name = "ScreenCommentToolbar-\(scheme == .dark ? "dark" : "light").png"
         Attachment.record(try #require(image.pngData()), named: name)
 
@@ -78,8 +79,8 @@ private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFlo
         lightAccent.primary = Color(white: 0.8)
         let rendered = try #require(renderToolbar(theme: lightAccent, scheme: scheme).cgImage)
         let pills = [
-            ("Review", CGRect(x: 42, y: 52, width: 1, height: 1), CGRect(x: 49, y: 36, width: 103, height: 32)),
-            ("Exit", CGRect(x: 429, y: 52, width: 1, height: 1), CGRect(x: 448, y: 36, width: 78, height: 32)),
+            ("Review", CGRect(x: 42, y: 46, width: 1, height: 1), CGRect(x: 54, y: 32, width: 125, height: 28)),
+            ("Exit", CGRect(x: 500, y: 46, width: 1, height: 1), CGRect(x: 536, y: 32, width: 64, height: 28)),
         ]
         for (label, fillRect, textRect) in pills {
             let fill = try #require(renderedLuminance(in: fillRect, image: rendered).first)

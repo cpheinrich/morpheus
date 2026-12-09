@@ -15,19 +15,42 @@ struct ScreenQAHostLayoutTests {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     }
 
-    @Test func bothControlPositionsFitAboveAPartiallyOverlappingDockedKeyboard() {
+    @Test func compactToolbarAndLauncherAlignWithTheActualNavigationRow() {
         let safeBounds = CGRect(x: 20, y: 60, width: 390, height: 720)
-        let keyboard = CGRect(x: 200, y: 540, width: 280, height: 300)
-        let upper = ScreenCommentControlLayout(
-            in: safeBounds, keyboardFrame: keyboard, showsLive: true, isUpper: true)
-        let lower = ScreenCommentControlLayout(
-            in: safeBounds, keyboardFrame: keyboard, showsLive: true, isUpper: false)
+        let row = CGRect(x: 36, y: 702, width: 345, height: 72)
+        let slot = CGRect(x: 36, y: 716, width: 44, height: 44)
+        let layout = ScreenCommentControlLayout(
+            in: safeBounds, showsLive: true, navigation: .init(row: row, launcher: slot))
 
-        #expect(upper.toolbar == CGRect(x: 28, y: 130, width: 374, height: 100))
-        #expect(lower.toolbar == CGRect(x: 28, y: 370, width: 374, height: 100))
-        #expect(upper.launcher == CGRect(x: 310, y: 158, width: 92, height: 44))
-        #expect(lower.launcher == CGRect(x: 310, y: 398, width: 92, height: 44))
-        #expect(upper.wraps && lower.wraps)
+        #expect(!layout.wraps)
+        #expect(layout.launcher == slot)
+        #expect(layout.toolbar == CGRect(x: 28, y: 650, width: 374, height: 46))
+        #expect(row.minY - layout.toolbar.maxY == 6)
+    }
+
+    @Test func dockedKeyboardSupersedesAnOccludedNavigationRow() {
+        let safeBounds = CGRect(x: 20, y: 60, width: 300, height: 720)
+        let keyboard = CGRect(x: 200, y: 540, width: 280, height: 300)
+        let row = CGRect(x: 20, y: 720, width: 300, height: 60)
+        let slot = CGRect(x: 20, y: 728, width: 44, height: 44)
+        let layout = ScreenCommentControlLayout(
+            in: safeBounds, keyboardFrame: keyboard, showsLive: true, navigation: .init(row: row, launcher: slot))
+
+        #expect(layout.wraps)
+        #expect(layout.toolbar == CGRect(x: 28, y: 390, width: 284, height: 94))
+        #expect(layout.launcher == CGRect(x: 28, y: 490, width: 44, height: 44))
+    }
+
+    @Test func navigationRowAboveKeyboardKeepsItsRealSlot() {
+        let safeBounds = CGRect(x: 0, y: 60, width: 390, height: 720)
+        let keyboard = CGRect(x: 0, y: 540, width: 390, height: 300)
+        let row = CGRect(x: 12, y: 484, width: 366, height: 56)
+        let slot = CGRect(x: 12, y: 490, width: 44, height: 44)
+        let layout = ScreenCommentControlLayout(
+            in: safeBounds, keyboardFrame: keyboard, showsLive: false, navigation: .init(row: row, launcher: slot))
+
+        #expect(layout.launcher == slot)
+        #expect(layout.toolbar == CGRect(x: 8, y: 432, width: 374, height: 46))
     }
 
     @Test(arguments: [
@@ -36,13 +59,12 @@ struct ScreenQAHostLayoutTests {
         CGRect(x: 100, y: 540, width: 280, height: 239), // Floating.
         CGRect(x: 20, y: 60, width: 390, height: 720), // No usable space above it.
     ])
-    func framesStayAtTheirUsualPositionWithoutUsableDockedOcclusion(keyboard: CGRect) {
+    func bottomFallbackUsesSafeAreaWithoutUsableDockedOcclusion(keyboard: CGRect) {
         let safeBounds = CGRect(x: 20, y: 60, width: 390, height: 720)
-        let lower = ScreenCommentControlLayout(
-            in: safeBounds, keyboardFrame: keyboard, showsLive: false, isUpper: false)
+        let layout = ScreenCommentControlLayout(in: safeBounds, keyboardFrame: keyboard, showsLive: false)
 
-        #expect(lower.toolbar == CGRect(x: 28, y: 574, width: 374, height: 52))
-        #expect(lower.launcher == CGRect(x: 310, y: 578, width: 92, height: 44))
+        #expect(layout.toolbar == CGRect(x: 28, y: 678, width: 374, height: 46))
+        #expect(layout.launcher == CGRect(x: 28, y: 730, width: 44, height: 44))
     }
 
     @Test func hostContentKeepsItsFrameAndSafeAreaAcrossQAStates() async throws {
@@ -137,10 +159,11 @@ struct ScreenQAHostLayoutTests {
     @Test(.enabled("Needs the test host's window scene for touch routing") {
         await ScreenQAHostLayoutTests.windowScene != nil
     })
-    func movingControlsUncoversAHostButtonAndKeepsPlacementArmed() async throws {
+    func bottomSlotRemainsStableThroughActivationCaptureAndExit() async throws {
         let scene = try #require(Self.windowScene)
         let priorKey = scene.windows.first(where: \.isKeyWindow)
         let fixture = HostFixture()
+        fixture.model.showsTabs = true
         let window = UIWindow(windowScene: scene)
         fixture.show(in: window)
         window.makeKey()
@@ -149,82 +172,72 @@ struct ScreenQAHostLayoutTests {
             priorKey?.makeKey()
         }
         await fixture.settle(window)
-        let screen = ProbeViewController()
-        let navigation = UINavigationController(rootViewController: screen)
-        navigation.modalPresentationStyle = .overFullScreen
-        fixture.hosting.present(navigation, animated: false)
-        await fixture.settle(window)
+
         let route = HostTouchRoute(window: window, scene: scene)
-        let lowerLauncher = try route.root(ScreenCommentLauncherOverlay.self)
-        #expect(!lowerLauncher.isUpper)
-        let sheetBaseline = try #require(screen.probe.current)
-        let hostBaseline = try #require(fixture.content.current)
-        screen.probe.history = [sheetBaseline]
-        fixture.content.history = [hostBaseline]
+        let tabs = try #require(fixture.tabs.current?.frame)
+        let idle = try route.root(ScreenCommentLauncherOverlay.self)
+        #expect(!idle.isActive)
+        #expect(idle.frame.minX == tabs.minX - 50)
+        #expect(idle.frame.midY == tabs.midY)
+        #expect(idle.frame.size == CGSize(width: 44, height: 44))
         let launcherWindow = try #require(route.overlay(for: ScreenCommentLauncherOverlay.self))
-        let covered = window.convert(CGPoint(x: lowerLauncher.frame.midX, y: lowerLauncher.frame.midY), from: launcherWindow)
-        screen.addCoveredButton(at: screen.probe.convert(covered, from: window))
+        let toolbarWindow = try #require(route.overlay(for: ScreenCommentOverlay.self))
+        let launcherPoint = window.convert(CGPoint(x: idle.frame.midX, y: idle.frame.midY), from: launcherWindow)
+        let tabPoint = CGPoint(x: tabs.midX, y: tabs.midY)
+        #expect(route.claims(launcherPoint))
+        #expect(!route.claims(tabPoint))
 
-        #expect(route.claims(covered))
-        lowerLauncher.onMove()
-        await fixture.settle(window)
-        let upperLauncher = try route.root(ScreenCommentLauncherOverlay.self)
-        #expect(upperLauncher.isUpper)
-        #expect(route.claims(window.convert(
-            CGPoint(x: upperLauncher.frame.midX, y: upperLauncher.frame.midY), from: launcherWindow)))
-        #expect(screen.coveredTaps == 0)
-        try route.tap(screen.covered, at: covered)
-        #expect(screen.coveredTaps == 1)
-
-        upperLauncher.onToggle()
+        idle.onToggle()
         await fixture.settle(window)
         let armed = try route.root(ScreenCommentOverlay.self)
-        #expect(armed.isUpper && armed.isPlacing)
-        let save = route.center(of: screen.save)
-        armed.onMove()
-        await fixture.settle(window)
-        let movedWhileArmed = try route.root(ScreenCommentOverlay.self)
-        #expect(!movedWhileArmed.isUpper && movedWhileArmed.isPlacing)
-        #expect(route.claims(save))
+        let active = try route.root(ScreenCommentLauncherOverlay.self)
+        #expect(armed.isPlacing && active.isActive)
+        #expect(active.frame == idle.frame)
+        #expect(fixture.tabs.current?.frame == tabs)
+        #expect(armed.frame.height == 46)
+        #expect(armed.frame.maxY == tabs.minY - 6)
+        #expect(launcherWindow.windowLevel > toolbarWindow.windowLevel)
+        #expect(route.claims(tabPoint))
 
-        movedWhileArmed.onCancelPlacement()
+        armed.onCancelPlacement()
         await fixture.settle(window)
-        #expect(route.claims(covered))
-        #expect(!route.claims(save))
-        let lowerToolbar = try route.root(ScreenCommentOverlay.self)
-        lowerToolbar.onMove()
-        await fixture.settle(window)
-        let upperToolbar = try route.root(ScreenCommentOverlay.self)
-        #expect(upperToolbar.isUpper && !upperToolbar.isPlacing)
-        let header = try #require(route.overlay(for: ScreenCommentOverlay.self))
-        #expect(route.claims(window.convert(
-            CGPoint(x: upperToolbar.frame.midX, y: upperToolbar.frame.midY), from: header)))
-        #expect(screen.coveredTaps == 1)
-        try route.tap(screen.covered, at: covered)
-        #expect(screen.coveredTaps == 2)
-        #expect(fixture.controller.session.records.isEmpty)
-        #expect(fixture.content.history == [hostBaseline])
-        #expect(screen.probe.history == [sheetBaseline])
-        #expect(window.isKeyWindow)
+        #expect(!route.claims(tabPoint))
+        #expect(route.claims(launcherPoint))
 
-        upperToolbar.onExit()
+        fixture.controller.capturing = true
         await fixture.settle(window)
-        let restoredLauncher = try route.root(ScreenCommentLauncherOverlay.self)
-        #expect(restoredLauncher.isUpper)
-        restoredLauncher.onMove()
+        #expect(!route.claims(launcherPoint))
+        #expect(fixture.tabs.current?.frame == tabs)
+        fixture.controller.capturing = false
+        await fixture.settle(window)
+        #expect(route.claims(launcherPoint))
+
+        active.onToggle()
+        await fixture.settle(window)
+        #expect(!fixture.controller.session.isActive)
+        #expect(try route.root(ScreenCommentLauncherOverlay.self).frame == idle.frame)
+        #expect(fixture.tabs.current?.frame == tabs)
+
+        fixture.model.isAvailable = false
+        await fixture.settle(window)
+        let fullWidth = try #require(fixture.tabs.current?.frame)
+        #expect(fullWidth.minX == tabs.minX - 50)
+        #expect(fullWidth.maxX == tabs.maxX)
+        #expect(route.overlays.isEmpty)
         await fixture.unmount(window)
     }
+
 }
 
 private struct HostTouchRoute {
     let window: UIWindow
     let scene: UIWindowScene
 
-    var overlays: [ScreenCommentHeaderWindow] {
-        scene.windows.compactMap { $0 as? ScreenCommentHeaderWindow }.filter { !$0.isHidden }
+    var overlays: [ScreenCommentOverlayWindow] {
+        scene.windows.compactMap { $0 as? ScreenCommentOverlayWindow }.filter { !$0.isHidden }
     }
 
-    func overlay<Root: View>(for _: Root.Type) -> ScreenCommentHeaderWindow? {
+    func overlay<Root: View>(for _: Root.Type) -> ScreenCommentOverlayWindow? {
         overlays.first { $0.rootViewController is UIHostingController<Root> }
     }
 
@@ -238,14 +251,6 @@ private struct HostTouchRoute {
 
     func center(of button: UIButton) -> CGPoint {
         button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: window)
-    }
-
-    /// Probe the overlay and host windows at the same point before exercising the native action.
-    func tap(_ button: UIButton, at point: CGPoint) throws {
-        try #require(!claims(point))
-        let hit = try #require(window.hitTest(point, with: nil))
-        try #require(hit === button || hit.isDescendant(of: button))
-        button.sendActions(for: .touchUpInside)
     }
 }
 
@@ -282,8 +287,6 @@ final class ProbeViewController: UIViewController {
     let probe = LayoutProbeView()
     let save = UIButton(type: .system)
     let done = UIButton(type: .system)
-    let covered = UIButton(type: .system)
-    private(set) var coveredTaps = 0
 
     override func loadView() {
         probe.backgroundColor = .white
@@ -298,14 +301,6 @@ final class ProbeViewController: UIViewController {
         done.setTitle("Done", for: .normal)
         done.accessibilityIdentifier = "fixtureSheetDone"
         navigationItem.leftBarButtonItem = UIBarButtonItem(customView: done)
-    }
-
-    func addCoveredButton(at center: CGPoint) {
-        covered.frame = CGRect(x: center.x - 22, y: center.y - 22, width: 44, height: 44)
-        covered.setTitle("Cell", for: .normal)
-        covered.accessibilityIdentifier = "fixtureCoveredCell"
-        covered.addAction(UIAction { [weak self] _ in self?.coveredTaps += 1 }, for: .touchUpInside)
-        probe.addSubview(covered)
     }
 }
 
@@ -336,6 +331,8 @@ private struct LegacyLayoutReader: View {
 private final class HostFixture {
     final class Model: ObservableObject {
         @Published var showsLauncher = true
+        @Published var showsTabs = false
+        @Published var isAvailable = true
         @Published var mounted = true
     }
 
@@ -343,6 +340,7 @@ private final class HostFixture {
         @ObservedObject var model: Model
         let controller: ScreenQAController
         let content: LayoutProbeView
+        let tabs: LayoutProbeView
         let legacy: LegacyLayoutValues
 
         var body: some View {
@@ -350,13 +348,21 @@ private final class HostFixture {
                 ScreenQAHost(
                     controller: controller,
                     configuration: ScreenQAConfiguration(
-                        appName: "Fixture", accountID: "fixture", isAvailable: true, isForeground: true,
+                        appName: "Fixture", accountID: "fixture", isAvailable: model.isAvailable, isForeground: true,
                         showsLauncher: model.showsLauncher, screenName: "Projects",
                         accessExplanation: "Unavailable", send: { _, _, _, _, _, _ in })
                 ) {
                     LayoutProbe(view: content)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background { LegacyLayoutReader(values: legacy) }
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            if model.showsTabs {
+                                LayoutProbe(view: tabs)
+                                    .frame(height: 58)
+                                    .screenQABottomNavigation()
+                                    .padding(.horizontal, 18)
+                            }
+                        }
                 }
             }
         }
@@ -365,9 +371,10 @@ private final class HostFixture {
     let model = Model()
     let controller = ScreenQAController(session: makeSession(appName: "Fixture"))
     let content = LayoutProbeView()
+    let tabs = LayoutProbeView()
     let legacy = LegacyLayoutValues()
     lazy var hosting = UIHostingController(
-        rootView: Root(model: model, controller: controller, content: content, legacy: legacy))
+        rootView: Root(model: model, controller: controller, content: content, tabs: tabs, legacy: legacy))
 
     /// Launcher idle, then each QA transition the host used to answer by moving its content.
     var steps: [(String, () -> Void)] {

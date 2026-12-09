@@ -93,7 +93,7 @@ import UIKit
             ScreenCommentToolbar(
                 theme: .standard, session: makeSession(), isPlacing: false,
                 onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {}, live: session,
-                wraps: ScreenCommentToolbar.wraps(width: width, showsLive: true), isUpper: false, onMove: {})
+                wraps: ScreenCommentToolbar.wraps(width: width, showsLive: true))
             dashboard(count: 7, width: width)
         }.frame(width: width).environment(\.colorScheme, .light))
         renderer.scale = 2

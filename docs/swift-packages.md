@@ -110,18 +110,36 @@ Declare `https://github.com/cpheinrich/morpheus` in the app's `Package.swift` or
 reference with a release version requirement. Link the selected library product to the app target,
 resolve dependencies with the app's toolchain, and commit the resulting `Package.resolved`.
 
-Screen QA floats its launcher and toolbar above the app and its sheets. They start in the lower
-part of the window, leaving top navigation accessible. Tap **Move** to switch between the lower
-and upper positions and uncover a host control or pin target. A docked software keyboard
-places both positions in the space above it. The scene keeps the selected position when the
-keyboard hides and when switching between the launcher and toolbar. Outside the QA controls,
-taps reach the app except when placement is armed or a QA sheet or prompt is open. When
-placement is armed, Move keeps it armed. Tap Cancel placement to use the host controls again.
+Apply `screenQABottomNavigation()` to the app's existing bottom tab row inside `ScreenQAHost`.
+Keep the app's safe-area placement and full-row background on the outside of the modifier.
+Let the tabs share the width offered by the row and give their buttons at least 44-point tap
+targets.
 
-The host owns its layout and safe areas throughout the QA session. The deprecated
-`screenQAActiveToolbarHeight` and `screenQAInactiveLauncherTrailingInset` both return zero, and
-`screenQAReserveLauncherRow` returns the view unchanged. Apps that treat warnings as errors
-should remove these calls when adopting the release.
+```swift
+ScreenQAHost(controller: screenQA, configuration: configuration) {
+    screen.safeAreaInset(edge: .bottom, spacing: 0) {
+        appTabRow
+            .screenQABottomNavigation()
+            .background(.background)
+    }
+}
+```
+
+When `showsLauncher` is true for a signed-in, eligible account, the row reserves a 44-point slot
+at its leading edge. The launcher stays in the slot through activation and exit. Tap it in
+active mode to leave QA using the same draft prompt as Exit. Ineligible accounts get the
+full tab row. The active toolbar sits 6 points above the row and is 46 points high at default
+size when it fits on one line. The toolbar wraps on narrow screens and uses symbols with
+accessible labels where text cannot fit.
+
+QA windows draw the controls separately from screenshots of the app window. On screens without
+a tab row, the controls use the bottom safe area. A docked keyboard moves them above the keyboard
+when it covers the row. Outside QA controls, taps reach the app except during comment placement
+or while a QA sheet or prompt is open. Tap Cancel placement to return to app controls.
+
+Remove uses of the deprecated `screenQAActiveToolbarHeight`,
+`screenQAInactiveLauncherTrailingInset`, and `screenQAReserveLauncherRow` when adopting this layout.
+The legacy `accessExplanation` configuration argument is now optional.
 
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
