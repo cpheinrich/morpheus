@@ -10,9 +10,12 @@ extension EnvironmentValues {
     /// Full-screen controls that lay out against the hardware inset can add this row above themselves.
     @Entry public var screenQAActiveToolbarHeight: CGFloat = 0
 
-    /// Horizontal room for an inactive QA tile in a custom full-screen header. Consumers that
-    /// use this space can lay out against the hardware safe area rather than a modal's QA inset.
-    /// Keep the reservation during capture so hiding QA chrome does not move the underlying UI.
+    /// Space inside the leading safe-area edge for the idle launcher, including its tap target.
+    /// The reservation stays in place while QA chrome is hidden for capture.
+    @Entry public var screenQAInactiveLauncherLeadingInset: CGFloat = 0
+
+    /// Space inside the trailing safe-area edge for the idle launcher, including its tap target.
+    /// The reservation stays in place while QA chrome is hidden for capture.
     public var screenQAInactiveLauncherTrailingInset: CGFloat {
         get { self[ScreenQAInactiveLauncherTrailingInsetKey.self] }
         set { self[ScreenQAInactiveLauncherTrailingInsetKey.self] = newValue }
@@ -20,19 +23,20 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Reserves the launcher's row on screens whose headers cannot share its trailing slot.
+    /// Reserves the idle launcher's row on screens whose headers cannot share its slot.
     public func screenQAReserveLauncherRow(when needed: Bool = true, background: Color = .clear) -> some View {
         modifier(ScreenQALauncherRow(needed: needed, background: background))
     }
 }
 
 private struct ScreenQALauncherRow: ViewModifier {
-    @Environment(\.screenQAInactiveLauncherTrailingInset) private var launcherInset
+    @Environment(\.screenQAInactiveLauncherLeadingInset) private var leadingInset
+    @Environment(\.screenQAInactiveLauncherTrailingInset) private var trailingInset
     let needed: Bool
     let background: Color
 
     func body(content: Content) -> some View {
-        let reservesRow = needed && launcherInset > 0
+        let reservesRow = needed && (leadingInset > 0 || trailingInset > 0)
         content
             .padding(.top, reservesRow ? ScreenCommentLauncher.reservedRowHeight : 0)
             .background {
@@ -143,6 +147,9 @@ public struct ScreenQAConfiguration {
     /// Whether the launcher shows. It may show to people who cannot comment; they get the
     /// access explanation instead.
     public var showsLauncher: Bool
+    /// The idle launcher's edge in the host's SwiftUI layout direction. The default `nil`
+    /// preserves the physical right edge in both left-to-right and right-to-left layouts.
+    public var inactiveLauncherEdge: HorizontalEdge? = nil
     /// The current screen or tab name that prefixes each pin's screen identity.
     public var screenName: String
     /// Why the launcher does nothing for an account without access.
@@ -379,6 +386,7 @@ public final class ScreenQAController: ObservableObject {
 /// Hosts QA mode around the app's content: the header's reserved row, the launcher and header
 /// windows above every sheet, the editor and Review, and the account and availability lifecycle.
 public struct ScreenQAHost<Content: View>: View {
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var controller: ScreenQAController
     @ObservedObject private var session: ScreenCommentSession
@@ -396,6 +404,11 @@ public struct ScreenQAHost<Content: View>: View {
 
     private var reservesToolbarRow: Bool { session.isActive && configuration.canComment }
     private var offersLauncher: Bool { configuration.showsLauncher && !reservesToolbarRow }
+    private func launcherInset(at edge: HorizontalEdge) -> CGFloat {
+        let launcherEdge = ScreenCommentLauncher.edge(configuration.inactiveLauncherEdge, in: layoutDirection)
+        return offersLauncher && launcherEdge == edge ? ScreenCommentLauncher.reservedWidth : 0
+    }
+
     private var liveOwner: String? {
         guard configuration.isAvailable, configuration.liveSession?.isAvailable == true
         else { return nil }
@@ -415,11 +428,8 @@ public struct ScreenQAHost<Content: View>: View {
             }
             content
         }
-        .environment(
-            \.screenQAInactiveLauncherTrailingInset,
-            offersLauncher
-                ? ScreenCommentLauncher.trailingInset + ScreenCommentLauncher.size : 0
-        )
+        .environment(\.screenQAInactiveLauncherLeadingInset, launcherInset(at: .leading))
+        .environment(\.screenQAInactiveLauncherTrailingInset, launcherInset(at: .trailing))
         .overlay(alignment: .bottom) {
             if controller.showingHint && session.isActive {
                 Label("Tap + for another comment", systemImage: "plus.circle.fill")
@@ -513,6 +523,7 @@ public struct ScreenQAHost<Content: View>: View {
         let editing = controller.candidate != nil || controller.showingReview
         return ScreenCommentGesture(
             configuration: configuration,
+            layoutDirection: layoutDirection,
             live: controller.live,
             showsLive: showsLive,
             onStartLive: controller.startLive,

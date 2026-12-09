@@ -234,18 +234,25 @@ struct ScreenCommentLauncher: View {
     /// The tap target; the visible circle is `diameter` inside it.
     static let size: CGFloat = 44
     static let diameter: CGFloat = 40
-    /// Keep the tap target below the system status bar's touch region.
-    static let trailingInset: CGFloat = 35
+    private static let edgePadding: CGFloat = 35
+    static let reservedWidth = edgePadding + size
     static let reservedRowHeight: CGFloat = 45
     let onToggle: () -> Void
 
+    static func edge(_ configuredEdge: HorizontalEdge?, in direction: LayoutDirection) -> HorizontalEdge {
+        configuredEdge ?? (direction == .leftToRight ? .trailing : .leading)
+    }
+
     /// Start at the safe-area boundary: the highest position with a fully tappable target.
     /// The system status row above it retains touch ownership even over an elevated window.
-    static func frame(in bounds: CGRect, safeArea: UIEdgeInsets) -> CGRect {
-        CGRect(
-            x: bounds.maxX - safeArea.right - trailingInset - size,
-            y: bounds.minY + safeArea.top,
-            width: size, height: size)
+    static func frame(
+        in bounds: CGRect, safeArea: UIEdgeInsets, edge: HorizontalEdge? = nil,
+        direction: LayoutDirection = .leftToRight
+    ) -> CGRect {
+        let leftEdge: HorizontalEdge = direction == .leftToRight ? .leading : .trailing
+        let onLeft = Self.edge(edge, in: direction) == leftEdge
+        let x = onLeft ? bounds.minX + safeArea.left + edgePadding : bounds.maxX - safeArea.right - reservedWidth
+        return CGRect(x: x, y: bounds.minY + safeArea.top, width: size, height: size)
     }
 
     var body: some View {
@@ -290,6 +297,8 @@ struct ScreenCommentLauncherOverlay: View {
             .position(x: frame.midX, y: frame.midY)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
+            // The UIKit window's hit frame already uses physical coordinates.
+            .environment(\.layoutDirection, .leftToRight)
             .preferredColorScheme(theme.colorScheme)
     }
 }
