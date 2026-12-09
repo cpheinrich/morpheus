@@ -5,6 +5,7 @@ import UIKit
 /// The controls draw in their own windows: the app window, its presentations and their safe areas
 /// stay as the app laid them out.
 struct ScreenCommentGesture: UIViewRepresentable {
+    @Environment(\.layoutDirection) private var layoutDirection
     let configuration: ScreenQAConfiguration
     var live: ScreenQALiveSession? = nil
     var showsLive = false
@@ -145,7 +146,8 @@ struct ScreenCommentGesture: UIViewRepresentable {
             }
             let layout = ScreenCommentControlLayout(
                 in: safeBounds, keyboardFrame: keyboardFrame(in: toolbar, on: scene.screen),
-                showsLive: configuration.showsLive, navigation: navigation)
+                showsLive: configuration.showsLive, navigation: navigation,
+                layoutDirection: configuration.layoutDirection)
             let root = overlay(configuration: configuration, layout: layout)
             let showsModal = configuration.candidate != nil || configuration.showingReview || configuration.showingExit
             updateToolbarWindow(toolbar, root: root, capturesAllTouches: root.isPlacing || showsModal)
@@ -302,7 +304,7 @@ struct ScreenCommentControlLayout {
 
     init(
         in safeBounds: CGRect, keyboardFrame: CGRect? = nil, showsLive: Bool,
-        navigation: ScreenQABottomNavigationFrames? = nil
+        navigation: ScreenQABottomNavigationFrames? = nil, layoutDirection: LayoutDirection = .leftToRight
     ) {
         let available = Self.boundsAboveKeyboard(safeBounds, keyboardFrame: keyboardFrame)
         let width = max(0, min(420, available.width - 16))
@@ -311,8 +313,9 @@ struct ScreenCommentControlLayout {
         let size = ScreenCommentLauncher.size
         // A row that scrolled out, disappeared or is covered by the keyboard cannot anchor the controls.
         let row = navigation.flatMap { available.contains($0.launcher) && $0.row.minY >= available.minY ? $0 : nil }
+        let launcherX = layoutDirection == .rightToLeft ? available.maxX - size - 8 : available.minX + 8
         launcher = row?.launcher ?? CGRect(
-            x: available.minX + 8, y: max(available.minY, available.maxY - size - 6),
+            x: launcherX, y: max(available.minY, available.maxY - size - 6),
             width: size, height: size)
         let bottom = row?.row.minY ?? launcher.minY
         toolbar = CGRect(

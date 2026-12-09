@@ -41,6 +41,17 @@ struct ScreenQAHostLayoutTests {
         #expect(layout.launcher == CGRect(x: 28, y: 490, width: 44, height: 44))
     }
 
+    @Test func rightToLeftFallbackKeepsTheLauncherOnTheLeadingSide() {
+        let bounds = CGRect(x: 20, y: 60, width: 390, height: 720)
+        let keyboard = CGRect(x: 0, y: 540, width: 430, height: 300)
+        let row = CGRect(x: 20, y: 720, width: 390, height: 60)
+        let slot = CGRect(x: 358, y: 728, width: 44, height: 44)
+        let layout = ScreenCommentControlLayout(
+            in: bounds, keyboardFrame: keyboard, showsLive: false,
+            navigation: .init(row: row, launcher: slot), layoutDirection: .rightToLeft)
+        #expect(layout.launcher == CGRect(x: 358, y: 490, width: 44, height: 44))
+    }
+
     @Test func navigationRowAboveKeyboardKeepsItsRealSlot() {
         let safeBounds = CGRect(x: 0, y: 60, width: 390, height: 720)
         let keyboard = CGRect(x: 0, y: 540, width: 390, height: 300)
