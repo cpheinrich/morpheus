@@ -45,6 +45,8 @@ async function waitFor(read, predicate) {
   assert.fail(`Timed out waiting for fixture evidence: ${JSON.stringify(value)}`);
 }
 async function json(path) { return JSON.parse(await readFile(path,'utf8')); }
+// The run limit a brief states, which must be the value handed to that invocation's guardian.
+const statedLimit = text => Number(/Run limit: the guardian stops this invocation after (\d+) seconds\./.exec(text)?.[1]);
 async function invoke(args, prompt = 'fixture') {
   const child = spawn(process.execPath, [cli, ...args], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
@@ -1188,6 +1190,13 @@ syncBuiltinESMExports();
   assert.equal(outcome.invocation.launch, 'session');
   const observed = await json(join(workspaces, attemptId, 'observed.json'));
   assert.ok(observed.argv.includes('--dangerously-bypass-approvals-and-sandbox'));
+  // An ordinary Fleet Codex brief is non-interactive and states its guardian's actual limit.
+  assert.match(observed.prompt, /delegated by the unattended service\./);
+  assert.match(observed.prompt, /non-interactive run: you cannot ask questions mid-task/);
+  assert.match(observed.prompt, /Write only your own Codex memory\./);
+  assert.doesNotMatch(observed.prompt, /AskUserQuestion/);
+  assert.equal(statedLimit(observed.prompt), f.config.maxRunSeconds);
+  assert.equal((await json(join(f.state, admissionId, 'job.json'))).maxRunSeconds, f.config.maxRunSeconds);
   const { binding } = await json(join(f.state, admissionId, 'admission.json'));
   assert.equal(binding.sandbox, 'danger-full-access');
   assert.equal(binding.approvalPolicy, 'never');
@@ -1275,6 +1284,16 @@ sys.stdin.read()
   assert.match(launched.msg.message.content, /finish fixture/);
   const initial = await json(join(f.root, first.admissionId + '.json'));
   assert.equal(initial.argv.includes('--resume'), false);
+  // Fleet Claude also answers through the structured report, never a live AskUserQuestion,
+  // and its own memory label. Both the first turn and the same-session continuation state
+  // the limit their guardians enforce.
+  for (const [brief, admission] of [[initial.msg.message.content, first.admissionId], [launched.msg.message.content, done.admissionId]]) {
+    assert.match(brief, /non-interactive run: you cannot ask questions mid-task/);
+    assert.match(brief, /Write only your own Claude memory\./);
+    assert.doesNotMatch(brief, /AskUserQuestion|Codex memory/);
+    assert.equal(statedLimit(brief), f.config.maxRunSeconds);
+    assert.equal((await json(join(f.state, admission, 'job.json'))).maxRunSeconds, f.config.maxRunSeconds);
+  }
   assert.equal(launched.env.CLAUDE_CONFIG_DIR, initial.env.CLAUDE_CONFIG_DIR);
   assert.match(launched.env.CLAUDE_CONFIG_DIR, /\/state\/unattended\/sessions\//);
   assert.equal(launched.env.ANTHROPIC_AUTH_TOKEN, 'claude-gateway-only-test');

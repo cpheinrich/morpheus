@@ -78,15 +78,20 @@ async function harness(t, binaries) {
   return { root, repo: await linkedCheckout(root, "repo") };
 }
 
-async function gatewayConfig(provider, keyRef = "env:GW_KEY") {
+async function gatewayConfig(provider, keyRef = "env:GW_KEY", extra = {}) {
   await configWrite({
     ...defaults(),
+    ...extra,
     mode: "automatic",
     // Only the coordinator's own provider has a gateway, so routing must pick it.
     gateways: [{ name: "pool", provider, baseUrl: BASE, keyRef }],
     admin: { emailRef: "env:GW_ADMIN_EMAIL", passwordRef: "env:GW_ADMIN_PASSWORD" },
   });
 }
+
+// The run limit a brief states, which must be the value handed to that run's guardian.
+const statedLimit = (text) => Number(/Run limit: the guardian stops this invocation after (\d+) seconds\./.exec(text)?.[1]);
+const guardianLimit = async (id) => JSON.parse(await readFile(join(runDir(id), "job.json"), "utf8")).maxRunSeconds;
 
 async function settle(m, id, until = (r) => r.terminal) {
   let r;
@@ -114,7 +119,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done","str
     join(root, "bin", "claude"),
     (await readFile(join(root, "bin", "claude"), "utf8")).replaceAll("__ROOT__", root),
   );
-  await gatewayConfig("claude");
+  await gatewayConfig("claude", undefined, { maxRunSeconds: 4321 });
   const sessionId = "aa11bb22-cc33-4dd4-8ee5-ff6677889900";
   const m = new Manager();
   t.after(() => m.viewer.close());
@@ -167,7 +172,14 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done","str
   assert.match(env, /^FACTORY_DELEGATED=1$/m);
   // No variable a configured reference names reaches the worker: admin login or key source.
   assert.doesNotMatch(env, /^(GW_ADMIN_PASSWORD|GW_ADMIN_EMAIL|GW_KEY|FACTORY_ADMIN_\w*)=/m);
-  assert.match(await readFile(join(root, "stdin1"), "utf8"), /delegated by Claude Code\./);
+  // A local Claude worker can ask live; its brief states the configured guardian limit.
+  const brief = JSON.parse(await readFile(join(root, "stdin1"), "utf8")).message.content;
+  assert.match(brief, /delegated by Claude Code\./);
+  assert.match(brief, /call AskUserQuestion/);
+  assert.match(brief, /Write only your own Claude memory\./);
+  assert.doesNotMatch(brief, /non-interactive/);
+  assert.equal(statedLimit(brief), 4321);
+  assert.equal(await guardianLimit(started.id), 4321);
   const reply = JSON.parse(await readFile(join(root, "stdin2"), "utf8"));
   assert.equal(reply.response.request_id, "q1");
   assert.deepEqual(reply.response.response.updatedInput.answers, { "Color?": "Blue" });
@@ -207,7 +219,7 @@ echo '{"type":"turn.completed","usage":{}}'
   );
   // The key reference names the provider's own variable: the worker must still receive it.
   process.env.OPENAI_API_KEY = "sk-gateway-test";
-  await gatewayConfig("codex", "env:OPENAI_API_KEY");
+  await gatewayConfig("codex", "env:OPENAI_API_KEY", { maxRunSeconds: 3210 });
   const m = new Manager();
   t.after(() => m.viewer.close());
   const threadId = "0199cccc-dddd-7eee-8fff-000011112222";
@@ -251,7 +263,15 @@ echo '{"type":"turn.completed","usage":{}}'
   assert.doesNotMatch(env, /^CODEX_THREAD_ID=/m);
   // The admin login this config references is removed; the route's own key is not.
   assert.doesNotMatch(env, /^(GW_ADMIN_PASSWORD|GW_ADMIN_EMAIL)=/m);
-  assert.match(await readFile(join(root, "stdin"), "utf8"), /delegated by Codex\./);
+  // Codex cannot ask mid-run: it returns the structured needs_input report instead.
+  const brief = await readFile(join(root, "stdin"), "utf8");
+  assert.match(brief, /delegated by Codex\./);
+  assert.match(brief, /non-interactive run: you cannot ask questions mid-task/);
+  assert.match(brief, /question \(empty unless needs_input\)/);
+  assert.match(brief, /Write only your own Codex memory\./);
+  assert.doesNotMatch(brief, /AskUserQuestion/);
+  assert.equal(statedLimit(brief), 3210);
+  assert.equal(await guardianLimit(started.id), 3210);
   const task = await taskRead(threadId);
   assert.deepEqual(task.codexSessions, {
     [`primary:${repo}`]: "0199bbbb-cccc-7ddd-8eee-ffff00001111",
@@ -288,6 +308,9 @@ echo '{"type":"turn.completed","usage":{}}'
   assert.ok(resumed.includes('service_tier="fast"'));
   assert.equal(resumed[resumed.indexOf("-m") + 1], "gpt-6.2-sol");
   assert.ok(resumed.includes('model_reasoning_effort="low"'));
+  // The same-session continuation states its own guardian's limit too.
+  assert.equal(statedLimit(await readFile(join(root, "stdin"), "utf8")), 3210);
+  assert.equal(await guardianLimit(second.id), 3210);
   // A question asked on another route cannot be answered on this one: a native Claude
   // worker's needs_input stays with native Claude even though the Codex gateway is chosen.
   const asked = "0199dddd-eeee-7fff-8000-111122223333";
