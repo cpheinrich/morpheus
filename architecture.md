@@ -3529,6 +3529,15 @@ provider-neutral `factory_*` tools, with root identity injected by the MCP host;
 decides when to delegate (an explicit user request to use or avoid the Factory binds), remains
 manager and verifier, and the first successful primary launch pins provider and gateway for that
 root session. Agent discovery uses gateway workers only; Paperclip pool tools are not exposed.
+One worker owns a cohesive implementation through focused tests and rendered evidence of the
+exact candidate. The controller keeps independent review and publishing and returns concrete
+corrections to the same worker where the route permits. When choosing a provider for new work,
+coordinators softly prefer Codex for frontend and visual work and Claude for unusually complex
+backend work. Existing ownership, scope, capacity, enrollment and explicit user choice come
+first. This preference is skill guidance, not routing code. Ordinary local, standalone and Fleet
+workers share one handoff template. Only the question channel and report wording vary: live
+AskUserQuestion for a local Claude worker and the structured `needs_input` report otherwise.
+Each brief states the run limit given to its guardian and invents no other budget.
 
 The bridge works in both directions. Whichever agent holds the conversation is the
 coordinator, on this host's native login; it keeps explicit task/operation overrides and starts

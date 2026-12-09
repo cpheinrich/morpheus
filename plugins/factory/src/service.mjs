@@ -43,18 +43,17 @@ import {
 import { Codex } from "./codex.mjs";
 import {
   checkClaude,
-  handoff,
   claudeArgs,
   applyClaudeEvent,
 } from "./claude.mjs";
 import {
   checkCodex,
-  codexHandoff,
   codexArgs,
   applyCodexEvent,
 } from "./codex-exec.mjs";
 import { identity, ownedProcessState, stopOrphan } from "./processes.mjs";
 import { Viewer } from "./viewer.mjs";
+import { workerHandoff } from "./handoff.mjs";
 import { memoryContext, codexMemoryEnabled } from "./memory.mjs";
 import { installationId } from "./installation.mjs";
 import { readCodexSpeed } from "./worker-speed.mjs";
@@ -345,6 +344,13 @@ function claudeRootSelection(worker, config, session, args, defaultSpeed) {
           "high",
       };
 }
+// A local Claude worker asks live through AskUserQuestion; Codex returns needs_input.
+// The stated limit is the one this launch hands its guardian.
+function localHandoff(worker, brief, memories, coordinator, config) {
+  return workerHandoff(brief, {
+    provider: worker, coordinator, memories, live: worker === "claude", maxRunSeconds: config.maxRunSeconds,
+  });
+}
 async function claudeRootPrompt(worker, config, task, args, workspace) {
   // Claude's own memory switches are checked inside memoryContext.
   task.memoryEnabled = config.memorySharing;
@@ -352,9 +358,7 @@ async function claudeRootPrompt(worker, config, task, args, workspace) {
   const memories =
     worker === "codex" ? await memoryContext(config, task, "claude") : [];
   const brief = withWorkspace(args.prompt, workspace.map, task.cwd);
-  return worker === "codex"
-    ? codexHandoff(brief, memories, "Claude Code")
-    : handoff(brief, memories, "Claude Code");
+  return localHandoff(worker, brief, memories, "Claude Code", config);
 }
 function claudeRootRecord({ id, worker, task, args, workspace, sessionKey, fresh, decision, selection, permission, codexSession, claudeSession }) {
   return {
@@ -622,9 +626,7 @@ export class Manager {
     const memories =
       worker === "claude" ? await memoryContext(config, task, "codex") : [];
     const brief = withWorkspace(args.prompt, workspace.map, task.cwd);
-    return worker === "claude"
-      ? handoff(brief, memories, "Codex")
-      : codexHandoff(brief, memories, "Codex");
+    return localHandoff(worker, brief, memories, "Codex", config);
   }
   async startRun(args) {
     const config = await configRead();

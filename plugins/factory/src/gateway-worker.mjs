@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { homedir } from 'node:os';
 import { home, modelIdPattern, MOVING_MODEL_ALIASES, secretRef, codexPermission, withoutReferencedSecrets, workerSpeed } from './config.mjs';
-import { checkCodex, codexArgs, codexHandoff, applyCodexEvent } from './codex-exec.mjs';
+import { checkCodex, codexArgs, applyCodexEvent } from './codex-exec.mjs';
+import { workerHandoff } from './handoff.mjs';
 import { checkClaude, claudeArgs, applyClaudeEvent } from './claude.mjs';
 import { claudeOverage } from './fleet-claude.mjs';
 import { atomic, readJSON, key } from './store.mjs';
@@ -341,7 +342,10 @@ async function prepareHandoff(config, directory, isolated, binding, prompt, inpu
     await mkdir(cwd, { mode: 0o700 });
     return { cwd, handoff: prompt };
   }
-  return { cwd: config.cwd, handoff: await codexHandoff(prompt, [], 'the unattended service') };
+  // Fleet and standalone workers of either provider are non-interactive.
+  return { cwd: config.cwd, handoff: await workerHandoff(prompt, {
+    provider: config.gateway.provider, coordinator: 'the unattended service', maxRunSeconds: config.maxRunSeconds,
+  }) };
 }
 // Runs the guardian to its end; true only when python3 itself could not be spawned.
 async function runGuardian(directory, isolated, signal) {

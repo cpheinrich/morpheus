@@ -201,6 +201,32 @@ also verifies that the run belongs to that root session.
   reversible clarification itself, sends authorization/spending/publishing/material decisions to
   the user, and independently verifies the result. Codex `needs_input` resumes through
   `factory_delegate` with the originating `runId`; a live Claude question uses `factory_answer`.
+- **One implementation owner.** Give one worker a cohesive change, such as a whole screen or
+  feature rather than slices of it, through focused tests and rendered evidence of the exact
+  candidate commit. The controller then runs the independent review with a separate reviewer
+  and owns publishing. Send concrete corrections to the same worker conversation when the
+  route permits. That private reply states the review outcome, its rationale, the applicable
+  acceptance criteria, the exact evidence and the correction. It adds no verification beyond
+  what the repository already requires.
+- **Soft provider preference.** When choosing the provider for a new route or Fleet task,
+  prefer Codex for frontend, UI/UX and visual work and Claude for unusually complex backend
+  work. An existing worker owner, a sound scope, availability, quota, enrollment and an
+  explicit user choice come first. This is coordinator guidance only: no classifier, gate,
+  override or routing code applies it.
+- **Verified-screen checklist.** For visible changes, before review:
+  1. Carry the requested visual outcomes into the review packet. Run the focused UI tests that
+     exercise the changed flow, including existing cases that navigate through the screen.
+  2. Capture the materially changed states from a build of the exact candidate commit.
+  3. Open the images and inspect the pixels; a link alone is not a check.
+  4. Replace the captures after any visual fix.
+- **Worker brief.** Every ordinary local, standalone and Fleet worker receives the common
+  [`prompts/worker-handoff.md`](prompts/worker-handoff.md). Only the question channel differs
+  by provider: a local Claude worker can ask through AskUserQuestion, while Codex and Fleet
+  Claude workers return the structured `needs_input` report. The brief states the run limit
+  handed to that invocation's guardian, including on a same-session continuation, and no other
+  time or token budget. Send actionable environment blockers through the existing private
+  question channel. Fleet forwards the question field of `needs_input`; a terminal `failed`
+  result carries a bounded service diagnostic.
 - **Edit guard and recursion.** While an owned worker is active, `PreToolUse` refuses the root's
   native edit tools in that checkout (Claude Code `Edit`, `Write`, `MultiEdit`, `NotebookEdit`;
   Codex `apply_patch`). Shell commands are not inspected, so this is an accidental-race guard,
@@ -669,7 +695,8 @@ Saved chats are disk records, not idle model processes. A run has one guardian a
 Claude process group. Polling `wait` renews the owner lease; status/viewer reads do not.
 After 60 seconds without an owner by default, the guardian interrupts Claude, escalates to
 terminate/kill if needed, and removes descendants remaining in its owned process group.
-A hard two-hour run limit and 16 MiB combined output cap apply by default. Output parsing
+A hard two-hour run limit and 16 MiB combined output cap apply by default; each worker brief
+states the configured `maxRunSeconds` its guardian enforces. Output parsing
 and displayed progress are bounded. Completed runs leave the in-memory map; the shared
 bridge exits after five idle minutes.
 
@@ -795,8 +822,9 @@ claim lifecycle and independent review are the consumer's responsibility. Indepe
 review jobs need a distinct `jobId`, isolated checkout and native session. Sandbox is
 exactly `read-only`, `workspace-write` or explicitly authorized `danger-full-access`.
 Only `never` approval is supported; other modes refuse rather than widen. Prompts arrive
-on stdin (up to 1 MiB), and the existing noninteractive handoff preserves repository
-requirements, review gates and the prohibition on recursive Factory delegation.
+on stdin (up to 1 MiB), and the common noninteractive handoff preserves repository
+requirements, review gates and the prohibition on recursive Factory delegation. It also
+states the job's `maxRunSeconds`.
 
 The key resolver supports the existing `env:`, `secret:` and `exec:` references. The
 key is passed only in the provider environment, never argv or the job record. A minimal
