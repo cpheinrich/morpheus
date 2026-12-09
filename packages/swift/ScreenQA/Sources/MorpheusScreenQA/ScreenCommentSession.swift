@@ -403,6 +403,8 @@ public final class ScreenCommentSession: ObservableObject {
     @Published public private(set) var uploadProgress = 0.0
     @Published public var uploadError: String?
     @Published public var didComplete = false
+    /// The batch that completed, available after its draft has been cleared.
+    private(set) var completedBatchReference: String?
     /// The comment being sent right now, for its row's status.
     @Published public private(set) var sendingRecordID: String?
     @Published public private(set) var notes = ""
@@ -439,6 +441,16 @@ public final class ScreenCommentSession: ObservableObject {
     private var activeWaiter: UUID?
     private var lastUploadActivity = Date()
     public private(set) var sessionID = UUID().uuidString
+    var batchReference: String? {
+        guard !records.isEmpty else { return nil }
+        return Self.batchReference(for: sessionID)
+    }
+
+    static func batchReference(for sessionID: String) -> String? {
+        guard let uuid = UUID(uuidString: sessionID) else { return nil }
+        return "QA-\(uuid.uuidString.prefix(13).uppercased())"
+    }
+
     public private(set) var startedUptime = ProcessInfo.processInfo.systemUptime
     private var userID: String?
     private var liveTargets: [String: ScreenCommentLiveTarget] = [:]
@@ -490,6 +502,7 @@ public final class ScreenCommentSession: ObservableObject {
         activeWaiter = nil
         isUploading = false
         uploadError = nil
+        completedBatchReference = nil
         didComplete = false
         for task in reviewTasks.values { task.cancel() }
         reviewTasks = [:]
@@ -688,6 +701,8 @@ public final class ScreenCommentSession: ObservableObject {
         if FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.removeItem(at: folder)
         }
+        completedBatchReference = nil
+        didComplete = false
         records = []
         handoffOption = nil
         notes = ""
@@ -842,6 +857,8 @@ public final class ScreenCommentSession: ObservableObject {
         }
         isUploading = true
         uploadError = nil
+        completedBatchReference = nil
+        didComplete = false
         let uploadedCount = Double(records.filter(\.uploaded).count)
         uploadProgress = uploadTask == nil ? uploadedCount : max(uploadProgress, uploadedCount)
         lastUploadActivity = Date()
@@ -994,8 +1011,10 @@ public final class ScreenCommentSession: ObservableObject {
         guard uploadToken == token, records.allSatisfy(\.uploaded) else { return }
         try await handOffIfChosen(queue, token: token, sessionID: uploadSessionID)
         guard uploadToken == token else { return }
+        let reference = records.isEmpty ? nil : Self.batchReference(for: uploadSessionID)
         try clearSession()
         uploadProgress = 0
+        completedBatchReference = reference
         didComplete = true
     }
 

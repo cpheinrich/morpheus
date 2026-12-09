@@ -630,10 +630,11 @@ struct ScreenCommentReview: View {
         .foregroundStyle(theme.danger)
     }
 
-    /// A reviewer conversation's Send All: sends directly, or returns here when a handoff is
-    /// offered so the person makes that choice in Review.
+    /// Return to Review for the batch's progress or to let the person choose a handoff.
     private func sendFromConversation() {
-        if canHandOff { path = NavigationPath() } else { send() }
+        guard canHandOff || !notesDictationBusy else { return }
+        path = NavigationPath()
+        if !canHandOff { send() }
     }
 
     var body: some View {
@@ -663,40 +664,7 @@ struct ScreenCommentReview: View {
             .navigationTitle("Screen comments")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 7) {
-                    if session.isUploading {
-                        ProgressView(
-                            value: session.uploadProgress,
-                            total: Double(max(1, session.records.count))
-                        )
-                        Text(uploadProgressTitle)
-                            .font(.caption.weight(.semibold))
-                        Text(
-                            session.isHandoffPending
-                                ? "Keep \(session.appName) open until the handoff finishes."
-                                : "Keep \(session.appName) open until every comment finishes uploading."
-                        )
-                        .font(.caption)
-                    } else if !session.records.isEmpty {
-                        if session.isHandoffPending { handoffReceipt }
-                        Button(sendTitle, action: send)
-                            .buttonStyle(.borderedProminent)
-                            .tint(theme.primary)
-                            .foregroundStyle(theme.onPrimary)
-                            .disabled(notesDictationBusy)
-                            .accessibilityIdentifier("sendScreenComments")
-                        if let reviewer = session.reviewer, !session.isHandoffPending {
-                            Text("You can send without answering \(reviewer.name)’s questions.")
-                                .font(.caption)
-                                .foregroundStyle(theme.secondaryText)
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 10)
-                .padding(.bottom, 5)
-                .frame(maxWidth: .infinity)
-                .background(theme.background)
+                sendFooter
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -737,6 +705,49 @@ struct ScreenCommentReview: View {
             }
             .interactiveDismissDisabled(session.isUploading)
         }
+    }
+
+    private var sendFooter: some View {
+        VStack(spacing: 7) {
+            if let reference = session.batchReference {
+                Text("Batch ID: \(reference)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(theme.secondaryText)
+                    .accessibilityIdentifier("screenCommentBatchReference")
+            }
+            if session.isUploading {
+                ProgressView(
+                    value: session.uploadProgress,
+                    total: Double(max(1, session.records.count))
+                )
+                Text(uploadProgressTitle)
+                    .font(.caption.weight(.semibold))
+                Text(
+                    session.isHandoffPending
+                        ? "Keep \(session.appName) open until the handoff finishes."
+                        : "Keep \(session.appName) open until every comment finishes uploading."
+                )
+                .font(.caption)
+            } else if !session.records.isEmpty {
+                if session.isHandoffPending { handoffReceipt }
+                Button(sendTitle, action: send)
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.primary)
+                    .foregroundStyle(theme.onPrimary)
+                    .disabled(notesDictationBusy)
+                    .accessibilityIdentifier("sendScreenComments")
+                if let reviewer = session.reviewer, !session.isHandoffPending {
+                    Text("You can send without answering \(reviewer.name)’s questions.")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 5)
+        .frame(maxWidth: .infinity)
+        .background(theme.background)
     }
 
     @ViewBuilder
