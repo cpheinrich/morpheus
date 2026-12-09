@@ -165,15 +165,17 @@ test("persists the exact attempt and admission before one execution and publishe
 });
 
 test("a verified clarification resumes on its exact previous admission with a fresh admission ID", async (t) => {
-  const { runner, options, task, executions, journal, respond, started } = await fixture(t);
+  const { runner, options, task, calls, executions, journal, respond, started } = await fixture(t);
   assert.equal(await runner.tick(), "running");
   const first = await started();
-  first.resolve(output("needs_input", { question: "Which fixture?" }));
+  const blocker = "fixture-check: fixture missing. Which fixture should I use?";
+  first.resolve(output("needs_input", { question: blocker }));
   await setImmediate();
   assert.equal(await runner.tick(), "waiting");
   assert.equal((await journal()).questionId, task.questionId);
   assert.equal((await journal()).admissionId, first.admissionId);
   assert.equal(task.state, awaiting);
+  assert.equal(calls.find(([operation]) => operation === "question")[1].text, blocker);
 
   respond("private reply");
   // Waiting is a verified process exit, so an owned answer is resumable after
