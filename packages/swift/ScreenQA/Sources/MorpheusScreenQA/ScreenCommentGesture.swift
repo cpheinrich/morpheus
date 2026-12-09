@@ -73,6 +73,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
         private var launcherWindow: ScreenCommentHeaderWindow?
         var configuration: ScreenCommentGesture?
         private var keyboardObservers: [NSObjectProtocol] = []
+        private var keyboard: (frame: CGRect, screenBounds: CGRect)?
         private lazy var livePress: UILongPressGestureRecognizer = {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(placeLivePin(_:)))
             press.minimumPressDuration = 0.55
@@ -89,15 +90,23 @@ struct ScreenCommentGesture: UIViewRepresentable {
             for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
                 keyboardObservers.append(
                     NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
-                        notification in
-                        let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                        [weak self] notification in
                         MainActor.assumeIsolated {
-                            QADeviceDiagnostics.keyboardFrame =
-                                name == UIResponder.keyboardWillHideNotification ? nil : frame
+                            self?.updateKeyboard(notification)
                         }
                     })
             }
             updateHeader()
+        }
+
+        private func updateKeyboard(_ notification: Notification) {
+            guard let screen = window?.windowScene?.screen else { return }
+            if let source = notification.object as? UIScreen, source !== screen { return }
+            let frame = notification.name == UIResponder.keyboardWillHideNotification
+                ? nil : notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            QADeviceDiagnostics.keyboardFrame = frame
+            keyboard = frame.map { ($0, screen.coordinateSpace.bounds) }
+            updateOverlay()
         }
 
         func detach() {
@@ -109,6 +118,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
             launcherWindow = nil
             keyboardObservers.forEach(NotificationCenter.default.removeObserver)
             keyboardObservers = []
+            keyboard = nil
             QADeviceDiagnostics.keyboardFrame = nil
             window = nil
         }
@@ -130,7 +140,9 @@ struct ScreenCommentGesture: UIViewRepresentable {
             let header = makeHeader(in: scene)
             let safeBounds = header.bounds.inset(by: header.safeAreaInsets)
             let isUpper = Self.upperPositions.object(forKey: scene)?.boolValue ?? false
-            let layout = ScreenCommentControlLayout(in: safeBounds, showsLive: configuration.showsLive, isUpper: isUpper)
+            let layout = ScreenCommentControlLayout(
+                in: safeBounds, keyboardFrame: keyboardFrame(in: header, on: scene.screen),
+                showsLive: configuration.showsLive, isUpper: isUpper)
             let onMove: () -> Void = { [weak self, weak scene] in
                 guard let self, let scene, self.window?.windowScene === scene else { return }
                 Self.upperPositions.setObject(NSNumber(value: !isUpper), forKey: scene)
@@ -144,6 +156,13 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 frame: header.convert(layout.launcher, to: launcherWindow ?? header),
                 scene: scene, configuration: configuration, isUpper: isUpper, onMove: onMove,
                 visible: configuration.showsLauncher && !showsModal)
+        }
+
+        private func keyboardFrame(in header: UIWindow, on screen: UIScreen) -> CGRect? {
+            let space = screen.coordinateSpace
+            // A rotation can lay out the window before UIKit reports the keyboard's new frame.
+            guard let keyboard, keyboard.screenBounds == space.bounds else { return nil }
+            return header.convert(keyboard.frame, from: space)
         }
 
         private func updateHeaderWindow(
@@ -289,21 +308,31 @@ struct ScreenCommentControlLayout {
     let launcher: CGRect
     let wraps: Bool
 
-    init(in safeBounds: CGRect, showsLive: Bool, isUpper: Bool) {
+    init(in safeBounds: CGRect, keyboardFrame: CGRect? = nil, showsLive: Bool, isUpper: Bool) {
         let trailing = safeBounds.maxX - 8
         let width = max(0, min(420, safeBounds.width - 16))
         wraps = ScreenCommentToolbar.wraps(width: width, showsLive: showsLive)
         let height = ScreenCommentToolbar.height(wraps: wraps)
+        let available = Self.boundsAboveKeyboard(safeBounds, keyboardFrame: keyboardFrame)
         // Prefer the quarter points. Clamp in short windows to fit the safe bounds and keep
         // the two positions disjoint whenever the safe height fits two toolbars.
-        let distance = min(max(safeBounds.height / 4, height / 2), max(0, (safeBounds.height - height) / 2))
-        let centerY = safeBounds.midY + (isUpper ? -distance : distance)
+        let distance = min(max(available.height / 4, height / 2), max(0, (available.height - height) / 2))
+        let centerY = available.midY + (isUpper ? -distance : distance)
         toolbar = CGRect(x: trailing - width, y: centerY - height / 2, width: width, height: height)
         let launcherWidth = ScreenCommentLauncherOverlay.width
         let launcherHeight = ScreenCommentLauncher.size
         launcher = CGRect(
             x: trailing - launcherWidth, y: centerY - launcherHeight / 2,
             width: launcherWidth, height: launcherHeight)
+    }
+
+    private static func boundsAboveKeyboard(_ safeBounds: CGRect, keyboardFrame: CGRect?) -> CGRect {
+        // Only a keyboard that overlaps the bottom edge removes a strip from the layout.
+        guard let keyboardFrame, keyboardFrame.maxY >= safeBounds.maxY else { return safeBounds }
+        let overlap = safeBounds.intersection(keyboardFrame)
+        guard !overlap.isEmpty, overlap.minY > safeBounds.minY else { return safeBounds }
+        return CGRect(x: safeBounds.minX, y: safeBounds.minY, width: safeBounds.width,
+                      height: overlap.minY - safeBounds.minY)
     }
 }
 

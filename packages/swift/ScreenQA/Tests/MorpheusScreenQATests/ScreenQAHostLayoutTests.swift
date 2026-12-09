@@ -15,6 +15,36 @@ struct ScreenQAHostLayoutTests {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     }
 
+    @Test func bothControlPositionsFitAboveAPartiallyOverlappingDockedKeyboard() {
+        let safeBounds = CGRect(x: 20, y: 60, width: 390, height: 720)
+        let keyboard = CGRect(x: 200, y: 540, width: 280, height: 300)
+        let upper = ScreenCommentControlLayout(
+            in: safeBounds, keyboardFrame: keyboard, showsLive: true, isUpper: true)
+        let lower = ScreenCommentControlLayout(
+            in: safeBounds, keyboardFrame: keyboard, showsLive: true, isUpper: false)
+
+        #expect(upper.toolbar == CGRect(x: 28, y: 130, width: 374, height: 100))
+        #expect(lower.toolbar == CGRect(x: 28, y: 370, width: 374, height: 100))
+        #expect(upper.launcher == CGRect(x: 310, y: 158, width: 92, height: 44))
+        #expect(lower.launcher == CGRect(x: 310, y: 398, width: 92, height: 44))
+        #expect(upper.wraps && lower.wraps)
+    }
+
+    @Test(arguments: [
+        CGRect(x: 20, y: 780, width: 390, height: 300), // Below the safe area.
+        CGRect(x: 410, y: 540, width: 280, height: 300), // Beside the window.
+        CGRect(x: 100, y: 540, width: 280, height: 239), // Floating.
+        CGRect(x: 20, y: 60, width: 390, height: 720), // No usable space above it.
+    ])
+    func framesStayAtTheirUsualPositionWithoutUsableDockedOcclusion(keyboard: CGRect) {
+        let safeBounds = CGRect(x: 20, y: 60, width: 390, height: 720)
+        let lower = ScreenCommentControlLayout(
+            in: safeBounds, keyboardFrame: keyboard, showsLive: false, isUpper: false)
+
+        #expect(lower.toolbar == CGRect(x: 28, y: 574, width: 374, height: 52))
+        #expect(lower.launcher == CGRect(x: 310, y: 578, width: 92, height: 44))
+    }
+
     @Test func hostContentKeepsItsFrameAndSafeAreaAcrossQAStates() async throws {
         let fixture = HostFixture()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))

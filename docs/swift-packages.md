@@ -112,10 +112,11 @@ resolve dependencies with the app's toolchain, and commit the resulting `Package
 
 Screen QA floats its launcher and toolbar above the app and its sheets. They start in the lower
 part of the window, leaving top navigation accessible. Tap **Move** to switch between the lower
-and upper positions and uncover a host control or pin target. The scene keeps the position
-when switching between the launcher and toolbar. Outside the QA controls, taps reach the app
-except when placement is armed or a QA sheet or prompt is open. When placement is armed, Move
-keeps it armed. Tap Cancel placement to use the host controls again.
+and upper positions and uncover a host control or pin target. A docked software keyboard
+places both positions in the space above it. The scene keeps the selected position when the
+keyboard hides and when switching between the launcher and toolbar. Outside the QA controls,
+taps reach the app except when placement is armed or a QA sheet or prompt is open. When
+placement is armed, Move keeps it armed. Tap Cancel placement to use the host controls again.
 
 The host owns its layout and safe areas throughout the QA session. The deprecated
 `screenQAActiveToolbarHeight` and `screenQAInactiveLauncherTrailingInset` both return zero, and
