@@ -77,6 +77,17 @@ never submit a local task to a different machine by guessing its project path.
     AGENTS.md/CLAUDE.md remain project instructions. Shared full access means this is an
     ownership convention, not an OS-level write sandbox. Do not create cross-store symlinks.
 
+**Ownership and provider preference.** Give one worker a cohesive change (a whole screen or
+feature, not slices of it) through focused tests and rendered evidence of the exact candidate
+commit. You then run the independent review with a separate reviewer and own publishing. Send
+concrete corrections to the same worker conversation when the route permits: state the review
+outcome, rationale, applicable acceptance criteria, exact evidence and correction, and add no
+verification the repository does not require. When choosing the provider for a new route or
+Fleet task, prefer Codex for frontend, UI/UX and visual work and Claude for unusually complex
+backend work. An existing owner, sound scope, availability, quota, enrollment and an explicit
+user choice come first; this is guidance, not a gate. The README's verified-screen checklist
+covers visible changes.
+
 When routing picks Codex behind a gateway, the worker uses the Factory selection and a
 sandbox no wider than this task's. It cannot ask mid-run: its question arrives as `needs_input`
 and resumes through `factory_delegate` as described above. The legacy `claude_*` tools remain only
