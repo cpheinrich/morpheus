@@ -257,13 +257,15 @@ struct ScreenCommentGesture: UIViewRepresentable {
             var presented = root.presentedViewController
             var activeIDs = Set<ObjectIdentifier>()
             while let controller = presented {
+                presented = controller.presentedViewController
+                // Centered alerts have no navigation controls to reserve space for.
+                guard !(controller is UIAlertController) else { continue }
                 let id = ObjectIdentifier(controller)
                 activeIDs.insert(id)
                 if modalInsets[id] == nil { modalInsets[id] = WeakController(controller) }
                 if let original = modalInsets[id]?.originalInsets {
                     controller.additionalSafeAreaInsets.top = original.top + topInset
                 }
-                presented = controller.presentedViewController
             }
             for (id, stored) in modalInsets where !activeIDs.contains(id) {
                 stored.value?.additionalSafeAreaInsets = stored.originalInsets

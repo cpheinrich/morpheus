@@ -112,6 +112,14 @@ resolve dependencies with the app's toolchain, and commit the resulting `Package
 
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
+
+For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.
+The same ID remains visible on retry and appears in the success alert, where **Copy Batch ID**
+copies it. The ID uses the first two groups of the batch UUID in uppercase, such as
+`QA-1ABC23EF-45DE`. The sender and optional handoff receive the full UUID. To look up a batch,
+match the two displayed groups against the stored session UUIDs in the relevant app, then fetch
+all reports with the matched full UUID.
+
 Host-owned review screens can use `ScreenQAReviewNotes` with their own title, prompt, accessibility
 identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfiguration.Dictation`
 accessory and a busy binding. The caller can use that binding to disable submission during dictation.

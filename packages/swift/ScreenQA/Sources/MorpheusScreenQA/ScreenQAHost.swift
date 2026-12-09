@@ -490,12 +490,15 @@ public struct ScreenQAHost<Content: View>: View {
             Text(controller.error ?? "Please try again.")
         }
         .alert(completionTitle, isPresented: $session.didComplete) {
+            if let reference = session.completedBatchReference {
+                Button("Copy Batch ID") {
+                    guard session.completedBatchReference == reference else { return }
+                    UIPasteboard.general.string = reference
+                }
+            }
             Button("Done") {}
         } message: {
-            Text(
-                session.didQueueHandoff
-                    ? configuration.handoff?.completionMessage ?? "All screen comments and screenshots were uploaded."
-                    : "All screen comments and screenshots were uploaded.")
+            Text(completionMessage)
         }
     }
 
@@ -506,6 +509,13 @@ public struct ScreenQAHost<Content: View>: View {
 
     private var completionTitle: String {
         session.didQueueHandoff ? configuration.handoff?.completionTitle ?? "Comments saved" : "Comments saved"
+    }
+
+    private var completionMessage: String {
+        let uploaded = "All screen comments and screenshots were uploaded."
+        let message = session.didQueueHandoff ? configuration.handoff?.completionMessage ?? uploaded : uploaded
+        guard let reference = session.completedBatchReference else { return message }
+        return "\(message)\n\nBatch ID: \(reference)"
     }
 
     private var gesture: some View {
