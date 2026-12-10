@@ -3525,12 +3525,15 @@ settings and session records stay outside the repository. The release status (`e
 default `off`) is repository-owned; the only per-machine switch is the private settings
 file's `mode`, which reinstalling never overwrites. `manual` and the legacy `automatic` value both
 mean model-directed delegation: hooks never dispatch a user prompt. Both roots see the same
-provider-neutral `factory_*` tools, with root identity injected by the MCP host; the root
-decides when to delegate (an explicit user request to use or avoid the Factory binds), remains
-manager and verifier, and the first successful primary launch pins provider and gateway for that
-root session. Agent discovery uses gateway workers only; Paperclip pool tools are not exposed.
+provider-neutral `factory_*` tools, with root identity injected by the MCP host. The controller
+owns the outcome and decides whether and how much to delegate. Use the [delegation
+guidance](plugins/factory/README.md#model-directed-delegation) to weigh worker benefits against
+handoff costs. Honor explicit routing requests and existing workflow rules. The first successful
+primary launch pins provider and gateway for that root session. Agent discovery uses gateway
+workers only; Paperclip pool tools are not exposed.
 One worker owns a cohesive implementation through focused tests and rendered evidence of the
-exact candidate. The controller keeps independent review and publishing and returns concrete
+exact candidate. The controller arranges independent review through an eligible fresh reviewer
+where the project requires it, owns publishing, and returns concrete
 corrections to the same worker where the route permits. When choosing a provider for new work,
 coordinators softly prefer Codex for frontend and visual work and Claude for unusually complex
 backend work. Existing ownership, scope, capacity, enrollment and explicit user choice come

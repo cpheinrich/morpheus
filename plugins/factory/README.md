@@ -181,10 +181,12 @@ desktop MCP connections may be shared or outlive the chat that launched them. A 
 malformed identity still refuses delegation. Every run-control operation
 also verifies that the run belongs to that root session.
 
-- **Judgment and user precedence.** An explicit request to use the Factory requires delegation;
-  an explicit request to keep work local prohibits it. Otherwise the root uses its normal
-  sub-agent judgment: quick interactive work stays local, while a bounded larger chunk may be
-  delegated. There is no separate classifier.
+- **Decide whether to delegate.** The controller can do the work directly or use the Factory
+  when independent parallel work, better tools or expertise, or available subscription headroom
+  justify the queue time, briefing, integration, verification and likely rework. Keep tightly
+  coupled work and rapid feedback with the current owner. Honor explicit requests to use or
+  avoid the Factory and any routing required by an existing workflow. When independent review
+  is required, use an eligible fresh reviewer. Factory is one option.
 - **Sticky primary worker.** The route is pinned as described above. The primary conversation
   keeps the working directory of its first launch (Claude resumes a session only from that
   directory) and spans every repository its task maps; see
@@ -203,7 +205,7 @@ also verifies that the run belongs to that root session.
   `factory_delegate` with the originating `runId`; a live Claude question uses `factory_answer`.
 - **One implementation owner.** Give one worker a cohesive change, such as a whole screen or
   feature rather than slices of it, through focused tests and rendered evidence of the exact
-  candidate commit. The controller then runs the independent review with a separate reviewer
+  candidate commit. The controller arranges required independent review with a separate reviewer
   and owns publishing. Send concrete corrections to the same worker conversation when the
   route permits. That private reply states the review outcome, its rationale, the applicable
   acceptance criteria, the exact evidence and the correction. It adds no verification beyond
