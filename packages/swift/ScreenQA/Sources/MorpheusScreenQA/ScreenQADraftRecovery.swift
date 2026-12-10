@@ -22,15 +22,32 @@ public struct ScreenQATextLimits: Equatable, Sendable {
     /// Maximum UTF-8 bytes of trimmed batch Notes, checked at Send. Notes are never clipped.
     public var notesMaximumUTF8Bytes: Int?
 
+    /// Maximum Unicode scalars of a trimmed pinned comment, checked before Save and Send.
+    public var commentMaximumUnicodeScalars: Int?
+
     public init(commentMaximumUTF8Bytes: Int? = nil, notesMaximumUTF8Bytes: Int? = nil) {
+        self.init(
+            commentMaximumUTF8Bytes: commentMaximumUTF8Bytes, notesMaximumUTF8Bytes: notesMaximumUTF8Bytes,
+            commentMaximumUnicodeScalars: nil)
+    }
+
+    public init(
+        commentMaximumUTF8Bytes: Int? = nil, notesMaximumUTF8Bytes: Int? = nil,
+        commentMaximumUnicodeScalars: Int?
+    ) {
         self.commentMaximumUTF8Bytes = commentMaximumUTF8Bytes
         self.notesMaximumUTF8Bytes = notesMaximumUTF8Bytes
+        self.commentMaximumUnicodeScalars = commentMaximumUnicodeScalars
     }
 
     static let defaultCommentCharacters = 5_000
 
     func validate(comment: String) throws {
         let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let limit = commentMaximumUnicodeScalars {
+            let count = trimmed.unicodeScalars.count
+            guard count <= limit else { throw ScreenQACommentScalarLimitError(count: count, limit: limit) }
+        }
         if let limit = commentMaximumUTF8Bytes, trimmed.utf8.count > limit {
             throw ScreenCommentSessionError.commentTooLong(bytes: trimmed.utf8.count, limit: limit)
         }
@@ -47,7 +64,17 @@ public struct ScreenQATextLimits: Equatable, Sendable {
     /// Whether the editor may offer Save. A configured limit always offers Save, which explains
     /// an overflow; the default keeps the original 5,000-character rule.
     func allowsSaveAttempt(_ message: String) -> Bool {
-        commentMaximumUTF8Bytes != nil || message.count <= Self.defaultCommentCharacters
+        commentMaximumUTF8Bytes != nil || commentMaximumUnicodeScalars != nil
+            || message.count <= Self.defaultCommentCharacters
+    }
+}
+
+struct ScreenQACommentScalarLimitError: LocalizedError, Equatable {
+    let count: Int
+    let limit: Int
+
+    var errorDescription: String? {
+        "This comment has \(count.formatted()) characters. Shorten it to \(limit.formatted()) and try again."
     }
 }
 

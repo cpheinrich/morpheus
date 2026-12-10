@@ -220,7 +220,7 @@ public struct ScreenQAConfiguration {
     public var showsBatchNotes: Bool
     /// Optional Live QA transport and capture policy for the active toolbar.
     public var liveSession: ScreenQALiveSessionConfiguration?
-    /// Optional backend-aligned byte limits; the default keeps the original limits.
+    /// Optional backend-aligned text limits; the default keeps the original limits.
     public var textLimits: ScreenQATextLimits
     /// Optional durable accessory for the pin editor. See `ScreenQADraftAccessoryContext`.
     public var draftAccessory: DraftAccessory?
