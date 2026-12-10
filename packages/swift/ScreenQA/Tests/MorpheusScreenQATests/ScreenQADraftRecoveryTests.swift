@@ -262,6 +262,89 @@ struct ScreenQADraftRecoveryTests {
         #expect(sent == 1)
     }
 
+    @Test func scalarLimitRetainsOverflowAndSendsExactlyTheMaximum() async throws {
+        let uid = "draft-scalar-limit-\(UUID().uuidString)"
+        let candidate = try syntheticCandidate()
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        session.textLimits = ScreenQATextLimits(
+            commentMaximumUTF8Bytes: 400_000, commentMaximumUnicodeScalars: 100_000)
+        let overflow = String(repeating: "a", count: 100_001)
+        try session.stage(candidate)
+        #expect(session.textLimits.allowsSaveAttempt(overflow))
+        #expect(throws: ScreenQACommentScalarLimitError(count: 100_001, limit: 100_000)) {
+            try session.savePendingDraft(message: overflow)
+        }
+        #expect(session.records.isEmpty)
+        let relaunched = makeSession()
+        relaunched.useAccount(uid)
+        relaunched.textLimits = session.textLimits
+        #expect(relaunched.pendingDraft?.message == overflow)
+        #expect(try Data(contentsOf: relaunched.pendingImageURL(candidate.id.uuidString, uid: uid)) == candidate.jpeg)
+
+        let exact = String(repeating: "🧪", count: 100_000)
+        try relaunched.savePendingDraft(message: exact)
+        var sent: [String] = []
+        await relaunched.submit(currentUserID: uid, isAllowed: true) { record, photo, _, _, _, _ in
+            #expect(photo == candidate.jpeg)
+            sent.append(record.message)
+        }
+        #expect(sent == [exact])
+        #expect(relaunched.records.isEmpty)
+    }
+
+    @Test func oversizedLegacySavedCommentRemainsEditableAfterSendPreflight() async throws {
+        let uid = "draft-legacy-scalars-\(UUID().uuidString)"
+        let candidate = try syntheticCandidate()
+        let legacy = makeSession()
+        legacy.useAccount(uid)
+        defer { try? legacy.discard() }
+        let overflow = String(repeating: "e" + String(repeating: "\u{0301}", count: 25), count: 4_000)
+        #expect(overflow.count == 4_000)
+        #expect(overflow.unicodeScalars.count == 104_000)
+        try legacy.stage(candidate)
+        try legacy.savePendingDraft(message: overflow)
+
+        let upgraded = makeSession()
+        upgraded.useAccount(uid)
+        upgraded.textLimits = ScreenQATextLimits(
+            commentMaximumUTF8Bytes: 400_000, commentMaximumUnicodeScalars: 100_000)
+        var sent: [String] = []
+        await upgraded.submit(currentUserID: uid, isAllowed: true) { record, _, _, _, _, _ in
+            sent.append(record.message)
+        }
+        #expect(sent.isEmpty)
+        #expect(upgraded.uploadError == ScreenQACommentScalarLimitError(count: 104_000, limit: 100_000).localizedDescription)
+        let record = try #require(upgraded.records.first)
+        #expect(record.sendStarted != true)
+        #expect(upgraded.canEdit(record))
+        try upgraded.stageEdit(of: record.id)
+        #expect(upgraded.pendingDraft?.message == overflow)
+
+        // Composing the first accent per grapheme saves 4,000 scalars without changing the words.
+        let exact = String(repeating: "é" + String(repeating: "\u{0301}", count: 24), count: 4_000)
+        #expect(exact == overflow)
+        #expect(exact.unicodeScalars.count == 100_000)
+        #expect(!exact.utf8.elementsEqual(overflow.utf8))
+        try upgraded.updatePendingMessage(exact)
+        try upgraded.dropPendingDraftIfUnchanged()
+
+        let relaunched = makeSession()
+        relaunched.useAccount(uid)
+        relaunched.textLimits = upgraded.textLimits
+        let pending = try #require(relaunched.pendingDraft)
+        #expect(pending.message.utf8.elementsEqual(exact.utf8))
+        try relaunched.savePendingDraft(message: pending.message)
+        await relaunched.submit(currentUserID: uid, isAllowed: true) { record, photo, _, _, _, _ in
+            #expect(record.id == candidate.id.uuidString)
+            #expect(photo == candidate.jpeg)
+            sent.append(record.message)
+        }
+        #expect(sent.count == 1)
+        #expect(try #require(sent.first).utf8.elementsEqual(exact.utf8))
+    }
+
     @Test func defaultLimitsAreUnchanged() {
         let limits = ScreenQATextLimits()
         #expect(limits.allowsSaveAttempt(String(repeating: "a", count: 5_000)))

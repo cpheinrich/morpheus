@@ -22,15 +22,32 @@ public struct ScreenQATextLimits: Equatable, Sendable {
     /// Maximum UTF-8 bytes of trimmed batch Notes, checked at Send. Notes are never clipped.
     public var notesMaximumUTF8Bytes: Int?
 
+    /// Maximum Unicode scalars of a trimmed pinned comment, checked before Save and Send.
+    public var commentMaximumUnicodeScalars: Int?
+
     public init(commentMaximumUTF8Bytes: Int? = nil, notesMaximumUTF8Bytes: Int? = nil) {
+        self.init(
+            commentMaximumUTF8Bytes: commentMaximumUTF8Bytes, notesMaximumUTF8Bytes: notesMaximumUTF8Bytes,
+            commentMaximumUnicodeScalars: nil)
+    }
+
+    public init(
+        commentMaximumUTF8Bytes: Int? = nil, notesMaximumUTF8Bytes: Int? = nil,
+        commentMaximumUnicodeScalars: Int?
+    ) {
         self.commentMaximumUTF8Bytes = commentMaximumUTF8Bytes
         self.notesMaximumUTF8Bytes = notesMaximumUTF8Bytes
+        self.commentMaximumUnicodeScalars = commentMaximumUnicodeScalars
     }
 
     static let defaultCommentCharacters = 5_000
 
     func validate(comment: String) throws {
         let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let limit = commentMaximumUnicodeScalars {
+            let count = trimmed.unicodeScalars.count
+            guard count <= limit else { throw ScreenQACommentScalarLimitError(count: count, limit: limit) }
+        }
         if let limit = commentMaximumUTF8Bytes, trimmed.utf8.count > limit {
             throw ScreenCommentSessionError.commentTooLong(bytes: trimmed.utf8.count, limit: limit)
         }
@@ -47,7 +64,17 @@ public struct ScreenQATextLimits: Equatable, Sendable {
     /// Whether the editor may offer Save. A configured limit always offers Save, which explains
     /// an overflow; the default keeps the original 5,000-character rule.
     func allowsSaveAttempt(_ message: String) -> Bool {
-        commentMaximumUTF8Bytes != nil || message.count <= Self.defaultCommentCharacters
+        commentMaximumUTF8Bytes != nil || commentMaximumUnicodeScalars != nil
+            || message.count <= Self.defaultCommentCharacters
+    }
+}
+
+struct ScreenQACommentScalarLimitError: LocalizedError, Equatable {
+    let count: Int
+    let limit: Int
+
+    var errorDescription: String? {
+        "This comment has \(count.formatted()) characters. Shorten it to \(limit.formatted()) and try again."
     }
 }
 
@@ -76,7 +103,8 @@ public struct ScreenQAPendingDraft: Codable, Equatable, Identifiable {
     public internal(set) var revision: String? = UUID().uuidString
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.message == rhs.message && lhs.pendingOperations == rhs.pendingOperations
+        lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.message.utf8.elementsEqual(rhs.message.utf8)
+            && lhs.pendingOperations == rhs.pendingOperations
             && lhs.appliedOperations == rhs.appliedOperations && lhs.cancelledOperations == rhs.cancelledOperations
             && lhs.capturedAt == rhs.capturedAt
     }
@@ -221,7 +249,8 @@ extension ScreenCommentSession {
 
     /// Persists unsaved editor text. A failed write restores the last durable text.
     func updatePendingMessage(_ message: String) throws {
-        guard var draft = pendingDraft, draft.message != message else { return }
+        // Canonically equivalent strings can have different counts under the host's text limits.
+        guard var draft = pendingDraft, !draft.message.utf8.elementsEqual(message.utf8) else { return }
         let previous = draft
         draft.message = message
         try write(draft, restoring: previous)
@@ -262,7 +291,7 @@ extension ScreenCommentSession {
         else { throw ScreenCommentSessionError.draftUnavailable }
         pendingDraft = nil
         do {
-            if records[index].message == draft.message {
+            if records[index].message.utf8.elementsEqual(draft.message.utf8) {
                 try persist()
             } else {
                 try updateMessage(for: draft.id, message: draft.message, reviewAllowed: reviewAllowed)
@@ -293,7 +322,8 @@ extension ScreenCommentSession {
     /// comment with no accessory work. A new pin, even image-only, stays until Save or Discard.
     func dropPendingDraftIfUnchanged() throws {
         guard let draft = pendingDraft, draft.editsSavedComment == true, draft.pendingOperations.isEmpty,
-            draft.appliedOperations.isEmpty, records.first(where: { $0.id == draft.id })?.message == draft.message
+            draft.appliedOperations.isEmpty, let saved = records.first(where: { $0.id == draft.id }),
+            saved.message.utf8.elementsEqual(draft.message.utf8)
         else { return }
         try discardPendingDraft()
     }

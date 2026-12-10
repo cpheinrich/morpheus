@@ -215,12 +215,17 @@ directly in the account folder, `accessories/` or the pending draft's ID folder 
 
 #### Text limits
 
-`ScreenQAConfiguration(textLimits: ScreenQATextLimits(commentMaximumUTF8Bytes:notesMaximumUTF8Bytes:))`
-aligns limits with the host's backend. Both default to `nil`, which keeps the original
-5,000-character comment rule and the 2,000-UTF-16-unit notes clip. When a limit is configured,
-the trimmed text's UTF-8 byte count is checked on Save for comments and on Send for each unsent
-comment and the notes. Text over the limit is never truncated. It stays editable and stored, and
-Save or Send shows the byte count and limit. The handoff's `maximumMessageBytes` check is unchanged.
+Pass `ScreenQATextLimits` to `ScreenQAConfiguration.textLimits` to match the backend. A host
+can set `commentMaximumUTF8Bytes`, `commentMaximumUnicodeScalars`, and
+`notesMaximumUTF8Bytes`. The defaults keep the original 5,000-character comment rule and the
+2,000-UTF-16-unit notes clip.
+
+The package checks each configured limit against trimmed text. On Save, an oversized comment
+stays in its editable draft with the original screenshot. On Send, the package checks saved
+comments before recording an upload attempt, so an oversized unsent comment from an earlier
+build can still be edited. Text keeps its exact Unicode representation, including when an edit
+uses a canonically equivalent form with a different scalar count. The error explains the active limit. The separate handoff uses
+`maximumMessageBytes`.
 
 For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.
 The same ID remains visible on retry and appears in the success alert, where **Copy Batch ID**
