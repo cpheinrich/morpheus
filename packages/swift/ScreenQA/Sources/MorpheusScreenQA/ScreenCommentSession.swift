@@ -757,12 +757,18 @@ public final class ScreenCommentSession: ObservableObject {
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
         guard handoffOption == nil else { return }
         guard !isUploading, !record.uploaded, sendingRecordID != record.id else { return }
+        // A failed write keeps the comment, its unsaved edit, live target and review; files go last.
+        let previous = (records, pendingDraft)
+        let target = liveTargets.removeValue(forKey: record.id)
+        records.removeAll { $0.id == record.id }
+        if pendingDraft?.id == record.id { pendingDraft = nil }
+        do { try persist() } catch {
+            (records, pendingDraft) = previous
+            liveTargets[record.id] = target
+            throw error
+        }
         reviewTasks.removeValue(forKey: record.id)?.cancel()
         reviewTaskTokens.removeValue(forKey: record.id)
-        records.removeAll { $0.id == record.id }
-        liveTargets.removeValue(forKey: record.id)
-        if pendingDraft?.id == record.id { pendingDraft = nil }
-        try persist()
         try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid))
         try? FileManager.default.removeItem(at: accessoryDirectoryURL(record.id, uid: uid))
     }

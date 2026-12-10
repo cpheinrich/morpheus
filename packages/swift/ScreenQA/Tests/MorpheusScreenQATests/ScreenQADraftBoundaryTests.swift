@@ -361,6 +361,64 @@ struct ScreenQADraftBoundaryTests {
         #expect(entries(current) == ["ledger.bin"])
     }
 
+    // MARK: Transactional Remove (SQA-06)
+
+    @Test func aFailedRemoveKeepsTheCommentItsEditAndCheckpointUntilARemoveSucceeds() async throws {
+        let uid = "draft-remove-denied-\(UUID().uuidString)"
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        try session.add(try syntheticCandidate(color: .systemGreen), message: "Saved synthetic comment")
+        let record = try #require(session.records.first)
+        let target = try #require(session.liveTargets[record.id])
+        let jpeg = try Data(contentsOf: session.imageURL(for: record, uid: uid))
+        try session.stageEdit(of: record.id)
+        try session.updatePendingMessage("Unsaved synthetic edit")
+        let scope = try #require(session.pendingDraftScope)
+        let checkpoint = try session.accessoryDirectory(for: scope).appending(path: "checkpoint.bin")
+        try Data([0x61, 0x62]).write(to: checkpoint)
+        try session.beginAccessoryOperation("op-b", scope: scope)
+        try session.beginAccessoryOperation("op-a", scope: scope)
+        let draft = try #require(session.pendingDraft)
+        let folder = session.folderURL(for: uid)
+        let manifest = session.manifestURL(for: uid)
+        let stored = try Data(contentsOf: manifest)
+
+        try await withPermissions(0o555, on: folder) {
+            #expect(throws: (any Error).self) { try session.remove(record) }
+        }
+        #expect(try Data(contentsOf: manifest) == stored)
+        #expect(session.records.map(\.id) == [record.id] && session.records[0].message == record.message)
+        #expect(session.pendingDraft == draft)
+        #expect(session.pendingDraft?.revision == scope.draftRevision)
+        #expect(session.pendingDraft?.pendingOperations == ["op-b", "op-a"])
+        #expect(session.liveTargets[record.id] === target)
+        #expect(try Data(contentsOf: checkpoint) == Data([0x61, 0x62]))
+
+        // Access returns: the next write keeps the comment and its edit, and so does a relaunch.
+        session.updateNotes("Notes after the failed Remove")
+        let relaunched = makeSession()
+        relaunched.useAccount(uid)
+        #expect(relaunched.notes == "Notes after the failed Remove")
+        #expect(relaunched.records.map(\.id) == [record.id] && relaunched.records[0].message == record.message)
+        #expect(try Data(contentsOf: relaunched.imageURL(for: record, uid: uid)) == jpeg)
+        #expect(relaunched.pendingDraft?.message == "Unsaved synthetic edit")
+        #expect(relaunched.pendingDraftScope == scope)
+        #expect(relaunched.pendingDraft?.pendingOperations == ["op-b", "op-a"])
+        #expect(try Data(contentsOf: checkpoint) == Data([0x61, 0x62]))
+
+        // A successful Remove drops the comment, its edit, screenshot and accessory files.
+        try relaunched.remove(record)
+        #expect(relaunched.records.isEmpty && relaunched.pendingDraft == nil)
+        #expect(relaunched.liveTargets[record.id] == nil)
+        #expect(!FileManager.default.fileExists(atPath: relaunched.imageURL(for: record, uid: uid).path))
+        #expect(!FileManager.default.fileExists(atPath: relaunched.accessoryDirectoryURL(record.id, uid: uid).path))
+        let reopened = makeSession()
+        reopened.useAccount(uid)
+        #expect(reopened.records.isEmpty && reopened.pendingDraft == nil)
+        #expect(reopened.notes == "Notes after the failed Remove")
+    }
+
     // MARK: Review discard copy (SQA-05)
 
     @Test func reviewOpensAPendingEditWithTheDiscardChangesCopy() throws {
