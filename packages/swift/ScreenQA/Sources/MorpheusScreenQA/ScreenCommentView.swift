@@ -333,6 +333,7 @@ struct ScreenCommentOverlay: View {
     @Binding var candidate: ScreenCommentCandidate?
     @Binding var showingReview: Bool
     let onSave: (ScreenCommentCandidate, String) throws -> Void
+    var recoveredDraftID: String? = nil
     let onEditorDismissed: () -> Void
     let isPlacing: Bool
     let onKeepDrafts: () -> Void
@@ -384,12 +385,7 @@ struct ScreenCommentOverlay: View {
         .sheet(item: $candidate, onDismiss: onEditorDismissed) { candidate in
             configuration.decorateSheet(
                 AnyView(
-                    ScreenCommentEditor(
-                        theme: configuration.theme, dictation: configuration.dictation,
-                        image: candidate.image, metadata: candidate.metadata, number: session.records.count + 1
-                    ) { message in
-                        try onSave(candidate, message)
-                    }))
+                    pinEditor(for: candidate)))
         }
         .sheet(isPresented: $showingReview) {
             configuration.decorateSheet(
@@ -401,6 +397,30 @@ struct ScreenCommentOverlay: View {
             Button("Continue commenting", role: .cancel) {}
         } message: {
             Text("Your unsent comments and screenshots are saved on this device.")
+        }
+    }
+}
+
+extension ScreenCommentOverlay {
+    /// The pin editor. A staged pin binds its text to the durable pending draft, so every edit is
+    /// on disk before Save; Discard removes it. An unstaged candidate keeps the original flow.
+    @ViewBuilder
+    func pinEditor(for candidate: ScreenCommentCandidate) -> some View {
+        let draft = session.pendingDraft?.id == candidate.id.uuidString ? session.pendingDraft : nil
+        let savedIndex = draft?.editsSavedComment == true ? session.records.firstIndex { $0.id == draft?.id } : nil
+        ScreenCommentEditor(
+            theme: configuration.theme,
+            dictation: draft == nil
+                ? configuration.dictation : session.accessoryDictation(configuration.draftAccessory) ?? configuration.dictation,
+            image: draft == nil ? candidate.image : session.pendingImage() ?? candidate.image,
+            metadata: candidate.metadata, number: (savedIndex ?? session.records.count) + 1,
+            limits: configuration.textLimits,
+            draft: draft == nil ? nil : session.pendingTextBinding,
+            recovered: draft != nil && recoveredDraftID == candidate.id.uuidString,
+            editsSavedComment: savedIndex != nil,
+            onDiscard: draft == nil ? nil : { try session.discardPendingDraft() }
+        ) { message in
+            try onSave(candidate, message)
         }
     }
 }
@@ -484,30 +504,50 @@ struct ScreenCommentEditor: View {
     let number: Int
     let title: String
     let onSave: (String) throws -> Void
-    @State private var message: String
+    let limits: ScreenQATextLimits
+    /// The durable pending text, when this editor edits a staged pin.
+    let draft: Binding<String>?
+    let recovered: Bool
+    let editsSavedComment: Bool
+    let onDiscard: (() throws -> Void)?
+    @State private var localMessage: String
     @State private var errorMessage: String?
     @State private var dictationBusy = false
+    @State private var confirmingDiscard = false
     @FocusState private var messageFocused: Bool
+
+    private var message: String { draft?.wrappedValue ?? localMessage }
+    private var messageBinding: Binding<String> { draft ?? $localMessage }
 
     init(
         theme: ScreenQATheme, dictation: ScreenQAConfiguration.Dictation?,
         image: UIImage?, metadata: ScreenCommentMetadata, number: Int,
-        savedMessage: String? = nil, onSave: @escaping (String) throws -> Void
+        savedMessage: String? = nil, limits: ScreenQATextLimits = ScreenQATextLimits(),
+        draft: Binding<String>? = nil, recovered: Bool = false, editsSavedComment: Bool = false,
+        onDiscard: (() throws -> Void)? = nil,
+        onSave: @escaping (String) throws -> Void
     ) {
+        self.limits = limits
+        self.draft = draft
+        self.recovered = recovered
+        self.editsSavedComment = editsSavedComment
+        self.onDiscard = onDiscard
         self.theme = theme
         self.dictation = dictation
         self.image = image
         self.metadata = metadata
         self.number = number
-        title = savedMessage == nil ? "Add comment" : "Edit comment"
+        title = savedMessage != nil || editsSavedComment
+            ? (recovered ? "Unsaved edit" : "Edit comment") : (recovered ? "Unsaved comment" : "Add comment")
         self.onSave = onSave
-        _message = State(initialValue: savedMessage ?? "")
+        _localMessage = State(initialValue: savedMessage ?? "")
     }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
                 Form {
+                    recoveredNotice
                     if let image {
                         Section {
                             ScreenCommentSnapshot(
@@ -531,14 +571,14 @@ struct ScreenCommentEditor: View {
                                     .padding(.top, 8)
                                     .allowsHitTesting(false)
                                 }
-                                TextEditor(text: $message)
+                                TextEditor(text: messageBinding)
                                     .scrollContentBackground(.hidden)
                                     .frame(height: 140)
                                     .focused($messageFocused)
                                     .accessibilityIdentifier("screenCommentMessage")
                             }
                             if let dictation {
-                                dictation($message, $dictationBusy) { messageFocused = false }
+                                dictation(messageBinding, $dictationBusy) { messageFocused = false }
                             }
                         }
                     }
@@ -546,7 +586,9 @@ struct ScreenCommentEditor: View {
                     if let errorMessage {
                         Label(errorMessage, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(theme.danger)
+                            .accessibilityIdentifier("screenCommentEditorError")
                     }
+                    discardSection
                 }
                 .scrollDismissesKeyboard(.never)
                 .onChange(of: messageFocused) { _, focused in
@@ -572,10 +614,53 @@ struct ScreenCommentEditor: View {
                     }
                     .disabled(
                         dictationBusy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || message.count > 5000
+                            || !limits.allowsSaveAttempt(message)
                     )
                     .accessibilityIdentifier("saveScreenComment")
                 }
+            }
+        }
+    }
+}
+
+extension ScreenCommentEditor {
+    @ViewBuilder
+    private var recoveredNotice: some View {
+        if recovered {
+            Section {
+                Label(
+                    "Recovered unsaved \(editsSavedComment ? "edit" : "comment"). It is kept on this device until you Save or Discard it.",
+                    systemImage: "clock.arrow.circlepath"
+                )
+                .font(.footnote.weight(.semibold))
+                .accessibilityIdentifier("screenCommentRecoveredNotice")
+            }
+        }
+    }
+
+    /// Explicit Discard for a durable draft, confirmed first.
+    @ViewBuilder
+    private var discardSection: some View {
+        if onDiscard != nil {
+            Section {
+                Button(editsSavedComment ? "Discard changes" : "Discard comment", role: .destructive) {
+                    confirmingDiscard = true
+                }
+                .accessibilityIdentifier("discardScreenComment")
+            }
+            .alert(editsSavedComment ? "Discard these changes?" : "Discard this comment?", isPresented: $confirmingDiscard) {
+                Button("Discard", role: .destructive) {
+                    do {
+                        try onDiscard?()
+                        dismiss()
+                    } catch { errorMessage = error.localizedDescription }
+                }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text(
+                    editsSavedComment
+                        ? "The saved comment keeps its previous text."
+                        : "Its screenshot and text are removed from this device.")
             }
         }
     }
@@ -677,16 +762,29 @@ struct ScreenCommentReview: View {
                     reviewer.conversation(session: session, recordID: recordID, onSend: sendFromConversation)
                 }
             }
-            .sheet(item: $editingRecord) { record in
+            .sheet(item: $editingRecord, onDismiss: dropUnchangedEdit) { record in
                 if let index = session.records.firstIndex(where: { $0.id == record.id }) {
+                    // The edit is durable while it is the pending draft; otherwise it stays local.
+                    let isDurable = session.pendingDraft?.id == record.id
                     configuration.decorateSheet(
                         AnyView(
                             ScreenCommentEditor(
-                                theme: theme, dictation: configuration.dictation, image: session.image(for: record),
-                                metadata: record.metadata, number: index + 1, savedMessage: record.message
+                                theme: theme,
+                                dictation: isDurable
+                                    ? session.accessoryDictation(configuration.draftAccessory) ?? configuration.dictation
+                                    : configuration.dictation,
+                                image: session.image(for: record),
+                                metadata: record.metadata, number: index + 1, savedMessage: record.message,
+                                limits: configuration.textLimits,
+                                draft: isDurable ? session.pendingTextBinding : nil,
+                                onDiscard: isDurable ? { try session.discardPendingDraft() } : nil
                             ) { message in
-                                try session.updateMessage(
-                                    for: record.id, message: message, reviewAllowed: configuration.canComment)
+                                if session.pendingDraft?.id == record.id {
+                                    try session.savePendingDraft(message: message, reviewAllowed: configuration.canComment)
+                                } else {
+                                    try session.updateMessage(
+                                        for: record.id, message: message, reviewAllowed: configuration.canComment)
+                                }
                             }))
                 }
             }
@@ -749,6 +847,11 @@ struct ScreenCommentReview: View {
         .padding(.bottom, 5)
         .frame(maxWidth: .infinity)
         .background(theme.background)
+    }
+
+    private func dropUnchangedEdit() {
+        guard session.pendingDraft?.editsSavedComment == true else { return }
+        do { try session.dropPendingDraftIfUnchanged() } catch { session.uploadError = error.localizedDescription }
     }
 
     @ViewBuilder
@@ -841,6 +944,8 @@ struct ScreenCommentReview: View {
             }
             if session.canEdit(record) {
                 Button {
+                    // Persist the edit as the pending draft when no other pin is pending.
+                    try? session.stageEdit(of: record.id)
                     editingRecord = record
                 } label: {
                     HStack(spacing: 12) {

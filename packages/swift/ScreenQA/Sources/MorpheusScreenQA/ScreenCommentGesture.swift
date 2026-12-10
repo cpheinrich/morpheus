@@ -22,6 +22,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
     @Binding var candidate: ScreenCommentCandidate?
     @Binding var showingReview: Bool
     let onSave: (ScreenCommentCandidate, String) throws -> Void
+    var recoveredDraftID: String? = nil
     let onEditorDismissed: () -> Void
     let isPlacing: Bool
     @ObservedObject var session: ScreenCommentSession
@@ -273,6 +274,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 showingExit: configuration.$showingExit,
                 candidate: configuration.$candidate, showingReview: configuration.$showingReview,
                 onSave: configuration.onSave,
+                recoveredDraftID: configuration.recoveredDraftID,
                 onEditorDismissed: configuration.onEditorDismissed,
                 isPlacing: configuration.enabled && configuration.isPlacing,
                 onKeepDrafts: configuration.onKeepDrafts,

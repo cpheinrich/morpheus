@@ -145,6 +145,67 @@ The legacy `accessExplanation` configuration argument is now optional.
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
 
+#### Unsaved pin recovery
+
+A placed pin is written to the account's protected draft folder before the editor opens: the
+original JPEG as `<pin id>.jpg` and a `pendingDraft` entry (pin metadata, frozen diagnostics and
+editor text) in `pending.json`. Each edit rewrites the manifest atomically with complete file
+protection, and the folder stays excluded from backup. Opening a saved, unsent comment from Review
+stores the same kind of draft, marked `editsSavedComment`, while no other draft is pending.
+There is one pending draft per account. While it exists, the pin button reopens it rather than
+placing a new pin.
+
+- Backgrounding keeps the editor and its stored text. Cancel or swipe-down dismissal keeps the
+  draft if it has text, changed edit text or unresolved accessory work, and otherwise drops it.
+- After a relaunch, opening QA mode reopens the draft as **Unsaved comment** or **Unsaved edit**,
+  with the original screenshot and a notice that it stays on this device until Save or Discard.
+- Save turns a new pin into a saved comment with the same ID and screenshot, or replaces the saved
+  comment's text, in one manifest write. Nothing uploads until Send. **Discard comment** removes a
+  new pin's screenshot. **Discard changes** keeps the saved comment as it was. Both remove the
+  draft's accessory files.
+- A successful Send keeps a separate pending draft and moves it to the next batch. Discarding the
+  session, or Discard drafts on exit, removes everything. An account switch closes the editor and
+  loads only that account's draft.
+- Older manifests without `pendingDraft` still load. Older builds ignore the key and leave the
+  draft's JPEG unused in the folder. A corrupt or truncated manifest loads as an empty draft,
+  as before.
+
+#### Draft accessory
+
+`ScreenQAConfiguration(draftAccessory:)` takes `(ScreenQADraftAccessoryContext) -> AnyView`. It
+replaces `dictation` in the comment editor for a pending draft. Review notes keep `dictation`.
+The context has the same `text`, `isBusy` and `endEditing` values as Dictation, plus:
+
+| Member | Contract |
+|---|---|
+| `scope` | `ownerID` (configured account ID), `batchID`, `draftID` (the pin and future report ID), `fieldID` (`"comment"`). Owner, draft and field identify the draft. `batchID` is informational because a Send of other comments moves the draft to a new batch. |
+| `artifactDirectory` | `accessories/<draftID>/` in the account folder. It is protected, excluded from backup, and the same after relaunch. The package deletes it on Save, Discard, comment removal, session discard and exit discard. |
+| `pendingOperations` | Operation IDs begun and not yet resolved, including after relaunch |
+| `begin(operationID:)` | Persists an unresolved operation. Save fails with `accessoryPending` until it is committed or cancelled, or the tester discards the draft. |
+| `commit(text:operationID:)` | Appends text to the editable draft and records the ID in the same atomic write. It returns `.inserted`, or `.alreadyApplied` for a replay, so the text is inserted once. |
+| `cancel(operationID:)` | Resolves an operation without text |
+
+Host ledger protocol for a crash-safe insert:
+
+1. Store the result and its operation ID in `artifactDirectory`.
+2. Call `commit`.
+3. Clear the ledger only after `commit` returns. After a relaunch, replay any remaining ledger
+   entry. `.alreadyApplied` means the text was committed before the crash.
+
+If `commit` throws a write error, nothing was committed. Keep the ledger and retry. `wrongAccount`
+and `draftUnavailable` mean the account changed or the draft was saved or discarded. Do not retry
+for that scope. A missing artifact directory has the same meaning, so drop the ledger. The package
+contains no audio logic. Recording, device failures and transcription belong to the host.
+
+#### Text limits
+
+`ScreenQAConfiguration(textLimits: ScreenQATextLimits(commentMaximumUTF8Bytes:notesMaximumUTF8Bytes:))`
+aligns limits with the host's backend. Both default to `nil`, which keeps the original
+5,000-character comment rule and the 2,000-UTF-16-unit notes clip. When a limit is configured,
+the trimmed text's UTF-8 byte count is checked on Save for comments and on Send for each unsent
+comment and the notes. Text over the limit is never truncated. It stays editable and stored, and
+Save or Send shows the byte count and limit. The handoff's `maximumMessageBytes` check is unchanged.
+
 For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.
 The same ID remains visible on retry and appears in the success alert, where **Copy Batch ID**
 copies it. The ID uses the first two groups of the batch UUID in uppercase, such as

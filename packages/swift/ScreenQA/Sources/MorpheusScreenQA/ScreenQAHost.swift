@@ -187,6 +187,9 @@ public struct ScreenQAConfiguration {
     /// A dictation accessory for the comment editor and review notes: the draft, a flag the
     /// accessory sets while it is busy, and a callback that ends editor focus when dictation starts.
     public typealias Dictation = (Binding<String>, Binding<Bool>, @escaping () -> Void) -> AnyView
+    /// An opt-in editor accessory with a stable draft scope and protected artifact directory.
+    /// When set, it replaces `dictation` in the pin editor; Review notes keep `dictation`.
+    public typealias DraftAccessory = (ScreenQADraftAccessoryContext) -> AnyView
 
     /// The app's name in progress and error copy.
     public var appName: String
@@ -217,6 +220,10 @@ public struct ScreenQAConfiguration {
     public var showsBatchNotes: Bool
     /// Optional Live QA transport and capture policy for the active toolbar.
     public var liveSession: ScreenQALiveSessionConfiguration?
+    /// Optional backend-aligned byte limits; the default keeps the original limits.
+    public var textLimits: ScreenQATextLimits
+    /// Optional durable accessory for the pin editor. See `ScreenQADraftAccessoryContext`.
+    public var draftAccessory: DraftAccessory?
 
     public init(
         appName: String, theme: ScreenQATheme = .standard, accountID: String?, isAvailable: Bool,
@@ -224,8 +231,11 @@ public struct ScreenQAConfiguration {
         send: @escaping ScreenCommentSession.Sender, snapshot: ((ScreenQAPinContext) -> QASnapshot?)? = nil,
         dictation: Dictation? = nil, decorateSheet: @escaping (AnyView) -> AnyView = { $0 },
         handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true,
-        liveSession: ScreenQALiveSessionConfiguration? = nil
+        liveSession: ScreenQALiveSessionConfiguration? = nil,
+        textLimits: ScreenQATextLimits = ScreenQATextLimits(), draftAccessory: DraftAccessory? = nil
     ) {
+        self.textLimits = textLimits
+        self.draftAccessory = draftAccessory
         self.appName = appName
         self.theme = theme
         self.accountID = accountID
@@ -273,6 +283,8 @@ public final class ScreenQAController: ObservableObject {
     @Published var error: String?
     @Published var showingHint = false
     @Published var showingExit = false
+    /// The pending pin the open editor recovered from storage, for its notice.
+    @Published var recoveredDraftID: String?
     /// The latest configuration the host rendered, read again after the capture delay.
     var configuration: ScreenQAConfiguration?
     var liveSceneIsActive = false
@@ -356,14 +368,40 @@ public final class ScreenQAController: ObservableObject {
         guard canComment, !session.isActive else { return }
         session.useAccount(configuration?.accountID)
         session.activate()
+        if resumePendingDraft() { return }
         placing = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     func beginPlacement() {
         guard canComment, session.isActive, !placing, !session.isUploading else { return }
+        if resumePendingDraft() { return }
         placing = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    /// Reopens the unsaved pin with its original screenshot. One pending pin at a time.
+    @discardableResult
+    func resumePendingDraft() -> Bool {
+        guard candidate == nil, let draft = session.pendingDraft, let image = session.pendingImage(),
+            let id = UUID(uuidString: draft.id)
+        else { return false }
+        let target = session.liveTargets[draft.id] ?? ScreenCommentLiveTarget(
+            view: nil, pointInView: .zero, screenID: draft.metadata.screenID,
+            screenPoint: CGPoint(
+                x: draft.metadata.pinX * draft.metadata.screenWidth, y: draft.metadata.pinY * draft.metadata.screenHeight))
+        recoveredDraftID = draft.id
+        candidate = ScreenCommentCandidate(
+            id: id, image: image, jpeg: Data(), metadata: draft.metadata, liveTarget: target,
+            capturedAt: draft.capturedAt)
+        return true
+    }
+
+    /// Clears an editor dismissed with nothing worth keeping; any text or pending accessory
+    /// work stays as a resumable draft.
+    func editorDismissed() {
+        recoveredDraftID = nil
+        do { try session.dropPendingDraftIfUnchanged() } catch { self.error = error.localizedDescription }
     }
 
     func showHint() {
@@ -382,7 +420,7 @@ public final class ScreenQAController: ObservableObject {
             return
         }
         live.cancelAuthorization()
-        if session.records.contains(where: { !$0.uploaded }) {
+        if session.records.contains(where: { !$0.uploaded }) || session.pendingDraft != nil {
             showingExit = true
         } else {
             live.stop()
@@ -416,13 +454,16 @@ public final class ScreenQAController: ObservableObject {
                 return
             }
             do {
-                candidate = ScreenCommentCandidate(
+                let captured = ScreenCommentCandidate(
                     id: captureID, image: image,
                     jpeg: try ScreenCommentCapture.jpeg(from: image),
                     metadata: metadata,
                     liveTarget: liveTarget, capturedAt: capturedAt,
                     snapshot: snapshot?.recordingScreenshot(at: Date())
                 )
+                // Durable before the editor opens: screenshot, pin metadata and (empty) text.
+                try session.stage(captured)
+                candidate = captured
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -464,6 +505,7 @@ public struct ScreenQAHost<Content: View>: View {
 
     public var body: some View {
         controller.configuration = configuration
+        session.textLimits = configuration.textLimits
         controller.liveSceneIsActive = scenePhase == .active
         return content
         .environment(\.screenQAHasLauncherSlot, offersLauncher)
@@ -482,6 +524,8 @@ public struct ScreenQAHost<Content: View>: View {
             }
         }
         .onChange(of: configuration.accountID) { _, uid in
+            // The previous account's editor closes; its draft stays in that account's storage.
+            controller.candidate = nil
             session.useAccount(uid)
             session.resumeAutomaticReviews(isAllowed: configuration.canComment)
         }
@@ -574,10 +618,18 @@ public struct ScreenQAHost<Content: View>: View {
             candidate: $controller.candidate,
             showingReview: $controller.showingReview,
             onSave: { [session] candidate, message in
-                try session.add(candidate, message: message)
+                if session.pendingDraft?.id == candidate.id.uuidString {
+                    try session.savePendingDraft(message: message, reviewAllowed: canComment)
+                } else {
+                    try session.add(candidate, message: message)
+                }
                 session.resumeAutomaticReviews(isAllowed: canComment)
             },
-            onEditorDismissed: { [controller, session] in if session.isActive { controller.showHint() } },
+            recoveredDraftID: controller.recoveredDraftID,
+            onEditorDismissed: { [controller, session] in
+                controller.editorDismissed()
+                if session.isActive { controller.showHint() }
+            },
             isPlacing: controller.placing,
             session: session,
             onToggle: controller.toggle,
