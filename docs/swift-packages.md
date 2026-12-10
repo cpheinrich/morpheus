@@ -155,17 +155,20 @@ stores the same kind of draft, marked `editsSavedComment`, while no other draft 
 There is one pending draft per account. While it exists, the pin button reopens it rather than
 placing a new pin.
 
-- Backgrounding keeps the editor and its stored text. Cancel or swipe-down dismissal keeps the
-  draft if it has text, changed edit text or unresolved accessory work, and otherwise drops it.
+- Backgrounding, Cancel and swipe-down dismissal keep a new pin, including an image-only pin.
+  Dismissal clears an unchanged edit when it has no pending accessory work.
 - After a relaunch, opening QA mode reopens the draft as **Unsaved comment** or **Unsaved edit**,
   with the original screenshot and a notice that it stays on this device until Save or Discard.
 - Save turns a new pin into a saved comment with the same ID and screenshot, or replaces the saved
   comment's text, in one manifest write. Nothing uploads until Send. **Discard comment** removes a
   new pin's screenshot. **Discard changes** keeps the saved comment as it was. Both remove the
   draft's accessory files.
-- A successful Send keeps a separate pending draft and moves it to the next batch. Discarding the
-  session, or Discard drafts on exit, removes everything. An account switch closes the editor and
-  loads only that account's draft.
+- An unsaved edit must be saved or discarded before its existing comment can be sent. Review
+  links to the unsaved edit. A successful Send moves a separate new pin to the next batch.
+  Discarding the session or choosing Discard drafts on exit removes the local session. An
+  account switch closes the editor and loads the selected account's drafts.
+- If the protected manifest is temporarily unreadable, the session keeps its files and refuses
+  draft changes until it can reload the same account.
 - Older manifests without `pendingDraft` still load. Older builds ignore the key and leave the
   draft's JPEG unused in the folder. A corrupt or truncated manifest loads as an empty draft,
   as before.
@@ -178,24 +181,23 @@ The context has the same `text`, `isBusy` and `endEditing` values as Dictation, 
 
 | Member | Contract |
 |---|---|
-| `scope` | `ownerID` (configured account ID), `batchID`, `draftID` (the pin and future report ID), `fieldID` (`"comment"`). Owner, draft and field identify the draft. `batchID` is informational because a Send of other comments moves the draft to a new batch. |
+| `scope` | `ownerID` (configured account ID), `draftID` (the comment ID), `fieldID` (`"comment"`) and `draftRevision` identify the editor draft. A new edit of the same saved comment has a new revision. `batchID` is informational because sending other comments can move a new pin to another batch. |
 | `artifactDirectory` | `accessories/<draftID>/` in the account folder. It is protected, excluded from backup, and the same after relaunch. The package deletes it on Save, Discard, comment removal, session discard and exit discard. |
 | `pendingOperations` | Operation IDs begun and not yet resolved, including after relaunch |
 | `begin(operationID:)` | Persists an unresolved operation. Save fails with `accessoryPending` until it is committed or cancelled, or the tester discards the draft. |
-| `commit(text:operationID:)` | Appends text to the editable draft and records the ID in the same atomic write. It returns `.inserted`, or `.alreadyApplied` for a replay, so the text is inserted once. |
+| `commit(text:operationID:)` | Appends text for a begun operation and records the ID in the same atomic write. It returns `.inserted`, or `.alreadyApplied` for a replay. A cancelled or unknown operation is rejected. |
 | `cancel(operationID:)` | Resolves an operation without text |
 
 Host ledger protocol for a crash-safe insert:
 
-1. Store the result and its operation ID in `artifactDirectory`.
+1. Begin the operation, then store the result and its operation ID in `artifactDirectory`.
 2. Call `commit`.
 3. Clear the ledger only after `commit` returns. After a relaunch, replay any remaining ledger
    entry. `.alreadyApplied` means the text was committed before the crash.
 
-If `commit` throws a write error, nothing was committed. Keep the ledger and retry. `wrongAccount`
-and `draftUnavailable` mean the account changed or the draft was saved or discarded. Do not retry
-for that scope. A missing artifact directory has the same meaning, so drop the ledger. The package
-contains no audio logic. Recording, device failures and transcription belong to the host.
+On a write failure or `storageUnavailable`, keep the ledger for a retry after access returns.
+`wrongAccount` and `draftUnavailable` end the callback's scope, and `accessoryOperationUnknown` ends
+that operation. The host owns recording, device failures and transcription.
 
 #### Text limits
 

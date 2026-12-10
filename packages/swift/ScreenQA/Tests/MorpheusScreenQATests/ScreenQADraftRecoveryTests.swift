@@ -284,22 +284,19 @@ struct ScreenQADraftRecoveryTests {
         let relaunched = makeSession()
         relaunched.useAccount(uid)
         let draft = try #require(relaunched.pendingDraft)
-        let editor = ScreenCommentEditor(
-            theme: .standard, dictation: nil, image: relaunched.pendingImage(), metadata: draft.metadata, number: 1,
-            draft: .constant(draft.message), recovered: true, onDiscard: {}
-        ) { _ in }
-        let controller = UIHostingController(rootView: editor.environment(\.colorScheme, .light))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        window.rootViewController = controller
-        window.isHidden = false
-        defer { window.isHidden = true }
-        window.layoutIfNeeded()
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { context in
-            controller.view.layer.render(in: context.cgContext)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let editor = ScreenCommentEditor(
+                theme: .standard, dictation: nil, image: relaunched.pendingImage(), metadata: draft.metadata, number: 1,
+                draft: .constant(draft.message), recovered: true, onDiscard: {}
+            ) { _ in }
+            let image = renderWindow(UIHostingController(rootView: editor), style: style)
+            let name = style == .dark ? "dark" : "light"
+            Attachment.record(try #require(image.pngData()), named: "ScreenQA-recovered-draft-\(name).png")
+            // The navigation title band (between Cancel and Save) must read against its own bar.
+            let band = try titleBandLuminance(image)
+            let ratio = (band.max + 0.05) / (band.min + 0.05)
+            #expect(ratio >= 4.5, "\(name) title contrast \(ratio)")
         }
-        Attachment.record(try #require(image.pngData()), named: "ScreenQA-recovered-draft.png")
     }
 
     @Test func controllerReopensTheStoredPinAndDismissalKeepsOnlyWorthwhileDrafts() throws {
@@ -325,7 +322,51 @@ struct ScreenQADraftRecoveryTests {
         #expect(reopened.candidate?.metadata.screenID == candidate.metadata.screenID)
         try relaunched.updatePendingMessage("   ")
         reopened.editorDismissed()
-        #expect(relaunched.pendingDraft == nil)
+        // An image-only pin is work: it stays until an explicit Save or Discard.
+        #expect(relaunched.pendingDraft?.id == candidate.id.uuidString)
         #expect(reopened.recoveredDraftID == nil)
+        try relaunched.discardPendingDraft()
+        #expect(relaunched.pendingDraft == nil)
     }
+}
+
+@MainActor
+private func renderWindow(_ controller: UIViewController, style: UIUserInterfaceStyle) -> UIImage {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    window.overrideUserInterfaceStyle = style
+    window.rootViewController = controller
+    window.isHidden = false
+    defer { window.isHidden = true }
+    window.layoutIfNeeded()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    window.layoutIfNeeded()
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    return UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { context in
+        window.layer.render(in: context.cgContext)
+    }
+}
+
+/// Min and max relative luminance across the inline title band of a rendered sheet.
+private func titleBandLuminance(_ image: UIImage) throws -> (min: CGFloat, max: CGFloat) {
+    let cg = try #require(image.cgImage)
+    let navigationBar = CGRect(x: 120, y: 0, width: 150, height: 96)
+    let crop = try #require(cg.cropping(to: navigationBar))
+    var pixels = [UInt8](repeating: 0, count: 4 * crop.width * crop.height)
+    try pixels.withUnsafeMutableBytes { bytes in
+        let context = try #require(
+            CGContext(
+                data: bytes.baseAddress, width: crop.width, height: crop.height, bitsPerComponent: 8,
+                bytesPerRow: 4 * crop.width, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+    }
+    func linear(_ byte: UInt8) -> CGFloat {
+        let value = CGFloat(byte) / 255
+        return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+    }
+    let values = stride(from: 0, to: pixels.count, by: 4).map { i in
+        0.2126 * linear(pixels[i]) + 0.7152 * linear(pixels[i + 1]) + 0.0722 * linear(pixels[i + 2])
+    }
+    return (values.min() ?? 0, values.max() ?? 0)
 }

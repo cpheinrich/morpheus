@@ -65,9 +65,12 @@ public struct ScreenQAPendingDraft: Codable, Equatable, Identifiable {
     /// True when this draft edits the saved comment with the same id; its screenshot is that
     /// comment's and stays on Discard.
     public internal(set) var editsSavedComment: Bool? = nil
+    /// A fresh value each time a draft is staged, so reopening the same saved comment never
+    /// accepts callbacks for a disposed draft with the same id.
+    public internal(set) var revision: String? = UUID().uuidString
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.message == rhs.message && lhs.pendingOperations == rhs.pendingOperations
+        lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.message == rhs.message && lhs.pendingOperations == rhs.pendingOperations
             && lhs.appliedOperations == rhs.appliedOperations && lhs.capturedAt == rhs.capturedAt
     }
 }
@@ -85,6 +88,8 @@ public struct ScreenQADraftScope: Hashable, Sendable {
     public let draftID: String
     /// The field within the draft. The pin editor uses `"comment"`.
     public let fieldID: String
+    /// The staged draft instance. Reopening a saved comment after Save or Discard gets a new one.
+    public let draftRevision: String?
 }
 
 /// The result of committing accessory text.
@@ -145,13 +150,15 @@ extension ScreenCommentSession {
     public var pendingDraftScope: ScreenQADraftScope? {
         guard let uid = userID, let pendingDraft else { return nil }
         return ScreenQADraftScope(
-            ownerID: uid, batchID: sessionID, draftID: pendingDraft.id, fieldID: Self.commentField)
+            ownerID: uid, batchID: sessionID, draftID: pendingDraft.id, fieldID: Self.commentField,
+            draftRevision: pendingDraft.revision)
     }
 
     /// Persists a fresh pin and its screenshot before the editor opens. One pending pin at a time.
     func stage(_ candidate: ScreenCommentCandidate) throws {
         guard handoffOption == nil, !isUploading else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
+        guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
         guard pendingDraft == nil else { throw ScreenCommentSessionError.draftUnavailable }
         guard records.count < 20 else { throw ScreenCommentSessionError.tooManyComments }
         let draft = ScreenQAPendingDraft(
@@ -175,6 +182,7 @@ extension ScreenCommentSession {
     /// Persists an edit of a saved, unsent comment before Save. Reopening the same edit reuses it.
     func stageEdit(of recordID: String) throws {
         if pendingDraft?.id == recordID { return }
+        guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
         guard pendingDraft == nil, userID != nil,
             let record = records.first(where: { $0.id == recordID }), canEdit(record)
         else { throw ScreenCommentSessionError.draftUnavailable }
@@ -265,14 +273,45 @@ extension ScreenCommentSession {
         try? FileManager.default.removeItem(at: accessoryDirectoryURL(draft.id, uid: uid))
     }
 
-    /// After the editor closes without Save or Discard: drops a draft with nothing to keep (an
-    /// empty new pin, or an edit equal to its saved comment); any other work stays resumable.
+    /// After the editor closes without Save or Discard: drops only an edit equal to its saved
+    /// comment with no accessory work. A new pin, even image-only, stays until Save or Discard.
     func dropPendingDraftIfUnchanged() throws {
-        guard let draft = pendingDraft, draft.pendingOperations.isEmpty else { return }
-        let unchanged = draft.editsSavedComment == true
-            ? records.first { $0.id == draft.id }?.message == draft.message
-            : draft.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if unchanged { try discardPendingDraft() }
+        guard let draft = pendingDraft, draft.editsSavedComment == true, draft.pendingOperations.isEmpty,
+            draft.appliedOperations.isEmpty, records.first(where: { $0.id == draft.id })?.message == draft.message
+        else { return }
+        try discardPendingDraft()
+    }
+
+    /// Send refuses while an unsaved edit targets a comment in this batch, which would orphan it.
+    func refuseOrphanedEdit() throws {
+        guard let draft = pendingDraft, draft.editsSavedComment == true,
+            let index = records.firstIndex(where: { $0.id == draft.id })
+        else { return }
+        throw ScreenCommentSessionError.unsavedEditPending(number: index + 1)
+    }
+
+    /// Removes loose screenshots and accessory folders left by an interrupted cleanup. Bounded,
+    /// and only package-named artifacts (UUID-named JPEGs and accessory folders) that neither a
+    /// saved comment nor the pending draft owns.
+    func pruneUnownedArtifacts(uid: String, limit: Int = 64) {
+        let fileManager = FileManager.default
+        let folder = folderURL(for: uid)
+        let owned = Set(records.map(\.id) + [pendingDraft?.id].compactMap { $0 })
+        let images = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        let accessories = (try? fileManager.contentsOfDirectory(
+            at: folder.appending(path: "accessories", directoryHint: .isDirectory), includingPropertiesForKeys: nil)) ?? []
+        let loose = images.filter { $0.pathExtension == "jpg" }.map { ($0, $0.deletingPathExtension().lastPathComponent) }
+            + accessories.map { ($0, $0.lastPathComponent) }
+        for (url, id) in loose.prefix(limit) where UUID(uuidString: id) != nil && !owned.contains(id) {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    /// The editor's dictation slot. A host that opted into a durable accessory never falls back
+    /// to the ephemeral `dictation` when scoped storage is unavailable; it gets no microphone.
+    func editorDictation(_ configuration: ScreenQAConfiguration, durable: Bool) -> ScreenQAConfiguration.Dictation? {
+        guard let accessory = configuration.draftAccessory else { return configuration.dictation }
+        return durable ? accessoryDictation(accessory) : nil
     }
 
     /// The scoped, protected directory for an accessory's private files, created on demand.
@@ -298,6 +337,10 @@ extension ScreenCommentSession {
     ) throws -> ScreenQAAccessoryCommit {
         var draft = try requireCurrent(scope)
         if draft.appliedOperations.contains(operationID) { return .alreadyApplied }
+        // A cancelled or never-begun operation is stale: never insert its text.
+        guard draft.pendingOperations.contains(operationID) else {
+            throw ScreenCommentSessionError.accessoryOperationUnknown
+        }
         let previous = draft
         let separator = draft.message.isEmpty || draft.message.hasSuffix(" ") || draft.message.hasSuffix("\n") ? "" : " "
         draft.message += separator + text
@@ -319,9 +362,12 @@ extension ScreenCommentSession {
     @discardableResult
     private func requireCurrent(_ scope: ScreenQADraftScope) throws -> ScreenQAPendingDraft {
         guard userID == scope.ownerID else { throw ScreenCommentSessionError.wrongAccount }
+        // Locked storage is temporary, not a disposal: the host keeps its ledger and retries.
+        guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
         // The batch is informational: a send of other comments moves the unsaved pin to a new
         // batch without changing its identity, so owner, draft and field decide.
-        guard let draft = pendingDraft, draft.id == scope.draftID, scope.fieldID == Self.commentField
+        guard let draft = pendingDraft, draft.id == scope.draftID, draft.revision == scope.draftRevision,
+            scope.fieldID == Self.commentField
         else { throw ScreenCommentSessionError.draftUnavailable }
         return draft
     }

@@ -410,8 +410,7 @@ extension ScreenCommentOverlay {
         let savedIndex = draft?.editsSavedComment == true ? session.records.firstIndex { $0.id == draft?.id } : nil
         ScreenCommentEditor(
             theme: configuration.theme,
-            dictation: draft == nil
-                ? configuration.dictation : session.accessoryDictation(configuration.draftAccessory) ?? configuration.dictation,
+            dictation: session.editorDictation(configuration, durable: draft != nil),
             image: draft == nil ? candidate.image : session.pendingImage() ?? candidate.image,
             metadata: candidate.metadata, number: (savedIndex ?? session.records.count) + 1,
             limits: configuration.textLimits,
@@ -604,6 +603,12 @@ struct ScreenCommentEditor: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // An explicit primary-label title stays readable in both appearances, including
+                // over a light sheet in a dark-trait host where the system bar title was white.
+                ToolbarItem(placement: .principal) {
+                    Text(title).font(.headline).foregroundStyle(Color(uiColor: .label))
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
@@ -727,6 +732,7 @@ struct ScreenCommentReview: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
+                    pendingDraftNotice
                     batchNotes
                     if session.records.isEmpty {
                         ContentUnavailableView(
@@ -770,9 +776,7 @@ struct ScreenCommentReview: View {
                         AnyView(
                             ScreenCommentEditor(
                                 theme: theme,
-                                dictation: isDurable
-                                    ? session.accessoryDictation(configuration.draftAccessory) ?? configuration.dictation
-                                    : configuration.dictation,
+                                dictation: session.editorDictation(configuration, durable: isDurable),
                                 image: session.image(for: record),
                                 metadata: record.metadata, number: index + 1, savedMessage: record.message,
                                 limits: configuration.textLimits,
@@ -847,6 +851,44 @@ struct ScreenCommentReview: View {
         .padding(.bottom, 5)
         .frame(maxWidth: .infinity)
         .background(theme.background)
+    }
+
+    /// Opens a saved comment's edit as the durable pending draft. Another pending draft is resumed
+    /// first rather than starting a second, less durable one.
+    private func openEdit(of record: ScreenCommentRecord) {
+        if let pending = session.pendingDraft, pending.id != record.id {
+            session.uploadError = pending.editsSavedComment == true
+                ? "Finish the unsaved edit first. Tap Resume unsaved edit to Save or Discard it."
+                : "Finish the unsaved comment first. Tap Done, then the pin button to Save or Discard it."
+            return
+        }
+        do {
+            try session.stageEdit(of: record.id)
+            editingRecord = record
+        } catch { session.uploadError = error.localizedDescription }
+    }
+
+    /// The resume path for the account's one pending draft.
+    @ViewBuilder
+    private var pendingDraftNotice: some View {
+        if let pending = session.pendingDraft {
+            if pending.editsSavedComment == true, let index = session.records.firstIndex(where: { $0.id == pending.id }) {
+                Button {
+                    editingRecord = session.records[index]
+                } label: {
+                    Label("Resume unsaved edit to comment \(index + 1)", systemImage: "clock.arrow.circlepath")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .accessibilityIdentifier("resumeScreenCommentDraft")
+            } else if pending.editsSavedComment != true {
+                Label(
+                    "An unsaved comment is kept on this device. Tap Done, then the pin button to Save or Discard it.",
+                    systemImage: "clock.arrow.circlepath"
+                )
+                .font(.footnote.weight(.semibold))
+                .accessibilityIdentifier("screenCommentPendingDraftNotice")
+            }
+        }
     }
 
     private func dropUnchangedEdit() {
@@ -944,9 +986,7 @@ struct ScreenCommentReview: View {
             }
             if session.canEdit(record) {
                 Button {
-                    // Persist the edit as the pending draft when no other pin is pending.
-                    try? session.stageEdit(of: record.id)
-                    editingRecord = record
+                    openEdit(of: record)
                 } label: {
                     HStack(spacing: 12) {
                         commentPreview(for: record, number: number)
