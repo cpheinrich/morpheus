@@ -8,7 +8,7 @@ import UIKit
 // Synthetic accounts, screenshots and accessory bytes only. Each test discards what it writes.
 
 @MainActor
-private func syntheticCandidate(color: UIColor = .systemTeal) throws -> ScreenCommentCandidate {
+func syntheticCandidate(color: UIColor = .systemTeal) throws -> ScreenCommentCandidate {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 240))
     let image = UIGraphicsImageRenderer(size: window.bounds.size).image { context in
         color.setFill()
@@ -331,7 +331,7 @@ struct ScreenQADraftRecoveryTests {
 }
 
 @MainActor
-private func renderWindow(_ controller: UIViewController, style: UIUserInterfaceStyle) -> UIImage {
+func renderWindow(_ controller: UIViewController, style: UIUserInterfaceStyle) -> UIImage {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     window.overrideUserInterfaceStyle = style
     window.rootViewController = controller

@@ -559,8 +559,10 @@ public final class ScreenCommentSession: ObservableObject {
         let manifest = manifestURL(for: uid)
         let data: Data
         do { data = try readStoredData(manifest) } catch {
-            // An existing but unreadable manifest is locked, not empty: keep its files.
-            draftStorageUnavailable = FileManager.default.fileExists(atPath: manifest.path)
+            // Only an explicit missing file is a new account. Any other failure, including a
+            // permission or protection error that also hides the file, is temporarily unreadable
+            // storage: keep its files and refuse writes until the same account reloads.
+            draftStorageUnavailable = !Self.isMissingFile(error)
             return
         }
         guard let saved = try? JSONDecoder().decode(ScreenCommentManifest.self, from: data) else { return }
@@ -570,6 +572,23 @@ public final class ScreenCommentSession: ObservableObject {
         notes = saved.notes ?? ""
         pendingDraft = saved.pendingDraft
         pruneUnownedArtifacts(uid: uid)
+    }
+
+    /// Whether a read failed only because the file, or a folder above it, does not exist.
+    nonisolated static func isMissingFile(_ error: Error) -> Bool {
+        let error = error as NSError
+        let posixNotFound = { (candidate: NSError) in
+            candidate.domain == NSPOSIXErrorDomain && candidate.code == Int(ENOENT)
+        }
+        if posixNotFound(error) { return true }
+        guard error.domain == NSCocoaErrorDomain,
+            [CocoaError.fileReadNoSuchFile.rawValue, CocoaError.fileNoSuchFile.rawValue].contains(error.code)
+        else { return false }
+        // A Cocoa not-found that wraps a different POSIX cause is not trusted as absence.
+        guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError,
+            underlying.domain == NSPOSIXErrorDomain
+        else { return true }
+        return posixNotFound(underlying)
     }
 
     /// Reloads the same account once protected data returns, keeping QA mode as it was.

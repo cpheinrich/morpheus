@@ -781,6 +781,7 @@ struct ScreenCommentReview: View {
                                 metadata: record.metadata, number: index + 1, savedMessage: record.message,
                                 limits: configuration.textLimits,
                                 draft: isDurable ? session.pendingTextBinding : nil,
+                                editsSavedComment: session.isPendingEdit(of: record.id),
                                 onDiscard: isDurable ? { try session.discardPendingDraft() } : nil
                             ) { message in
                                 if session.pendingDraft?.id == record.id {

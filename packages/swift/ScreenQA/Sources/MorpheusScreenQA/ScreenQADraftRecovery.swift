@@ -8,7 +8,8 @@ import UIKit
 // `pending.json` live in the existing per-account folder, which is excluded from backup and
 // written with complete file protection. Every state change is one atomic manifest write, so a
 // crash leaves either the previous or the next draft, never a partial one. Accessory files live in
-// `accessories/<draft id>/` in the same folder and are removed with the draft.
+// `accessories/<draft id>/<draft revision>/` in the same folder. They belong to that one staged
+// draft revision, never to a saved comment, and are removed with it.
 //
 // Lifecycle: `stage` (pin) → `updatePendingMessage` (each edit) → `savePendingDraft` (Save: the
 // draft becomes a saved comment with the same id and screenshot) or `discardPendingDraft`
@@ -62,6 +63,11 @@ public struct ScreenQAPendingDraft: Codable, Equatable, Identifiable {
     public internal(set) var pendingOperations: [String] = []
     /// Accessory operations whose text is already in `message`, persisted in the same write.
     public internal(set) var appliedOperations: [String] = []
+    /// Accessory operations cancelled for this draft revision. They stay refused until the draft is
+    /// disposed, so replaying `begin` after a relaunch never revives one. Optional so manifests
+    /// written before this key still decode.
+    var cancelledOperationIDs: [String]? = nil
+    var cancelledOperations: [String] { cancelledOperationIDs ?? [] }
     /// True when this draft edits the saved comment with the same id; its screenshot is that
     /// comment's and stays on Discard.
     public internal(set) var editsSavedComment: Bool? = nil
@@ -71,7 +77,8 @@ public struct ScreenQAPendingDraft: Codable, Equatable, Identifiable {
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.message == rhs.message && lhs.pendingOperations == rhs.pendingOperations
-            && lhs.appliedOperations == rhs.appliedOperations && lhs.capturedAt == rhs.capturedAt
+            && lhs.appliedOperations == rhs.appliedOperations && lhs.cancelledOperations == rhs.cancelledOperations
+            && lhs.capturedAt == rhs.capturedAt
     }
 }
 
@@ -103,12 +110,19 @@ public enum ScreenQAAccessoryCommit: Equatable, Sendable {
 /// What an opt-in editor accessory receives. Generic: the package knows nothing about audio.
 ///
 /// Contract:
-/// - `artifactDirectory` exists, is protected, excluded from backup, and is scoped to this draft.
-///   Keep durable private work there. The package deletes it on Save, Discard, session discard and
-///   when the account's draft is otherwise removed. A missing directory or a `draftUnavailable`
-///   error means the draft was disposed: drop any host ledger for it and do not insert text.
+/// - `artifactDirectory` exists, is protected, excluded from backup, and is scoped to this draft
+///   revision. Keep durable private work there. The package deletes it on Save, Discard, session
+///   discard and when the account's draft is otherwise removed; a later edit of the same saved
+///   comment gets a new, empty directory. A `draftUnavailable` or `wrongAccount` error means the
+///   scope is over: drop any host ledger for it and do not insert text. A missing directory alone
+///   is not proof of disposal while protected storage is unavailable; callbacks then throw
+///   `storageUnavailable`, and the host keeps its ledger and retries.
+/// - `text` reads and writes only this scope's draft. After an account change or disposal it reads
+///   an empty string and ignores writes.
 /// - Call `begin(operationID)` before durable work starts. Save is refused with
 ///   `accessoryPending` until the operation is committed or cancelled, or the tester discards.
+///   Operation IDs are single-use per draft revision: a cancelled ID is refused by `begin` and
+///   `commit` with `accessoryOperationUnknown`, including after a relaunch.
 /// - `commit(text, operationID)` appends text to the editable draft and records the id in the same
 ///   atomic write. Replaying the same id returns `.alreadyApplied` and never inserts twice. Only
 ///   after a successful return should the host clear its ledger. A thrown error means nothing was
@@ -193,6 +207,8 @@ extension ScreenCommentSession {
             pendingDraft = nil
             throw error
         }
+        // A saved comment never owns accessory files; clear any left by an interrupted cleanup.
+        if let uid = userID { removeAccessoryFiles(of: record.id, uid: uid) }
     }
 
     /// The pending pin's original screenshot, read from protected storage.
@@ -222,7 +238,7 @@ extension ScreenCommentSession {
         try textLimits.validate(comment: message)
         if draft.editsSavedComment == true {
             try saveEdit(draftWithMessage(draft, message), reviewAllowed: reviewAllowed)
-            try? FileManager.default.removeItem(at: accessoryDirectoryURL(draft.id, uid: uid))
+            removeAccessoryFiles(of: draft.id, uid: uid)
             return
         }
         guard records.count < 20 else { throw ScreenCommentSessionError.tooManyComments }
@@ -237,7 +253,7 @@ extension ScreenCommentSession {
             pendingDraft = pendingDraft ?? draftWithMessage(draft, message)
             throw error
         }
-        try? FileManager.default.removeItem(at: accessoryDirectoryURL(draft.id, uid: uid))
+        removeAccessoryFiles(of: draft.id, uid: uid)
     }
 
     /// Commits an edit draft to its saved comment in one write.
@@ -270,7 +286,7 @@ extension ScreenCommentSession {
             liveTargets.removeValue(forKey: draft.id)
             try? FileManager.default.removeItem(at: pendingImageURL(draft.id, uid: uid))
         }
-        try? FileManager.default.removeItem(at: accessoryDirectoryURL(draft.id, uid: uid))
+        removeAccessoryFiles(of: draft.id, uid: uid)
     }
 
     /// After the editor closes without Save or Discard: drops only an edit equal to its saved
@@ -282,6 +298,11 @@ extension ScreenCommentSession {
         try discardPendingDraft()
     }
 
+    /// Whether the pending draft edits this saved comment, so Discard keeps the saved comment.
+    func isPendingEdit(of recordID: String) -> Bool {
+        pendingDraft?.id == recordID && pendingDraft?.editsSavedComment == true
+    }
+
     /// Send refuses while an unsaved edit targets a comment in this batch, which would orphan it.
     func refuseOrphanedEdit() throws {
         guard let draft = pendingDraft, draft.editsSavedComment == true,
@@ -291,20 +312,37 @@ extension ScreenCommentSession {
     }
 
     /// Removes loose screenshots and accessory folders left by an interrupted cleanup. Bounded,
-    /// and only package-named artifacts (UUID-named JPEGs and accessory folders) that neither a
-    /// saved comment nor the pending draft owns.
+    /// and only package-named artifacts: UUID-named JPEGs that neither a saved comment nor the
+    /// pending draft owns, UUID-named accessory folders of any draft other than the pending one,
+    /// and the pending draft's UUID-named folders for other revisions. Accessory files belong to
+    /// the pending draft revision only, so a saved comment never keeps them.
     func pruneUnownedArtifacts(uid: String, limit: Int = 64) {
-        let fileManager = FileManager.default
         let folder = folderURL(for: uid)
-        let owned = Set(records.map(\.id) + [pendingDraft?.id].compactMap { $0 })
-        let images = (try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        let accessories = (try? fileManager.contentsOfDirectory(
-            at: folder.appending(path: "accessories", directoryHint: .isDirectory), includingPropertiesForKeys: nil)) ?? []
-        let loose = images.filter { $0.pathExtension == "jpg" }.map { ($0, $0.deletingPathExtension().lastPathComponent) }
-            + accessories.map { ($0, $0.lastPathComponent) }
-        for (url, id) in loose.prefix(limit) where UUID(uuidString: id) != nil && !owned.contains(id) {
-            try? fileManager.removeItem(at: url)
+        let ownedImages = Set(records.map(\.id) + [pendingDraft?.id].compactMap { $0 })
+        let images = children(of: folder).filter { $0.pathExtension == "jpg" }
+            .map { ($0, $0.deletingPathExtension().lastPathComponent, ownedImages) }
+        let draftFolders = children(of: folder.appending(path: "accessories", directoryHint: .isDirectory))
+            .map { ($0, $0.lastPathComponent, Set([pendingDraft?.id].compactMap { $0 })) }
+        // A draft from before revisions keeps its files directly in its folder; leave them.
+        let revisionFolders = pendingDraft.flatMap { draft in
+            draft.revision.map { revision in
+                children(of: accessoryDirectoryURL(draft.id, uid: uid)).map { ($0, $0.lastPathComponent, Set([revision])) }
+            }
+        } ?? []
+        for (url, name, owners) in (images + draftFolders + revisionFolders).prefix(limit)
+        where UUID(uuidString: name) != nil && !owners.contains(name) {
+            try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    private func children(of directory: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    /// Removes every revision's accessory files for a draft ID. Best effort: a relaunch prunes
+    /// anything left behind, because no saved comment owns accessory files.
+    func removeAccessoryFiles(of draftID: String, uid: String) {
+        try? FileManager.default.removeItem(at: accessoryDirectoryURL(draftID, uid: uid))
     }
 
     /// The editor's dictation slot. A host that opted into a durable accessory never falls back
@@ -317,7 +355,7 @@ extension ScreenCommentSession {
     /// The scoped, protected directory for an accessory's private files, created on demand.
     public func accessoryDirectory(for scope: ScreenQADraftScope) throws -> URL {
         try requireCurrent(scope)
-        let url = accessoryDirectoryURL(scope.draftID, uid: scope.ownerID)
+        let url = accessoryDirectoryURL(scope.draftID, revision: scope.draftRevision, uid: scope.ownerID)
         try FileManager.default.createDirectory(
             at: url, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
         return url
@@ -325,6 +363,10 @@ extension ScreenCommentSession {
 
     func beginAccessoryOperation(_ operationID: String, scope: ScreenQADraftScope) throws {
         var draft = try requireCurrent(scope)
+        // Single use: a cancelled operation never restarts, even when a host replays `begin`.
+        guard !draft.cancelledOperations.contains(operationID) else {
+            throw ScreenCommentSessionError.accessoryOperationUnknown
+        }
         guard !draft.appliedOperations.contains(operationID), !draft.pendingOperations.contains(operationID)
         else { return }
         let previous = draft
@@ -350,12 +392,23 @@ extension ScreenCommentSession {
         return .inserted
     }
 
+    /// Resolves an operation without text and records the cancellation for the life of this draft
+    /// revision, in the same write. Cancelling an applied or already cancelled ID changes nothing;
+    /// cancelling an ID before its `begin` reaches the package refuses that later `begin`.
     func cancelAccessoryOperation(_ operationID: String, scope: ScreenQADraftScope) throws {
         var draft = try requireCurrent(scope)
-        guard draft.pendingOperations.contains(operationID) else { return }
+        guard !draft.appliedOperations.contains(operationID), !draft.cancelledOperations.contains(operationID)
+        else { return }
         let previous = draft
         draft.pendingOperations.removeAll { $0 == operationID }
+        draft.cancelledOperationIDs = draft.cancelledOperations + [operationID]
         try write(draft, restoring: previous)
+    }
+
+    /// Persists editor text for one scope only, so a retained binding never writes another draft.
+    func updatePendingMessage(_ message: String, scope: ScreenQADraftScope) throws {
+        try requireCurrent(scope)
+        try updatePendingMessage(message)
     }
 
     /// Rejects a callback for another account, batch or a disposed draft.
@@ -386,13 +439,20 @@ extension ScreenCommentSession {
         return copy
     }
 
-    /// The editor binding for the durable pending text. A failed write is reported and the
-    /// last durable text stays.
-    var pendingTextBinding: Binding<String> {
+    /// The editor binding for the durable pending text, scoped to the draft pending when it is
+    /// read. A failed write is reported and the last durable text stays.
+    var pendingTextBinding: Binding<String> { textBinding(for: pendingDraftScope) }
+
+    /// Text of one draft scope. Once the account, draft or revision changes it reads an empty
+    /// string and drops writes, so a retained binding never reads or writes another draft.
+    func textBinding(for scope: ScreenQADraftScope?) -> Binding<String> {
         Binding(
-            get: { self.pendingDraft?.message ?? "" },
+            get: { scope.flatMap { try? self.requireCurrent($0).message } ?? "" },
             set: { value in
-                do { try self.updatePendingMessage(value) } catch { self.uploadError = error.localizedDescription }
+                guard let scope else { return }
+                do { try self.updatePendingMessage(value, scope: scope) } catch ScreenCommentSessionError.wrongAccount {
+                } catch ScreenCommentSessionError.draftUnavailable {
+                } catch { self.uploadError = error.localizedDescription }
             })
     }
 
@@ -402,7 +462,8 @@ extension ScreenCommentSession {
         guard let accessory, let scope = pendingDraftScope, let directory = try? accessoryDirectory(for: scope)
         else { return nil }
         let pending = pendingDraft?.pendingOperations ?? []
-        return { text, busy, endEditing in
+        let text = textBinding(for: scope)
+        return { _, busy, endEditing in
             accessory(
                 ScreenQADraftAccessoryContext(
                     scope: scope, artifactDirectory: directory, text: text, isBusy: busy,
@@ -414,7 +475,14 @@ extension ScreenCommentSession {
         folderURL(for: uid).appending(path: "\(id).jpg")
     }
 
+    /// Every revision's accessory files for one draft ID.
     func accessoryDirectoryURL(_ id: String, uid: String) -> URL {
         folderURL(for: uid).appending(path: "accessories/\(id)", directoryHint: .isDirectory)
+    }
+
+    /// One draft revision's accessory files. A draft stored before revisions uses its ID folder.
+    func accessoryDirectoryURL(_ id: String, revision: String?, uid: String) -> URL {
+        let folder = accessoryDirectoryURL(id, uid: uid)
+        return revision.map { folder.appending(path: $0, directoryHint: .isDirectory) } ?? folder
     }
 }
