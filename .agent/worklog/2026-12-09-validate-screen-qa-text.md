@@ -17,5 +17,6 @@ so the preflight applies to saved, unsent records as well as new drafts.
 The targeted `ScreenQADraftRecoveryTests` suite on an iPhone 17 Pro iOS 26.5 simulator passed
 14 tests, including new ASCII overflow recovery, 100,000 four-byte scalars, a legacy combining
 sequence and a successful corrected Send. The tests use synthetic screenshots and a local
-transport spy. Complexity enforcement passed across 10 changed functions in three Swift files.
+transport spy. A legacy normalization-only correction persists across dismissal and relaunch and sends the
+corrected UTF-8 bytes. Complexity enforcement passed across 15 changed functions in four Swift files.
 Native UI feedback is exercised through the consuming app's simulator editor.

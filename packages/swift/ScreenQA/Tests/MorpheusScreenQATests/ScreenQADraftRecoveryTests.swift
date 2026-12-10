@@ -322,14 +322,27 @@ struct ScreenQADraftRecoveryTests {
         try upgraded.stageEdit(of: record.id)
         #expect(upgraded.pendingDraft?.message == overflow)
 
-        let exact = String(repeating: "e\u{0301}", count: 50_000)
-        try upgraded.savePendingDraft(message: exact)
-        await upgraded.submit(currentUserID: uid, isAllowed: true) { record, photo, _, _, _, _ in
+        // Composing the first accent per grapheme saves 4,000 scalars without changing the words.
+        let exact = String(repeating: "é" + String(repeating: "\u{0301}", count: 24), count: 4_000)
+        #expect(exact == overflow)
+        #expect(exact.unicodeScalars.count == 100_000)
+        #expect(!exact.utf8.elementsEqual(overflow.utf8))
+        try upgraded.updatePendingMessage(exact)
+        try upgraded.dropPendingDraftIfUnchanged()
+
+        let relaunched = makeSession()
+        relaunched.useAccount(uid)
+        relaunched.textLimits = upgraded.textLimits
+        let pending = try #require(relaunched.pendingDraft)
+        #expect(pending.message.utf8.elementsEqual(exact.utf8))
+        try relaunched.savePendingDraft(message: pending.message)
+        await relaunched.submit(currentUserID: uid, isAllowed: true) { record, photo, _, _, _, _ in
             #expect(record.id == candidate.id.uuidString)
             #expect(photo == candidate.jpeg)
             sent.append(record.message)
         }
-        #expect(sent == [exact])
+        #expect(sent.count == 1)
+        #expect(try #require(sent.first).utf8.elementsEqual(exact.utf8))
     }
 
     @Test func defaultLimitsAreUnchanged() {

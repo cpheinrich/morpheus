@@ -223,7 +223,8 @@ can set `commentMaximumUTF8Bytes`, `commentMaximumUnicodeScalars`, and
 The package checks each configured limit against trimmed text. On Save, an oversized comment
 stays in its editable draft with the original screenshot. On Send, the package checks saved
 comments before recording an upload attempt, so an oversized unsent comment from an earlier
-build can still be edited. The error explains the active limit. The separate handoff uses
+build can still be edited. Text keeps its exact Unicode representation, including when an edit
+uses a canonically equivalent form with a different scalar count. The error explains the active limit. The separate handoff uses
 `maximumMessageBytes`.
 
 For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.

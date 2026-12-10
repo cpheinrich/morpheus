@@ -670,7 +670,7 @@ public final class ScreenCommentSession: ObservableObject {
         guard let index = records.firstIndex(where: { $0.id == recordID }), canEdit(records[index])
         else { throw ScreenCommentSessionError.draftUnavailable }
         let original = records[index]
-        guard message != original.message else { return }
+        guard !message.utf8.elementsEqual(original.message.utf8) else { return }
         try textLimits.validate(comment: message)
         records[index].message = message
         records[index].qa = reviewer == nil ? nil : ScreenCommentReviewState()

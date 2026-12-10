@@ -103,7 +103,8 @@ public struct ScreenQAPendingDraft: Codable, Equatable, Identifiable {
     public internal(set) var revision: String? = UUID().uuidString
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.message == rhs.message && lhs.pendingOperations == rhs.pendingOperations
+        lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.message.utf8.elementsEqual(rhs.message.utf8)
+            && lhs.pendingOperations == rhs.pendingOperations
             && lhs.appliedOperations == rhs.appliedOperations && lhs.cancelledOperations == rhs.cancelledOperations
             && lhs.capturedAt == rhs.capturedAt
     }
@@ -248,7 +249,8 @@ extension ScreenCommentSession {
 
     /// Persists unsaved editor text. A failed write restores the last durable text.
     func updatePendingMessage(_ message: String) throws {
-        guard var draft = pendingDraft, draft.message != message else { return }
+        // Canonically equivalent strings can have different counts under the host's text limits.
+        guard var draft = pendingDraft, !draft.message.utf8.elementsEqual(message.utf8) else { return }
         let previous = draft
         draft.message = message
         try write(draft, restoring: previous)
@@ -289,7 +291,7 @@ extension ScreenCommentSession {
         else { throw ScreenCommentSessionError.draftUnavailable }
         pendingDraft = nil
         do {
-            if records[index].message == draft.message {
+            if records[index].message.utf8.elementsEqual(draft.message.utf8) {
                 try persist()
             } else {
                 try updateMessage(for: draft.id, message: draft.message, reviewAllowed: reviewAllowed)
@@ -320,7 +322,8 @@ extension ScreenCommentSession {
     /// comment with no accessory work. A new pin, even image-only, stays until Save or Discard.
     func dropPendingDraftIfUnchanged() throws {
         guard let draft = pendingDraft, draft.editsSavedComment == true, draft.pendingOperations.isEmpty,
-            draft.appliedOperations.isEmpty, records.first(where: { $0.id == draft.id })?.message == draft.message
+            draft.appliedOperations.isEmpty, let saved = records.first(where: { $0.id == draft.id }),
+            saved.message.utf8.elementsEqual(draft.message.utf8)
         else { return }
         try discardPendingDraft()
     }
