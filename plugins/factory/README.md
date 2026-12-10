@@ -201,9 +201,15 @@ also verifies that the run belongs to that root session.
   reversible clarification itself, sends authorization/spending/publishing/material decisions to
   the user, and independently verifies the result. Codex `needs_input` resumes through
   `factory_delegate` with the originating `runId`; a live Claude question uses `factory_answer`.
+- **Decide whether to delegate.** The controller can do the work directly or use the Factory
+  when independent parallel work, better tools or expertise, or available subscription headroom
+  justify the queue time, briefing, integration, verification and likely rework. Keep tightly
+  coupled work and rapid feedback with the current owner. Honor explicit requests to use or
+  avoid the Factory and any routing required by an existing workflow. When independent review
+  is required, use an eligible fresh reviewer. Factory is one option.
 - **One implementation owner.** Give one worker a cohesive change, such as a whole screen or
   feature rather than slices of it, through focused tests and rendered evidence of the exact
-  candidate commit. The controller then runs the independent review with a separate reviewer
+  candidate commit. The controller arranges required independent review with a separate reviewer
   and owns publishing. Send concrete corrections to the same worker conversation when the
   route permits. That private reply states the review outcome, its rationale, the applicable
   acceptance criteria, the exact evidence and the correction. It adds no verification beyond
