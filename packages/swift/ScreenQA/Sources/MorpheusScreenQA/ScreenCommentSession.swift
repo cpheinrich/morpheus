@@ -356,15 +356,17 @@ public final class UIKitScreenQABackgroundRuntime: ScreenQABackgroundRuntime {
     }
 }
 
-private struct ScreenCommentManifest: Codable {
+struct ScreenCommentManifest: Codable {
     let sessionID: String
     var records: [ScreenCommentRecord]
     var notes: String?
     /// The batch handoff chosen at send time. Keep the original key for saved drafts.
     var handoffOption: Bool?
+    /// The one unsaved pin, persisted before Save. Older builds ignore it; older drafts omit it.
+    var pendingDraft: ScreenQAPendingDraft? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessionID, records, notes
+        case sessionID, records, notes, pendingDraft
         case handoffOption = "factoryFeatureFlag"
     }
 }
@@ -378,6 +380,12 @@ public enum ScreenCommentSessionError: LocalizedError, Equatable {
     case tooManyComments
     case uploadInProgress(appName: String)
     case uploadStalled(appName: String)
+    case accessoryPending
+    case accessoryOperationUnknown
+    case storageUnavailable
+    case unsavedEditPending(number: Int)
+    case commentTooLong(bytes: Int, limit: Int)
+    case notesTooLong(bytes: Int, limit: Int)
 
     public var errorDescription: String? {
         switch self {
@@ -391,13 +399,25 @@ public enum ScreenCommentSessionError: LocalizedError, Equatable {
         case .uploadInProgress(let app): "Keep \(app) open until the comments finish uploading."
         case .uploadStalled(let app):
             "Sending is taking longer than usual. \(app) keeps trying; tap Send again to check on it."
+        case .accessoryPending:
+            "A recording for this comment is still being processed. Wait for it, or discard the comment."
+        case .accessoryOperationUnknown:
+            "This recording was cancelled or never started, so its text was not added."
+        case .storageUnavailable:
+            "Saved comments are locked until this device is unlocked. Unlock it and try again."
+        case .unsavedEditPending(let number):
+            "Comment \(number) has an unsaved edit. Tap Resume unsaved edit to Save or Discard it, then send."
+        case .commentTooLong(let bytes, let limit):
+            "This comment is \(bytes) bytes; the limit is \(limit). Shorten it, then save again."
+        case .notesTooLong(let bytes, let limit):
+            "Notes are \(bytes) bytes; the limit is \(limit). Shorten them, then send again."
         }
     }
 }
 
 @MainActor
 public final class ScreenCommentSession: ObservableObject {
-    @Published public private(set) var records: [ScreenCommentRecord] = []
+    @Published public internal(set) var records: [ScreenCommentRecord] = []
     @Published public var isActive = false
     @Published public private(set) var isUploading = false
     @Published public private(set) var uploadProgress = 0.0
@@ -409,6 +429,11 @@ public final class ScreenCommentSession: ObservableObject {
     @Published public private(set) var sendingRecordID: String?
     @Published public private(set) var notes = ""
     static let notesLimit = 2_000
+    /// The one unsaved pin and its editor text, persisted with the account's draft before Save.
+    @Published public internal(set) var pendingDraft: ScreenQAPendingDraft?
+    /// Optional byte limits. The defaults keep the original 5,000-character comment and
+    /// 2,000-unit notes behaviour; a configured limit is checked at Save and Send instead.
+    public var textLimits = ScreenQATextLimits()
     /// A batch handoff chosen at send time (its one option's value), kept with the draft until the
     /// batch has been both uploaded and handed off. While set, the batch is frozen: no comment can
     /// be added or removed, so the handoff covers exactly the reports the person chose it for.
@@ -452,8 +477,14 @@ public final class ScreenCommentSession: ObservableObject {
     }
 
     public private(set) var startedUptime = ProcessInfo.processInfo.systemUptime
-    private var userID: String?
-    private var liveTargets: [String: ScreenCommentLiveTarget] = [:]
+    var userID: String?
+    /// True while the account's draft exists but protected data cannot be read (a locked or
+    /// prewarmed launch). Draft mutations are refused and files are kept until a reload succeeds.
+    @Published public private(set) var draftStorageUnavailable = false
+    /// Reads stored draft files; tests inject a protection failure.
+    var readStoredData: (URL) throws -> Data = { try Data(contentsOf: $0) }
+    private var protectedDataObserver: NSObjectProtocol?
+    var liveTargets: [String: ScreenCommentLiveTarget] = [:]
     private var reviewTasks: [String: Task<Void, Never>] = [:]
     private var reviewTaskTokens: [String: UUID] = [:]
 
@@ -473,6 +504,11 @@ public final class ScreenCommentSession: ObservableObject {
         self.folderName = folderName
         self.reviewer = reviewer
         makeBackgroundRuntime = backgroundRuntime ?? { UIKitScreenQABackgroundRuntime() }
+        protectedDataObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadIfStorageReturned() }
+        }
     }
 
     /// Whether this batch can be handed off: one to 20 comments of this session's own kind whose
@@ -496,7 +532,8 @@ public final class ScreenCommentSession: ObservableObject {
     }
 
     public func useAccount(_ uid: String?) {
-        guard userID != uid else { return }
+        // The same account reloads only when its stored draft could not be read before.
+        guard userID != uid || (uid != nil && draftStorageUnavailable) else { return }
         detachUpload()
         // The previous account's waiting submit, if any, no longer holds this screen.
         activeWaiter = nil
@@ -516,13 +553,50 @@ public final class ScreenCommentSession: ObservableObject {
         liveTargets = [:]
         isActive = false
         sessionID = UUID().uuidString
-        guard let uid, let data = try? Data(contentsOf: manifestURL(for: uid)),
-            let saved = try? JSONDecoder().decode(ScreenCommentManifest.self, from: data)
-        else { return }
+        pendingDraft = nil
+        draftStorageUnavailable = false
+        guard let uid else { return }
+        let manifest = manifestURL(for: uid)
+        let data: Data
+        do { data = try readStoredData(manifest) } catch {
+            // Only an explicit missing file is a new account. Any other failure, including a
+            // permission or protection error that also hides the file, is temporarily unreadable
+            // storage: keep its files and refuse writes until the same account reloads.
+            draftStorageUnavailable = !Self.isMissingFile(error)
+            return
+        }
+        guard let saved = try? JSONDecoder().decode(ScreenCommentManifest.self, from: data) else { return }
         sessionID = saved.sessionID
         records = saved.records
         handoffOption = saved.handoffOption
         notes = saved.notes ?? ""
+        pendingDraft = saved.pendingDraft
+        pruneUnownedArtifacts(uid: uid)
+    }
+
+    /// Whether a read failed only because the file, or a folder above it, does not exist.
+    nonisolated static func isMissingFile(_ error: Error) -> Bool {
+        let error = error as NSError
+        let posixNotFound = { (candidate: NSError) in
+            candidate.domain == NSPOSIXErrorDomain && candidate.code == Int(ENOENT)
+        }
+        if posixNotFound(error) { return true }
+        guard error.domain == NSCocoaErrorDomain,
+            [CocoaError.fileReadNoSuchFile.rawValue, CocoaError.fileNoSuchFile.rawValue].contains(error.code)
+        else { return false }
+        // A Cocoa not-found that wraps a different POSIX cause is not trusted as absence.
+        guard let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError,
+            underlying.domain == NSPOSIXErrorDomain
+        else { return true }
+        return posixNotFound(underlying)
+    }
+
+    /// Reloads the same account once protected data returns, keeping QA mode as it was.
+    func reloadIfStorageReturned() {
+        guard draftStorageUnavailable, let uid = userID else { return }
+        let wasActive = isActive
+        useAccount(uid)
+        if !draftStorageUnavailable { isActive = wasActive }
     }
 
     var canEditNotes: Bool {
@@ -532,7 +606,9 @@ public final class ScreenCommentSession: ObservableObject {
 
     func updateNotes(_ value: String) {
         guard canEditNotes else { return }
-        let bounded = String(decoding: value.utf16.prefix(Self.notesLimit), as: UTF16.self)
+        // A configured limit keeps the full text editable; Send reports the overflow.
+        let bounded = textLimits.notesMaximumUTF8Bytes != nil
+            ? value : String(decoding: value.utf16.prefix(Self.notesLimit), as: UTF16.self)
         guard bounded != notes else { return }
         let previous = notes
         notes = bounded
@@ -557,6 +633,7 @@ public final class ScreenCommentSession: ObservableObject {
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
         guard !isUploading else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard records.count < 20 else { throw ScreenCommentSessionError.tooManyComments }
+        try textLimits.validate(comment: message)
         let record = ScreenCommentRecord(
             id: candidate.id.uuidString,
             kindRaw: recordKind,
@@ -594,6 +671,7 @@ public final class ScreenCommentSession: ObservableObject {
         else { throw ScreenCommentSessionError.draftUnavailable }
         let original = records[index]
         guard message != original.message else { return }
+        try textLimits.validate(comment: message)
         records[index].message = message
         records[index].qa = reviewer == nil ? nil : ScreenCommentReviewState()
         do { try persist() } catch {
@@ -679,12 +757,36 @@ public final class ScreenCommentSession: ObservableObject {
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
         guard handoffOption == nil else { return }
         guard !isUploading, !record.uploaded, sendingRecordID != record.id else { return }
+        // A failed write keeps the comment, its unsaved edit, live target and review; files go last.
+        let previous = (records, pendingDraft)
+        let target = liveTargets.removeValue(forKey: record.id)
+        records.removeAll { $0.id == record.id }
+        if pendingDraft?.id == record.id { pendingDraft = nil }
+        do { try persist() } catch {
+            (records, pendingDraft) = previous
+            liveTargets[record.id] = target
+            throw error
+        }
         reviewTasks.removeValue(forKey: record.id)?.cancel()
         reviewTaskTokens.removeValue(forKey: record.id)
-        records.removeAll { $0.id == record.id }
-        liveTargets.removeValue(forKey: record.id)
-        try persist()
         try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid))
+        try? FileManager.default.removeItem(at: accessoryDirectoryURL(record.id, uid: uid))
+    }
+
+    /// Commits the next batch's manifest first, then deletes the sent batch's screenshots, so an
+    /// interruption never leaves a manifest pointing at deleted files. A failed write restores memory.
+    private func commitBatchKeepingPendingDraft(_ pending: ScreenQAPendingDraft, uid: String) throws {
+        let previous = (sessionID, records, notes, handoffOption)
+        let sent = records.filter { $0.id != pending.id }
+        sessionID = UUID().uuidString
+        records = []
+        notes = ""
+        handoffOption = nil
+        do { try persist() } catch {
+            (sessionID, records, notes, handoffOption) = previous
+            throw error
+        }
+        for record in sent { try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid)) }
     }
 
     public func discard() throws {
@@ -692,22 +794,29 @@ public final class ScreenCommentSession: ObservableObject {
         try clearSession()
     }
 
-    private func clearSession() throws {
+    private func clearSession(keepingPendingDraft: Bool = false) throws {
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
+        guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
         for task in reviewTasks.values { task.cancel() }
         reviewTasks = [:]
         reviewTaskTokens = [:]
         let folder = folderURL(for: uid)
-        if FileManager.default.fileExists(atPath: folder.path) {
+        // Only a successful send keeps the separate unsaved new pin; it moves to a fresh batch.
+        // An edit of a sent record cannot stay (Send refuses it), so it is never kept here.
+        let keepsPending = keepingPendingDraft && pendingDraft != nil && pendingDraft?.editsSavedComment != true
+        if keepsPending, let pending = pendingDraft {
+            try commitBatchKeepingPendingDraft(pending, uid: uid)
+        } else if FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.removeItem(at: folder)
         }
+        if !keepsPending { pendingDraft = nil }
         completedBatchReference = nil
         didComplete = false
         records = []
         handoffOption = nil
         notes = ""
         liveTargets = [:]
-        sessionID = UUID().uuidString
+        if !keepsPending { sessionID = UUID().uuidString }
         detachUpload()
         uploadProgress = 0
         close()
@@ -851,7 +960,11 @@ public final class ScreenCommentSession: ObservableObject {
             uploadError = ScreenCommentSessionError.developerModeRequired.localizedDescription
             return
         }
-        do { try prepareHandoff(handoff, maximumMessageBytes: maximumHandoffMessageBytes) } catch {
+        do {
+            try refuseOrphanedEdit()
+            try textLimits.validate(notes: notes, comments: records.filter { !$0.uploaded && $0.sendStarted != true }.map(\.message))
+            try prepareHandoff(handoff, maximumMessageBytes: maximumHandoffMessageBytes)
+        } catch {
             uploadError = error.localizedDescription
             return
         }
@@ -1012,7 +1125,7 @@ public final class ScreenCommentSession: ObservableObject {
         try await handOffIfChosen(queue, token: token, sessionID: uploadSessionID)
         guard uploadToken == token else { return }
         let reference = records.isEmpty ? nil : Self.batchReference(for: uploadSessionID)
-        try clearSession()
+        try clearSession(keepingPendingDraft: true)
         uploadProgress = 0
         completedBatchReference = reference
         didComplete = true
@@ -1088,22 +1201,23 @@ public final class ScreenCommentSession: ObservableObject {
         ]
     }
 
-    private func folderURL(for uid: String) -> URL {
+    func folderURL(for uid: String) -> URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let hash = SHA256.hash(data: Data(uid.utf8)).map { String(format: "%02x", $0) }.joined()
         return support.appending(path: "\(folderName)/\(hash)", directoryHint: .isDirectory)
     }
 
-    private func manifestURL(for uid: String) -> URL {
+    func manifestURL(for uid: String) -> URL {
         folderURL(for: uid).appending(path: "pending.json")
     }
 
-    private func imageURL(for record: ScreenCommentRecord, uid: String) -> URL {
+    func imageURL(for record: ScreenCommentRecord, uid: String) -> URL {
         folderURL(for: uid).appending(path: "\(record.id).jpg")
     }
 
-    private func persist() throws {
+    func persist() throws {
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
+        guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
         let folder = folderURL(for: uid)
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true,
@@ -1111,7 +1225,8 @@ public final class ScreenCommentSession: ObservableObject {
         )
         let data = try JSONEncoder().encode(
             ScreenCommentManifest(
-                sessionID: sessionID, records: records, notes: notes.isEmpty ? nil : notes, handoffOption: handoffOption
+                sessionID: sessionID, records: records, notes: notes.isEmpty ? nil : notes, handoffOption: handoffOption,
+                pendingDraft: pendingDraft
             ))
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -1120,7 +1235,7 @@ public final class ScreenCommentSession: ObservableObject {
         try data.write(to: manifestURL(for: uid), options: [.atomic, .completeFileProtection])
     }
 
-    private func protect(_ url: URL) throws {
+    func protect(_ url: URL) throws {
         try FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
     }

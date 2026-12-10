@@ -145,6 +145,83 @@ The legacy `accessExplanation` configuration argument is now optional.
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
 
+#### Unsaved pin recovery
+
+A placed pin is written to the account's protected draft folder before the editor opens: the
+original JPEG as `<pin id>.jpg` and a `pendingDraft` entry (pin metadata, frozen diagnostics and
+editor text) in `pending.json`. Each edit rewrites the manifest atomically with complete file
+protection, and the folder stays excluded from backup. Opening a saved, unsent comment from Review
+stores the same kind of draft, marked `editsSavedComment`, while no other draft is pending.
+There is one pending draft per account. While it exists, the pin button reopens it rather than
+placing a new pin.
+
+- Backgrounding, Cancel and swipe-down dismissal keep a new pin, including an image-only pin.
+  Dismissal clears an unchanged edit when it has no pending accessory work.
+- After a relaunch, opening QA mode reopens the draft as **Unsaved comment** or **Unsaved edit**,
+  with the original screenshot and a notice that it stays on this device until Save or Discard.
+- Save turns a new pin into a saved comment with the same ID and screenshot, or replaces the saved
+  comment's text, in one manifest write. Nothing uploads until Send. **Discard comment** removes a
+  new pin's screenshot. **Discard changes** keeps the saved comment as it was. Both remove the
+  draft's accessory files. Review opens an unsaved edit with **Discard changes** and its
+  confirmation, never the new-pin copy.
+- An unsaved edit must be saved or discarded before its existing comment can be sent. Review
+  links to the unsaved edit. A successful Send moves a separate new pin to the next batch.
+  Discarding the session or choosing Discard drafts on exit removes the local session. An
+  account switch closes the editor and loads the selected account's drafts.
+- Only a read that fails because the manifest or its folder does not exist loads as a new, empty
+  account. Every other read error, including a permission or Data Protection denial that also
+  hides the file from an existence check, means the storage is temporarily unreadable. The session
+  then sets `draftStorageUnavailable`, keeps the files, and refuses draft, Notes and comment writes.
+  The `protectedDataDidBecomeAvailable` notification, or the same account ID passed to
+  `useAccount` again, reloads the original draft before any write.
+- Older manifests without `pendingDraft` still load, as do drafts stored without the optional
+  `revision`, `editsSavedComment` and `cancelledOperationIDs` keys. Older builds ignore the key and leave the
+  draft's JPEG unused in the folder. A corrupt or truncated manifest loads as an empty draft,
+  as before.
+
+#### Draft accessory
+
+`ScreenQAConfiguration(draftAccessory:)` takes `(ScreenQADraftAccessoryContext) -> AnyView`. It
+replaces `dictation` in the comment editor for a pending draft. Review notes keep `dictation`.
+The context has the same `text`, `isBusy` and `endEditing` values as Dictation, plus:
+
+| Member | Contract |
+|---|---|
+| `scope` | `ownerID` (configured account ID), `draftID` (the comment ID), `fieldID` (`"comment"`) and `draftRevision` identify the editor draft. A new edit of the same saved comment has a new revision. `batchID` is informational because sending other comments can move a new pin to another batch. |
+| `text` | The scope's draft text. It reads and writes only this owner, draft and revision. After an account switch, Save, Discard or a reopened edit it reads `""` and ignores writes. The editor's own text binding is scoped the same way. |
+| `artifactDirectory` | `accessories/<draftID>/<draftRevision>/` in the account folder. It is protected, excluded from backup, and the same after relaunch. It belongs to the pending draft revision only, never to the saved comment. The package deletes it on Save, Discard, comment removal, session discard and exit discard. A new edit of the same saved comment starts with an empty directory. |
+| `pendingOperations` | Operation IDs begun and not yet resolved, including after relaunch |
+| `begin(operationID:)` | Persists an unresolved operation. Save fails with `accessoryPending` until it is committed or cancelled, or the tester discards the draft. Replaying `begin` for a cancelled ID throws `accessoryOperationUnknown`. |
+| `commit(text:operationID:)` | Appends text for a begun operation and records the ID in the same atomic write. It returns `.inserted`, or `.alreadyApplied` for a replay. A cancelled or unknown operation is rejected. |
+| `cancel(operationID:)` | Resolves an operation without text and records the cancellation in the draft for the life of that revision, including across relaunches. Each operation ID is single use: once cancelled, neither `begin` nor `commit` accepts it. Cancelling an applied ID changes nothing. |
+
+Host ledger protocol for a crash-safe insert:
+
+1. Begin the operation, then store the result and its operation ID in `artifactDirectory`.
+2. Call `commit`.
+3. Clear the ledger only after `commit` returns. After a relaunch, replay any remaining ledger
+   entry. `.alreadyApplied` means the text was committed before the crash.
+
+On a write failure or `storageUnavailable`, keep the ledger for a retry after access returns.
+`wrongAccount` and `draftUnavailable` end the callback's scope, and `accessoryOperationUnknown` ends
+that operation. A missing `artifactDirectory` is not proof of disposal on its own: while protected
+storage is unavailable, files can be unreadable or hidden. Decide from the callback's error.
+
+Cleanup is best effort after the manifest write that disposes a draft. If the app stops before the
+accessory files are deleted, the next load of that account removes the UUID-named accessory folders
+of any draft ID other than the pending draft, and the pending draft's UUID-named folders for other
+revisions. Saved comments and the pending draft keep their JPEGs. Entries without a UUID name
+directly in the account folder, `accessories/` or the pending draft's ID folder are left alone. The host owns recording, device failures and transcription.
+
+#### Text limits
+
+`ScreenQAConfiguration(textLimits: ScreenQATextLimits(commentMaximumUTF8Bytes:notesMaximumUTF8Bytes:))`
+aligns limits with the host's backend. Both default to `nil`, which keeps the original
+5,000-character comment rule and the 2,000-UTF-16-unit notes clip. When a limit is configured,
+the trimmed text's UTF-8 byte count is checked on Save for comments and on Send for each unsent
+comment and the notes. Text over the limit is never truncated. It stays editable and stored, and
+Save or Send shows the byte count and limit. The handoff's `maximumMessageBytes` check is unchanged.
+
 For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.
 The same ID remains visible on retry and appears in the success alert, where **Copy Batch ID**
 copies it. The ID uses the first two groups of the batch UUID in uppercase, such as
