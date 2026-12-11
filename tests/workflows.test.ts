@@ -2560,6 +2560,8 @@ describe("ios-testflight-upload action", () => {
     const distribution = await readFile(join(ACTION_DIR, "distribute-testflight.sh"), "utf8");
     expect(distribution).toContain("distribute-groups.py");
     expect(distribution).toContain("processingState");
+    expect(distribution).toContain('ASC_DISTRIBUTION_DEADLINE="$processing_deadline"');
+    expect(distribution).toContain('PROCESSING_POLL_SECONDS="$PROCESSING_POLL_SECONDS"');
   });
 
   it("seeds declared entitlements before export and rejects their loss before upload", async () => {

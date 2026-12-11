@@ -52,6 +52,28 @@ def apple_request(path, body=None):
         return None if response.status == 204 else json.load(response)
 
 
+def beta_readiness(request, build_id):
+    path = "/v1/builds/" + quote(build_id, safe="") + "/buildBetaDetail"
+    try:
+        detail = request(path).get("data") or {}
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return "UNKNOWN"
+    return (detail.get("attributes") or {}).get("internalBuildState") or "UNKNOWN"
+
+
+def wait_for_beta_readiness(request, build_id, deadline, interval):
+    state = beta_readiness(request, build_id)
+    while state not in ("READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            raise TimeoutError(f"Timed out waiting for TestFlight beta readiness for {build_id} ({state}).")
+        print(f"Waiting for TestFlight beta readiness for {build_id} ({state}).", flush=True)
+        time.sleep(min(interval, remaining))
+        state = beta_readiness(request, build_id)
+
+
 def group_holds_build(request, relationship, build_id):
     path = relationship + "?limit=200"
     for _ in range(10):
@@ -111,6 +133,10 @@ def main():
     build = f"{os.environ['SCHEME_NAME']} {os.environ['MARKETING_VERSION']} ({os.environ['BUILD_NUMBER']})"
     group_input = os.environ["TESTFLIGHT_BETA_GROUP_IDS"].replace(",", "\n")
     groups = [item.strip() for item in group_input.splitlines() if item.strip()]
+    wait_for_beta_readiness(
+        apple_request, build_id, int(os.environ["ASC_DISTRIBUTION_DEADLINE"]),
+        int(os.environ["PROCESSING_POLL_SECONDS"]),
+    )
     for group_id in groups:
         assign_group(apple_request, os.environ["ASC_APP_ID"], group_id, build_id)
         print(f"Confirmed {build} in beta group {group_id}.")

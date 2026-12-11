@@ -366,16 +366,62 @@ class DistributionTests(unittest.TestCase):
                     self.distribution.assign_group(request, "123", "group-id", "valid-build")
                 self.assertEqual([body for _, body in calls if body is not None], [{"data": [self.member]}])
 
+    def distribution_environment(self, groups="group-id"):
+        return {"ASC_DISTRIBUTION_BUILD_ID": "valid-build", "SCHEME_NAME": "App", "MARKETING_VERSION": "1.2.3",
+                "BUILD_NUMBER": "42", "ASC_APP_ID": "123", "TESTFLIGHT_BETA_GROUP_IDS": groups,
+                "SUBMIT_FOR_BETA_REVIEW": "true", "ASC_DISTRIBUTION_DEADLINE": "100", "PROCESSING_POLL_SECONDS": "30"}
+
+    def test_waits_for_the_exact_build_beta_detail_before_assigning(self):
+        beta_detail = "/v1/builds/valid-build/buildBetaDetail"
+        unavailable = urllib.error.HTTPError(beta_detail, 404, "Not Found", {}, None)
+        ready = {"data": {"attributes": {"internalBuildState": "READY_FOR_BETA_TESTING"}}}
+        request, calls = self.apple(iter([
+            unavailable, {"data": None}, ready, self.group_response(), {"data": []}, None, {"data": [self.member]},
+        ]))
+        with patch.dict(os.environ, self.distribution_environment()), \
+                patch.object(self.distribution, "apple_request", request), \
+                patch.object(self.distribution, "submit_beta_review", return_value="submitted:WAITING_FOR_REVIEW") as review, \
+                patch.object(self.distribution.time, "time", side_effect=[30, 60]), \
+                patch.object(self.distribution.time, "sleep") as sleep, patch("builtins.print"):
+            self.distribution.main()
+        self.assertEqual(sleep.call_args_list, [call(30), call(30)])
+        self.assertEqual(calls, [
+            (beta_detail, None), (beta_detail, None), (beta_detail, None),
+            (self.group + "?include=app", None), (self.relationship + "?limit=200", None),
+            (self.relationship, {"data": [self.member]}), (self.relationship + "?limit=200", None),
+        ])
+        review.assert_called_once_with(request, "valid-build")
+
+    def test_exhausts_the_shared_deadline_without_assigning_or_submitting(self):
+        beta_detail = "/v1/builds/valid-build/buildBetaDetail"
+        request, calls = self.apple(iter([{"data": {}}, {"data": {}}]))
+        with patch.dict(os.environ, self.distribution_environment()), \
+                patch.object(self.distribution, "apple_request", request), \
+                patch.object(self.distribution.time, "time", side_effect=[94, 100]), \
+                patch.object(self.distribution.time, "sleep") as sleep, patch("builtins.print"):
+            with self.assertRaisesRegex(TimeoutError, r"valid-build \(UNKNOWN\)"):
+                self.distribution.main()
+        sleep.assert_called_once_with(6)
+        self.assertEqual(calls, [(beta_detail, None), (beta_detail, None)])
+
+    def test_does_not_retry_denied_beta_detail(self):
+        beta_detail = "/v1/builds/valid-build/buildBetaDetail"
+        denied = urllib.error.HTTPError(beta_detail, 403, "Forbidden", {}, None)
+        request, calls = self.apple(iter([denied]))
+        with self.assertRaisesRegex(urllib.error.HTTPError, "403"):
+            self.distribution.wait_for_beta_readiness(request, "valid-build", 100, 30)
+        self.assertEqual(calls, [(beta_detail, None)])
+
     def test_distributes_all_supported_group_delimiters_before_beta_review(self):
         operations = Mock()
-        env = {"ASC_DISTRIBUTION_BUILD_ID": "valid-build", "SCHEME_NAME": "App", "MARKETING_VERSION": "1.2.3",
-               "BUILD_NUMBER": "42", "ASC_APP_ID": "123", "TESTFLIGHT_BETA_GROUP_IDS": "internal\n external, third\n",
-               "SUBMIT_FOR_BETA_REVIEW": "true"}
+        env = self.distribution_environment("internal\n external, third\n")
         with patch.dict(os.environ, env), patch.object(self.distribution, "assign_group", operations.assign), \
+                patch.object(self.distribution, "wait_for_beta_readiness", operations.wait), \
                 patch.object(self.distribution, "submit_beta_review", operations.review), patch("builtins.print"):
             self.distribution.main()
         api = self.distribution.apple_request
         self.assertEqual(operations.mock_calls, [
+            call.wait(api, "valid-build", 100, 30),
             call.assign(api, "123", "internal", "valid-build"),
             call.assign(api, "123", "external", "valid-build"),
             call.assign(api, "123", "third", "valid-build"),
