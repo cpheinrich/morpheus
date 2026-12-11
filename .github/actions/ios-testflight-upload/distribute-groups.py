@@ -85,9 +85,7 @@ def own_review_state(request, build_id):
     try:
         review = request("/v1/builds/" + quote(build_id, safe="") + "/betaAppReviewSubmission").get("data")
         return review["attributes"].get("betaReviewState") if review else None
-    except urllib.error.HTTPError as error:
-        if error.code != 404:
-            raise
+    except urllib.error.HTTPError:
         return None
 
 
@@ -111,7 +109,8 @@ def submit_beta_review(request, build_id):
 def main():
     build_id = os.environ["ASC_DISTRIBUTION_BUILD_ID"]
     build = f"{os.environ['SCHEME_NAME']} {os.environ['MARKETING_VERSION']} ({os.environ['BUILD_NUMBER']})"
-    groups = [item.strip() for item in os.environ["TESTFLIGHT_BETA_GROUP_IDS"].split(",") if item.strip()]
+    group_input = os.environ["TESTFLIGHT_BETA_GROUP_IDS"].replace(",", "\n")
+    groups = [item.strip() for item in group_input.splitlines() if item.strip()]
     for group_id in groups:
         assign_group(apple_request, os.environ["ASC_APP_ID"], group_id, build_id)
         print(f"Confirmed {build} in beta group {group_id}.")

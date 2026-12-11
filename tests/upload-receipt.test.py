@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 import urllib.error
+from unittest.mock import Mock, call, patch
 
 ACTION = Path(__file__).resolve().parents[1] / ".github/actions/ios-testflight-upload"
 TOOL = ACTION / "upload-receipt.py"
@@ -364,20 +366,51 @@ class DistributionTests(unittest.TestCase):
                     self.distribution.assign_group(request, "123", "group-id", "valid-build")
                 self.assertEqual([body for _, body in calls if body is not None], [{"data": [self.member]}])
 
-    def test_beta_review_keeps_exact_build_and_existing_train_behavior(self):
-        import io
+    def test_distributes_all_supported_group_delimiters_before_beta_review(self):
+        operations = Mock()
+        env = {"ASC_DISTRIBUTION_BUILD_ID": "valid-build", "SCHEME_NAME": "App", "MARKETING_VERSION": "1.2.3",
+               "BUILD_NUMBER": "42", "ASC_APP_ID": "123", "TESTFLIGHT_BETA_GROUP_IDS": "internal\n external, third\n",
+               "SUBMIT_FOR_BETA_REVIEW": "true"}
+        with patch.dict(os.environ, env), patch.object(self.distribution, "assign_group", operations.assign), \
+                patch.object(self.distribution, "submit_beta_review", operations.review), patch("builtins.print"):
+            self.distribution.main()
+        api = self.distribution.apple_request
+        self.assertEqual(operations.mock_calls, [
+            call.assign(api, "123", "internal", "valid-build"),
+            call.assign(api, "123", "external", "valid-build"),
+            call.assign(api, "123", "third", "valid-build"),
+            call.review(api, "valid-build"),
+        ])
 
-        pending = urllib.error.HTTPError("/v1/betaAppReviewSubmissions", 409, "Conflict", {}, io.BytesIO(b"ANOTHER_BUILD_IN_REVIEW"))
-        absent = urllib.error.HTTPError("/v1/builds/valid-build/betaAppReviewSubmission", 404, "Not Found", {}, None)
-        request, calls = self.apple(iter([pending, absent]))
+    def test_beta_review_keeps_exact_build_and_existing_train_behavior(self):
+        submit = "/v1/betaAppReviewSubmissions"
+        lookup = "/v1/builds/valid-build/betaAppReviewSubmission"
+        pending = urllib.error.HTTPError(submit, 409, "Conflict", {}, io.BytesIO(b"ANOTHER_BUILD_IN_REVIEW"))
+        unavailable = urllib.error.HTTPError(lookup, 503, "Unavailable", {}, None)
+        request, calls = self.apple(iter([pending, unavailable]))
         self.assertEqual(self.distribution.submit_beta_review(request, "valid-build"), "pending:sibling-build-in-review")
         self.assertEqual(calls, [
-            ("/v1/betaAppReviewSubmissions", {"data": {
+            (submit, {"data": {
                 "type": "betaAppReviewSubmissions",
                 "relationships": {"build": {"data": self.member}},
             }}),
-            ("/v1/builds/valid-build/betaAppReviewSubmission", None),
+            (lookup, None),
         ])
+
+    def test_beta_review_uses_exact_build_review_or_propagates_original_rejection(self):
+        submit = "/v1/betaAppReviewSubmissions"
+        lookup = "/v1/builds/valid-build/betaAppReviewSubmission"
+        denied = urllib.error.HTTPError(submit, 409, "Conflict", {}, io.BytesIO(b"OTHER_REJECTION"))
+        own = {"data": {"attributes": {"betaReviewState": "WAITING_FOR_REVIEW"}}}
+        request, _ = self.apple(iter([denied, own]))
+        self.assertEqual(self.distribution.submit_beta_review(request, "valid-build"), "pending:this-build-WAITING_FOR_REVIEW")
+
+        denied = urllib.error.HTTPError(submit, 409, "Conflict", {}, io.BytesIO(b"OTHER_REJECTION"))
+        unavailable = urllib.error.HTTPError(lookup, 503, "Unavailable", {}, None)
+        request, _ = self.apple(iter([denied, unavailable]))
+        with self.assertRaises(urllib.error.HTTPError) as result:
+            self.distribution.submit_beta_review(request, "valid-build")
+        self.assertIs(result.exception, denied)
 
 
 if __name__ == "__main__":
