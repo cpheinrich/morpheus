@@ -79,4 +79,6 @@ while [[ -z "$processed_build_id" ]]; do
 done
 
 ASC_DISTRIBUTION_BUILD_ID="$processed_build_id" \
+  ASC_DISTRIBUTION_DEADLINE="$processing_deadline" \
+  PROCESSING_POLL_SECONDS="$PROCESSING_POLL_SECONDS" \
   /usr/bin/python3 -I -S -B "$GITHUB_ACTION_PATH/distribute-groups.py"

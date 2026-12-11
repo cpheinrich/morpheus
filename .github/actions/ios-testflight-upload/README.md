@@ -50,7 +50,9 @@ Acceptance requires an unambiguous upload id, no API errors, and the pinned ascc
 `PROCESSING` or `COMPLETE`. `AWAITING_UPLOAD` is polled up to the existing processing timeout;
 absent, failed or unknown states remain uncertain. Acceptance does not mean a VALID processed
 build or tester availability.
-After Apple lists the exact build as VALID, the action verifies that each configured beta group
+Apple can list the exact build as VALID before its beta detail is available. Within the same
+20-minute processing deadline, the action waits for the build's internal beta state to be
+`READY_FOR_BETA_TESTING` or `IN_BETA_TESTING`. Once ready, it verifies each configured beta group
 belongs to the app. It uses [Apple's group builds relationship](https://developer.apple.com/documentation/appstoreconnectapi/post-v1-betagroups-_id_-relationships-builds)
 to add the build and reads back membership before continuing to Beta App Review. An existing
 association needs no write.

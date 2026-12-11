@@ -11,6 +11,7 @@ import urllib.request
 from urllib.parse import quote
 
 APPLE = "https://api.appstoreconnect.apple.com"
+REQUEST_TIMEOUT_SECONDS = 20
 
 
 def base64url(raw):
@@ -43,13 +44,38 @@ def apple_token():
     return (signing_input + b"." + base64url(der_to_raw(signature))).decode()
 
 
-def apple_request(path, body=None):
+def apple_request(path, body=None, *, timeout=REQUEST_TIMEOUT_SECONDS):
     request = urllib.request.Request(
         APPLE + path, data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": "Bearer " + apple_token(), "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=20) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return None if response.status == 204 else json.load(response)
+
+
+def beta_readiness(request, build_id, timeout):
+    path = "/v1/builds/" + quote(build_id, safe="") + "/buildBetaDetail"
+    try:
+        detail = request(path, timeout=timeout).get("data") or {}
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return "UNKNOWN"
+    return (detail.get("attributes") or {}).get("internalBuildState") or "UNKNOWN"
+
+
+def wait_for_beta_readiness(request, build_id, deadline, interval):
+    state = "UNKNOWN"
+    while (remaining := deadline - time.time()) > 0:
+        state = beta_readiness(request, build_id, min(REQUEST_TIMEOUT_SECONDS, remaining))
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            break
+        if state in ("READY_FOR_BETA_TESTING", "IN_BETA_TESTING"):
+            return
+        print(f"Waiting for TestFlight beta readiness for {build_id} ({state}).", flush=True)
+        time.sleep(min(interval, remaining))
+    raise TimeoutError(f"Timed out waiting for TestFlight beta readiness for {build_id} ({state}).")
 
 
 def group_holds_build(request, relationship, build_id):
@@ -111,6 +137,10 @@ def main():
     build = f"{os.environ['SCHEME_NAME']} {os.environ['MARKETING_VERSION']} ({os.environ['BUILD_NUMBER']})"
     group_input = os.environ["TESTFLIGHT_BETA_GROUP_IDS"].replace(",", "\n")
     groups = [item.strip() for item in group_input.splitlines() if item.strip()]
+    wait_for_beta_readiness(
+        apple_request, build_id, int(os.environ["ASC_DISTRIBUTION_DEADLINE"]),
+        int(os.environ["PROCESSING_POLL_SECONDS"]),
+    )
     for group_id in groups:
         assign_group(apple_request, os.environ["ASC_APP_ID"], group_id, build_id)
         print(f"Confirmed {build} in beta group {group_id}.")
