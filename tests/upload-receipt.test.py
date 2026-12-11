@@ -318,7 +318,7 @@ class DistributionTests(unittest.TestCase):
     def apple(self, responses):
         calls = []
 
-        def request(path, body=None):
+        def request(path, body=None, *, timeout=None):
             calls.append((path, body))
             response = next(responses)
             if isinstance(response, Exception):
@@ -378,10 +378,11 @@ class DistributionTests(unittest.TestCase):
         request, calls = self.apple(iter([
             unavailable, {"data": None}, ready, self.group_response(), {"data": []}, None, {"data": [self.member]},
         ]))
+        api = Mock(side_effect=request)
         with patch.dict(os.environ, self.distribution_environment()), \
-                patch.object(self.distribution, "apple_request", request), \
+                patch.object(self.distribution, "apple_request", api), \
                 patch.object(self.distribution, "submit_beta_review", return_value="submitted:WAITING_FOR_REVIEW") as review, \
-                patch.object(self.distribution.time, "time", side_effect=[30, 60]), \
+                patch.object(self.distribution.time, "time", side_effect=[30, 31, 61, 62, 92, 93]), \
                 patch.object(self.distribution.time, "sleep") as sleep, patch("builtins.print"):
             self.distribution.main()
         self.assertEqual(sleep.call_args_list, [call(30), call(30)])
@@ -390,26 +391,48 @@ class DistributionTests(unittest.TestCase):
             (self.group + "?include=app", None), (self.relationship + "?limit=200", None),
             (self.relationship, {"data": [self.member]}), (self.relationship + "?limit=200", None),
         ])
-        review.assert_called_once_with(request, "valid-build")
+        self.assertEqual(api.call_args_list[:3], [call(beta_detail, timeout=20), call(beta_detail, timeout=20),
+                                                  call(beta_detail, timeout=8)])
+        review.assert_called_once_with(api, "valid-build")
 
-    def test_exhausts_the_shared_deadline_without_assigning_or_submitting(self):
+    def test_exhausted_handoff_makes_no_apple_requests(self):
+        for now in (100, 101):
+            with self.subTest(now=now), patch.dict(os.environ, self.distribution_environment()), \
+                    patch.object(self.distribution, "apple_request") as api, \
+                    patch.object(self.distribution.time, "time", return_value=now):
+                with self.assertRaisesRegex(TimeoutError, r"valid-build \(UNKNOWN\)"):
+                    self.distribution.main()
+                api.assert_not_called()
+
+    def test_does_not_start_a_retry_after_the_shared_deadline(self):
         beta_detail = "/v1/builds/valid-build/buildBetaDetail"
-        request, calls = self.apple(iter([{"data": {}}, {"data": {}}]))
         with patch.dict(os.environ, self.distribution_environment()), \
-                patch.object(self.distribution, "apple_request", request), \
-                patch.object(self.distribution.time, "time", side_effect=[94, 100]), \
+                patch.object(self.distribution, "apple_request", return_value={"data": {}}) as api, \
+                patch.object(self.distribution.time, "time", side_effect=[94, 94, 100]), \
                 patch.object(self.distribution.time, "sleep") as sleep, patch("builtins.print"):
             with self.assertRaisesRegex(TimeoutError, r"valid-build \(UNKNOWN\)"):
                 self.distribution.main()
         sleep.assert_called_once_with(6)
-        self.assertEqual(calls, [(beta_detail, None), (beta_detail, None)])
+        api.assert_called_once_with(beta_detail, timeout=6)
+
+    def test_does_not_assign_a_build_if_the_ready_response_arrives_late(self):
+        beta_detail = "/v1/builds/valid-build/buildBetaDetail"
+        ready = {"data": {"attributes": {"internalBuildState": "READY_FOR_BETA_TESTING"}}}
+        for finished in (100, 104):
+            with self.subTest(finished=finished), patch.dict(os.environ, self.distribution_environment()), \
+                    patch.object(self.distribution, "apple_request", return_value=ready) as api, \
+                    patch.object(self.distribution.time, "time", side_effect=[94, finished]):
+                with self.assertRaisesRegex(TimeoutError, r"valid-build \(READY_FOR_BETA_TESTING\)"):
+                    self.distribution.main()
+                api.assert_called_once_with(beta_detail, timeout=6)
 
     def test_does_not_retry_denied_beta_detail(self):
         beta_detail = "/v1/builds/valid-build/buildBetaDetail"
         denied = urllib.error.HTTPError(beta_detail, 403, "Forbidden", {}, None)
         request, calls = self.apple(iter([denied]))
-        with self.assertRaisesRegex(urllib.error.HTTPError, "403"):
-            self.distribution.wait_for_beta_readiness(request, "valid-build", 100, 30)
+        with patch.object(self.distribution.time, "time", return_value=50):
+            with self.assertRaisesRegex(urllib.error.HTTPError, "403"):
+                self.distribution.wait_for_beta_readiness(request, "valid-build", 100, 30)
         self.assertEqual(calls, [(beta_detail, None)])
 
     def test_distributes_all_supported_group_delimiters_before_beta_review(self):
