@@ -2558,7 +2558,7 @@ describe("ios-testflight-upload action", () => {
     expect(raw).toContain('--file "$IPA_PATH"');
     expect(raw).toContain("builds next-number");
     const distribution = await readFile(join(ACTION_DIR, "distribute-testflight.sh"), "utf8");
-    expect(distribution).toContain("builds add-beta-group");
+    expect(distribution).toContain("distribute-groups.py");
     expect(distribution).toContain("processingState");
   });
 
@@ -3629,23 +3629,11 @@ describe("beta app review submission", () => {
    * into an error code, and only fails when no submission exists at all.
    */
   it("treats a pending review as success and a genuine error as failure", async () => {
-    const script = await readFile(join(actionDir, "distribute-testflight.sh"), "utf8");
+    const script = await readFile(join(actionDir, "distribute-groups.py"), "utf8");
     expect(script).toMatch(/pending:sibling-build-in-review/);
     expect(script).toMatch(/pending:this-build-/);
     expect(script).toMatch(/betaAppReviewSubmission"/);
     expect(script).toMatch(/sys\.exit\(1\)/);
-  });
-
-  /**
-   * bash misparses an apostrophe inside a heredoc nested in a command
-   * substitution, and the failure is an unhelpful "unexpected EOF" pointing at
-   * the wrong line. This cost a debugging round; the guard is one line.
-   */
-  it("keeps apostrophes out of the embedded python heredoc", async () => {
-    const script = await readFile(join(actionDir, "distribute-testflight.sh"), "utf8");
-    const body = script.split("<<'PYTHON'\n")[1]?.split("\nPYTHON")[0] ?? "";
-    expect(body.length).toBeGreaterThan(0);
-    expect(body).not.toMatch(/'/);
   });
 });
 
