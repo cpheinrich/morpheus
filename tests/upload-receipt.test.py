@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 
 ACTION = Path(__file__).resolve().parents[1] / ".github/actions/ios-testflight-upload"
 TOOL = ACTION / "upload-receipt.py"
@@ -297,9 +298,87 @@ if [[ "$1" == after ]]; then test -f "$UPLOAD_RECEIPT_PATH" || exit 90; exit "$A
             if stage == "processing": self.assertIn("failed processing", result.stderr)
             else:
                 self.assertNotIn("failed processing", result.stderr)
-                self.assertIn("builds add-beta-group --build-id build-id", (self.root / "calls").read_text())
+                self.assertIn("builds list --app-id 123456", (self.root / "calls").read_text())
             self.assertEqual(receipt.read_bytes(), before)
             self.assertEqual(list(self.root.glob('ios-testflight-distribution.*')), [])
+
+
+class DistributionTests(unittest.TestCase):
+    group = "/v1/betaGroups/group-id"
+    relationship = group + "/relationships/builds"
+    member = {"type": "builds", "id": "valid-build"}
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("distribute_groups", ACTION / "distribute-groups.py")
+        self.distribution = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.distribution)
+
+    def apple(self, responses):
+        calls = []
+
+        def request(path, body=None):
+            calls.append((path, body))
+            response = next(responses)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        return request, calls
+
+    def group_response(self, app="123"):
+        return {"data": {"id": "group-id", "relationships": {"app": {"data": {"type": "apps", "id": app}}}}}
+
+    def test_assigns_through_group_relationship_and_reads_membership_back(self):
+        request, calls = self.apple(iter([
+            self.group_response(), {"data": []}, None, {"data": [self.member]},
+        ]))
+        self.distribution.assign_group(request, "123", "group-id", "valid-build")
+        self.assertEqual(calls, [
+            (self.group + "?include=app", None),
+            (self.relationship + "?limit=200", None),
+            (self.relationship, {"data": [self.member]}),
+            (self.relationship + "?limit=200", None),
+        ])
+
+    def test_existing_membership_on_later_page_requires_no_write(self):
+        next_path = self.relationship + "?cursor=second"
+        request, calls = self.apple(iter([
+            self.group_response(), {"data": [], "links": {"next": "https://api.appstoreconnect.apple.com" + next_path}},
+            {"data": [self.member]},
+        ]))
+        self.distribution.assign_group(request, "123", "group-id", "valid-build")
+        self.assertEqual(calls, [(self.group + "?include=app", None), (self.relationship + "?limit=200", None), (next_path, None)])
+
+    def test_rejects_foreign_group_before_assignment(self):
+        request, calls = self.apple(iter([self.group_response(app="456")]))
+        with self.assertRaisesRegex(ValueError, "does not belong"):
+            self.distribution.assign_group(request, "123", "group-id", "valid-build")
+        self.assertEqual(calls, [(self.group + "?include=app", None)])
+
+    def test_does_not_treat_denied_write_or_missing_readback_as_assigned(self):
+        denied = urllib.error.HTTPError(self.relationship, 403, "Forbidden", {}, None)
+        for response, error_type, detail in [(denied, urllib.error.HTTPError, "403"), (None, ValueError, "did not confirm")]:
+            with self.subTest(error_type=error_type):
+                request, calls = self.apple(iter([self.group_response(), {"data": []}, response, {"data": []}]))
+                with self.assertRaisesRegex(error_type, detail):
+                    self.distribution.assign_group(request, "123", "group-id", "valid-build")
+                self.assertEqual([body for _, body in calls if body is not None], [{"data": [self.member]}])
+
+    def test_beta_review_keeps_exact_build_and_existing_train_behavior(self):
+        import io
+
+        pending = urllib.error.HTTPError("/v1/betaAppReviewSubmissions", 409, "Conflict", {}, io.BytesIO(b"ANOTHER_BUILD_IN_REVIEW"))
+        absent = urllib.error.HTTPError("/v1/builds/valid-build/betaAppReviewSubmission", 404, "Not Found", {}, None)
+        request, calls = self.apple(iter([pending, absent]))
+        self.assertEqual(self.distribution.submit_beta_review(request, "valid-build"), "pending:sibling-build-in-review")
+        self.assertEqual(calls, [
+            ("/v1/betaAppReviewSubmissions", {"data": {
+                "type": "betaAppReviewSubmissions",
+                "relationships": {"build": {"data": self.member}},
+            }}),
+            ("/v1/builds/valid-build/betaAppReviewSubmission", None),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
