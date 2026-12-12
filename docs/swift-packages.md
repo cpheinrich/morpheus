@@ -121,8 +121,8 @@ ScreenQAHost(controller: screenQA, configuration: configuration) {
 
 The package places the idle launcher at the bottom right of the window and replaces it with
 the compact QA toolbar during a session. The toolbar has an Exit button (×), respects the
-home indicator, and moves above a docked keyboard. Narrow windows can use two rows. Both
-states float above app presentations. The toolbar's material fades into the bottom of the
+home indicator, and moves above a docked keyboard. A wrapped toolbar or a window without
+enough bottom inset floats higher to leave room for app navigation. Both states float above app presentations. The toolbar's material fades into the bottom of the
 window and passes through touches outside the QA controls, except during pin placement or
 while a QA sheet or prompt is open. Pin placement leaves the app's colors visible.
 

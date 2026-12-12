@@ -15,7 +15,7 @@ struct ScreenQAHostLayoutTests {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     }
 
-    @Test func compactControlsShareTheBottomInsetAndLeaveTheAppEdgeTouchable() {
+    @Test func compactControlsTaperTheTouchRegionAtTheirPaintedTopEdge() {
         let bounds = CGRect(x: 0, y: 0, width: 430, height: 814)
         let insets = UIEdgeInsets(top: 60, left: 20, bottom: 34, right: 20)
         let layout = ScreenCommentControlLayout(in: bounds, safeArea: insets, showsLive: true)
@@ -23,9 +23,11 @@ struct ScreenQAHostLayoutTests {
         #expect(!layout.wraps)
         #expect(layout.launcher == CGRect(x: 358, y: 766, width: 44, height: 44))
         #expect(layout.toolbar == CGRect(x: 28, y: 764, width: 374, height: 46))
-        #expect(layout.launcherTouches == CGRect(x: 358, y: 780, width: 44, height: 30))
-        #expect(layout.toolbarTouches == CGRect(x: 28, y: 780, width: 374, height: 30))
+        #expect(layout.launcherTouches == CGRect(x: 358, y: 774, width: 44, height: 36))
+        #expect(layout.toolbarTouches == CGRect(x: 28, y: 770, width: 374, height: 40))
         #expect(layout.fadeHeight == 27)
+        #expect(layout.launcherTouches.contains(CGPoint(x: 380, y: 777)))
+        #expect(!layout.launcherTouches.contains(CGPoint(x: 380, y: 773)))
     }
 
     @Test func dockedKeyboardMovesBothStatesUpAndKeepsWrappedControlsTouchable() {
@@ -43,12 +45,22 @@ struct ScreenQAHostLayoutTests {
         #expect(layout.fadeHeight == 0)
     }
 
-    @Test func windowWithoutBottomInsetKeepsFullTargets() {
+    @Test func windowWithoutBottomInsetFloatsAboveNavigationWithFullTargets() {
         let layout = ScreenCommentControlLayout(
             in: CGRect(x: 0, y: 0, width: 320, height: 570), safeArea: .zero, showsLive: false)
 
-        #expect(layout.toolbarTouches == CGRect(x: 8, y: 520, width: 304, height: 46))
-        #expect(layout.launcherTouches == CGRect(x: 268, y: 522, width: 44, height: 44))
+        #expect(layout.toolbarTouches == CGRect(x: 8, y: 448, width: 304, height: 46))
+        #expect(layout.launcherTouches == CGRect(x: 268, y: 450, width: 44, height: 44))
+    }
+
+    @Test func narrowWrappedToolbarClearsNavigationWhileTheLauncherKeepsItsCorner() {
+        let layout = ScreenCommentControlLayout(
+            in: CGRect(x: 0, y: 0, width: 300, height: 814),
+            safeArea: UIEdgeInsets(top: 60, left: 0, bottom: 34, right: 0), showsLive: true)
+
+        #expect(layout.wraps)
+        #expect(layout.toolbarTouches == CGRect(x: 8, y: 610, width: 284, height: 94))
+        #expect(layout.launcher == CGRect(x: 248, y: 766, width: 44, height: 44))
     }
 
     @Test(arguments: [

@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct ScreenQALiveControls: View {
+    static let pillHeight: CGFloat = 34
     @ObservedObject var session: ScreenQALiveSession
     let onStart: () -> Void
 
@@ -45,7 +46,7 @@ struct ScreenQALiveControls: View {
     }
 
     private var pill: some View {
-        Capsule().fill(Color(uiColor: ScreenCommentToolbar.pillBackground)).padding(.vertical, 5)
+        Capsule().fill(Color(uiColor: ScreenCommentToolbar.pillBackground)).padding(.vertical, (ScreenCommentLauncher.size - Self.pillHeight) / 2)
     }
 
     private var status: String? {

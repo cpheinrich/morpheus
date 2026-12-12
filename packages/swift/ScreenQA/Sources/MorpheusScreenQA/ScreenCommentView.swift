@@ -137,6 +137,7 @@ public enum ScreenCommentCapture {
 
 struct ScreenCommentToolbar: View {
     private static let spacing: CGFloat = 4
+    static let buttonDiameter: CGFloat = 28
     /// Review and Exit use system colors to keep their contrast in both appearances.
     static let pillForeground = UIColor.label
     static let pillBackground = UIColor.systemBackground
@@ -193,7 +194,7 @@ struct ScreenCommentToolbar: View {
             Image(systemName: "xmark")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color(uiColor: Self.pillForeground))
-                .frame(width: 28, height: 28)
+                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
                 .background(Color(uiColor: Self.pillBackground), in: Circle())
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())
@@ -215,7 +216,7 @@ struct ScreenCommentToolbar: View {
         .frame(minWidth: ScreenCommentLauncher.size, maxWidth: .infinity)
         .frame(height: ScreenCommentLauncher.size)
         .foregroundStyle(foreground)
-        .background(background, in: Capsule().inset(by: 8))
+        .background(background, in: Capsule().inset(by: (ScreenCommentLauncher.size - Self.buttonDiameter) / 2))
         .contentShape(Rectangle())
     }
 
@@ -227,7 +228,7 @@ struct ScreenCommentToolbar: View {
             Image(systemName: isPlacing ? "xmark" : "plus")
                 .font(.system(size: 16.5, weight: .heavy))
                 .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
+                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
                 .background(isPlacing ? theme.danger : theme.primary, in: Circle())
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())

@@ -313,27 +313,37 @@ struct ScreenCommentControlLayout {
     init(in bounds: CGRect, safeArea: UIEdgeInsets, keyboardFrame: CGRect? = nil, showsLive: Bool) {
         let safeBounds = bounds.inset(by: safeArea)
         let keyboardTop = Self.dockedKeyboardTop(in: safeBounds, keyboardFrame: keyboardFrame)
-        // App composers often sit just above the keyboard. Leave room for one row
-        // of controls without asking the host to add padding to its content.
-        let bottom = keyboardTop.map { $0 - 64 } ?? (bounds.maxY - 4)
         let width = max(0, min(420, safeBounds.width - 16))
         wraps = ScreenCommentToolbar.wraps(width: width, showsLive: showsLive)
         let height = ScreenCommentToolbar.height(wraps: wraps)
         let size = ScreenCommentLauncher.size
+        let hasBottomInset = safeArea.bottom >= 34
+        // Keep the keyboard accessory row and, on very short insets, the host's tab row usable.
+        // These positions affect only the overlay windows.
+        let keyboardBottom = keyboardTop.map { $0 - 64 }
+        let aboveNavigation = safeBounds.maxY - 76
+        let launcherInInset = hasBottomInset && keyboardTop == nil
+        let toolbarInInset = launcherInInset && !wraps
+        let launcherBottom = keyboardBottom ?? (launcherInInset ? bounds.maxY - 4 : aboveNavigation)
+        let toolbarBottom = keyboardBottom ?? (toolbarInInset ? bounds.maxY - 4 : aboveNavigation)
+
         launcher = CGRect(
-            x: safeBounds.maxX - size - 8, y: max(safeBounds.minY, bottom - size), width: size,
-            height: size)
+            x: safeBounds.maxX - size - 8, y: max(safeBounds.minY, launcherBottom - size), width: size, height: size)
         toolbar = CGRect(
-            x: safeBounds.midX - width / 2, y: max(safeBounds.minY, bottom - height), width: width,
-            height: height)
-        // The transparent top of each target can extend over the app's safe area on a
-        // home-indicator phone. Let the app keep those touches when the visible controls fit.
-        let fitsInInset = keyboardTop == nil && safeArea.bottom >= 34
-        let bottomInset = CGRect(
-            x: bounds.minX, y: safeBounds.maxY, width: bounds.width, height: safeArea.bottom)
-        launcherTouches = fitsInInset ? launcher.intersection(bottomInset) : launcher
-        toolbarTouches = fitsInInset && !wraps ? toolbar.intersection(bottomInset) : toolbar
-        fadeHeight = keyboardTop == nil ? bounds.maxY - toolbar.midY : 0
+            x: safeBounds.midX - width / 2, y: max(safeBounds.minY, toolbarBottom - height), width: width, height: height)
+
+        // Trim only the transparent upper margin over nearby app controls. The painted portions
+        // of the launcher and toolbar buttons are always tappable.
+        let launcherMargin = (size - ScreenCommentLauncher.diameter) / 2
+        let buttonHeight = showsLive ? ScreenQALiveControls.pillHeight : ScreenCommentToolbar.buttonDiameter
+        let toolbarMargin = (height - buttonHeight) / 2
+        launcherTouches = launcherInInset ? Self.trimmingTop(launcher, by: launcherMargin) : launcher
+        toolbarTouches = toolbarInInset ? Self.trimmingTop(toolbar, by: toolbarMargin) : toolbar
+        fadeHeight = toolbarInInset ? bounds.maxY - toolbar.midY : 0
+    }
+
+    private static func trimmingTop(_ frame: CGRect, by margin: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: frame.minY + margin, width: frame.width, height: frame.height - margin)
     }
 
     private static func dockedKeyboardTop(in safeBounds: CGRect, keyboardFrame: CGRect?) -> CGFloat? {

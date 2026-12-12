@@ -18,3 +18,9 @@ eligible and denied accounts, a sheet, and a keyboard. The fixture uses syntheti
 
 Type checking, the 25 focused manifest and pin tests, compile, roadmap index and the
 changed-function complexity check passed. Evo owns the release adoption and physical proof.
+
+The first review caught unreachable upper pixels on the painted controls and a collision with
+tab hit targets on short insets. The overlay now trims only the transparent upper margin.
+A layout with no usable bottom strip, or a toolbar that wraps, floats higher to keep the
+bottom app actions reachable. The focused hosted regression taps the visible top of the
+launcher on an iPhone 17e and exercises the idle and active tab route on an iPhone SE.
