@@ -21,13 +21,13 @@ struct ScreenQAHostLayoutTests {
         let layout = ScreenCommentControlLayout(in: bounds, safeArea: insets, showsLive: true)
 
         #expect(!layout.wraps)
-        #expect(layout.launcher == CGRect(x: 358, y: 766, width: 44, height: 44))
+        #expect(layout.launcher == CGRect(x: 338, y: 766, width: 52, height: 44))
         #expect(layout.toolbar == CGRect(x: 28, y: 764, width: 374, height: 46))
-        #expect(layout.launcherTouches == CGRect(x: 358, y: 774, width: 44, height: 36))
-        #expect(layout.toolbarTouches == CGRect(x: 28, y: 770, width: 374, height: 40))
+        #expect(layout.launcherTouches == CGRect(x: 338, y: 777, width: 52, height: 33))
+        #expect(layout.toolbarTouches == CGRect(x: 28, y: 773.5, width: 374, height: 36.5))
         #expect(layout.fadeHeight == 27)
-        #expect(layout.launcherTouches.contains(CGPoint(x: 380, y: 777)))
-        #expect(!layout.launcherTouches.contains(CGPoint(x: 380, y: 773)))
+        #expect(layout.launcherTouches.contains(CGPoint(x: 364, y: 778)))
+        #expect(!layout.launcherTouches.contains(CGPoint(x: 364, y: 776)))
     }
 
     @Test func dockedKeyboardMovesBothStatesUpAndKeepsWrappedControlsTouchable() {
@@ -39,7 +39,7 @@ struct ScreenQAHostLayoutTests {
 
         #expect(layout.wraps)
         #expect(layout.toolbar == CGRect(x: 28, y: 382, width: 284, height: 94))
-        #expect(layout.launcher == CGRect(x: 268, y: 432, width: 44, height: 44))
+        #expect(layout.launcher == CGRect(x: 248, y: 432, width: 52, height: 44))
         #expect(layout.toolbarTouches == layout.toolbar)
         #expect(layout.launcherTouches == layout.launcher)
         #expect(layout.fadeHeight == 0)
@@ -50,7 +50,7 @@ struct ScreenQAHostLayoutTests {
             in: CGRect(x: 0, y: 0, width: 320, height: 570), safeArea: .zero, showsLive: false)
 
         #expect(layout.toolbarTouches == CGRect(x: 8, y: 448, width: 304, height: 46))
-        #expect(layout.launcherTouches == CGRect(x: 268, y: 450, width: 44, height: 44))
+        #expect(layout.launcherTouches == CGRect(x: 248, y: 450, width: 52, height: 44))
     }
 
     @Test func narrowWrappedToolbarClearsNavigationWhileTheLauncherKeepsItsCorner() {
@@ -60,7 +60,7 @@ struct ScreenQAHostLayoutTests {
 
         #expect(layout.wraps)
         #expect(layout.toolbarTouches == CGRect(x: 8, y: 610, width: 284, height: 94))
-        #expect(layout.launcher == CGRect(x: 248, y: 766, width: 44, height: 44))
+        #expect(layout.launcher == CGRect(x: 228, y: 766, width: 52, height: 44))
     }
 
     @Test(arguments: [
@@ -76,7 +76,7 @@ struct ScreenQAHostLayoutTests {
             in: bounds, safeArea: insets, keyboardFrame: keyboard, showsLive: false)
 
         #expect(layout.toolbar == CGRect(x: 28, y: 764, width: 374, height: 46))
-        #expect(layout.launcher == CGRect(x: 358, y: 766, width: 44, height: 44))
+        #expect(layout.launcher == CGRect(x: 338, y: 766, width: 52, height: 44))
     }
 
     @Test func hostContentKeepsItsFrameAndSafeAreaAcrossQAStates() async throws {
@@ -190,7 +190,7 @@ struct ScreenQAHostLayoutTests {
         let idle = try route.root(ScreenCommentLauncherOverlay.self)
         #expect(idle.frame.midX > tabs.midX)
         #expect(idle.frame.midY > tabs.maxY)
-        #expect(idle.frame.size == CGSize(width: 44, height: 44))
+        #expect(idle.frame.size == CGSize(width: 52, height: 44))
         let launcherWindow = try #require(route.overlay(for: ScreenCommentLauncherOverlay.self))
         let launcherPoint = window.convert(
             CGPoint(x: idle.frame.midX, y: idle.frame.midY), from: launcherWindow)

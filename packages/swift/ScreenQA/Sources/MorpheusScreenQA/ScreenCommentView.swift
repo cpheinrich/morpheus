@@ -137,7 +137,7 @@ public enum ScreenCommentCapture {
 
 struct ScreenCommentToolbar: View {
     private static let spacing: CGFloat = 4
-    static let buttonDiameter: CGFloat = 28
+    static let buttonDiameter: CGFloat = 22
     /// Review and Exit use system colors to keep their contrast in both appearances.
     static let pillForeground = UIColor.label
     static let pillBackground = UIColor.systemBackground
@@ -226,7 +226,7 @@ struct ScreenCommentToolbar: View {
         }
         Button(action: isPlacing ? onCancelPlacement : onAdd) {
             Image(systemName: isPlacing ? "xmark" : "plus")
-                .font(.system(size: 16.5, weight: .heavy))
+                .font(.system(size: 14, weight: .heavy))
                 .foregroundStyle(.white)
                 .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
                 .background(isPlacing ? theme.danger : theme.primary, in: Circle())
@@ -273,9 +273,11 @@ struct ScreenCommentToolbar: View {
 
 struct ScreenCommentLauncher: View {
     let theme: ScreenQATheme
-    /// The tap target; the visible circle is `diameter` inside it.
+    /// The visual shape sits inside a wider 44-point-tall tap target.
     static let size: CGFloat = 44
-    static let diameter: CGFloat = 28
+    static let width: CGFloat = 52
+    static let visualHeight: CGFloat = 22
+    private static let shape = RoundedRectangle(cornerRadius: 8)
     let onToggle: () -> Void
 
     var body: some View {
@@ -283,10 +285,10 @@ struct ScreenCommentLauncher: View {
             Image(systemName: "text.bubble")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(theme.primary)
-                .frame(width: Self.diameter, height: Self.diameter)
+                .frame(width: 40, height: Self.visualHeight)
                 .modifier(LauncherBackground(theme: theme))
-                .overlay { Circle().strokeBorder(theme.primary.opacity(0.24), lineWidth: 1) }
-                .frame(width: Self.size, height: Self.size)
+                .overlay { Self.shape.strokeBorder(theme.primary.opacity(0.24), lineWidth: 1) }
+                .frame(width: Self.width, height: Self.size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -299,9 +301,9 @@ struct ScreenCommentLauncher: View {
 
         @ViewBuilder func body(content: Content) -> some View {
             if #available(iOS 26.0, *) {
-                content.glassEffect(.regular.tint(theme.primary.opacity(0.06)), in: Circle())
+                content.glassEffect(.regular.tint(theme.primary.opacity(0.06)), in: ScreenCommentLauncher.shape)
             } else {
-                content.background(.thinMaterial, in: Circle())
+                content.background(.thinMaterial, in: ScreenCommentLauncher.shape)
             }
         }
     }
