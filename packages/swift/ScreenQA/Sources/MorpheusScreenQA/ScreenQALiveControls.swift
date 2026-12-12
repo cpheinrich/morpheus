@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct ScreenQALiveControls: View {
-    static let pillHeight: CGFloat = 34
+    static let pillHeight: CGFloat = 27
     @ObservedObject var session: ScreenQALiveSession
     let onStart: () -> Void
 

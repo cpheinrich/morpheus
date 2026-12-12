@@ -327,14 +327,16 @@ struct ScreenCommentControlLayout {
         let launcherBottom = keyboardBottom ?? (launcherInInset ? bounds.maxY - 4 : aboveNavigation)
         let toolbarBottom = keyboardBottom ?? (toolbarInInset ? bounds.maxY - 4 : aboveNavigation)
 
+        let launcherWidth = ScreenCommentLauncher.width
         launcher = CGRect(
-            x: safeBounds.maxX - size - 8, y: max(safeBounds.minY, launcherBottom - size), width: size, height: size)
+            x: safeBounds.maxX - launcherWidth - 20, y: max(safeBounds.minY, launcherBottom - size),
+            width: launcherWidth, height: size)
         toolbar = CGRect(
             x: safeBounds.midX - width / 2, y: max(safeBounds.minY, toolbarBottom - height), width: width, height: height)
 
         // Trim only the transparent upper margin over nearby app controls. The painted portions
         // of the launcher and toolbar buttons are always tappable.
-        let launcherMargin = (size - ScreenCommentLauncher.diameter) / 2
+        let launcherMargin = (size - ScreenCommentLauncher.visualHeight) / 2
         let buttonHeight = showsLive ? ScreenQALiveControls.pillHeight : ScreenCommentToolbar.buttonDiameter
         let toolbarMargin = (height - buttonHeight) / 2
         launcherTouches = launcherInInset ? Self.trimmingTop(launcher, by: launcherMargin) : launcher
