@@ -135,12 +135,20 @@ public enum ScreenCommentCapture {
     }
 }
 
+extension View {
+    @ViewBuilder
+    func screenQAGlass(interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            glassEffect(.regular.interactive(interactive), in: Capsule())
+        } else {
+            background(.thinMaterial, in: Capsule())
+        }
+    }
+}
+
 struct ScreenCommentToolbar: View {
     private static let spacing: CGFloat = 4
     static let buttonDiameter: CGFloat = 22
-    /// Review and Exit use system colors to keep their contrast in both appearances.
-    static let pillForeground = UIColor.label
-    static let pillBackground = UIColor.systemBackground
     let theme: ScreenQATheme
     @ObservedObject var session: ScreenCommentSession
     let isPlacing: Bool
@@ -182,20 +190,18 @@ struct ScreenCommentToolbar: View {
     @ViewBuilder private var sessionButtons: some View {
         reviewButton
         Button(action: onSend) {
-            pill(
-                Text("Send All"), symbol: "paperplane.fill", foreground: theme.onPrimary,
-                background: theme.primary)
+            pill(Text("Send All"), symbol: "paperplane.fill",
+                 foreground: session.records.isEmpty || session.isUploading ? .secondary : .primary)
         }
         .disabled(session.records.isEmpty || session.isUploading)
-        .opacity(session.records.isEmpty ? 0.55 : 1)
         .accessibilityLabel("Send All")
         .accessibilityIdentifier("sendScreenCommentsFromHeader")
         Button(action: onExit) {
             Image(systemName: "xmark")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color(uiColor: Self.pillForeground))
+                .foregroundStyle(.primary)
                 .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                .background(Color(uiColor: Self.pillBackground), in: Circle())
+                .screenQAGlass(interactive: true)
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())
         }
@@ -206,17 +212,17 @@ struct ScreenCommentToolbar: View {
 
     private func pill(
         _ title: Text, symbol: String, textInset: CGFloat = 6,
-        foreground: Color = Color(uiColor: Self.pillForeground),
-        background: Color = Color(uiColor: Self.pillBackground)
+        foreground: Color = .primary
     ) -> some View {
         ViewThatFits {
             title.fixedSize().padding(.horizontal, textInset)
             Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
         }
         .frame(minWidth: ScreenCommentLauncher.size, maxWidth: .infinity)
-        .frame(height: ScreenCommentLauncher.size)
+        .frame(height: Self.buttonDiameter)
         .foregroundStyle(foreground)
-        .background(background, in: Capsule().inset(by: (ScreenCommentLauncher.size - Self.buttonDiameter) / 2))
+        .screenQAGlass(interactive: true)
+        .frame(height: ScreenCommentLauncher.size)
         .contentShape(Rectangle())
     }
 
@@ -227,9 +233,9 @@ struct ScreenCommentToolbar: View {
         Button(action: isPlacing ? onCancelPlacement : onAdd) {
             Image(systemName: isPlacing ? "xmark" : "plus")
                 .font(.system(size: 14, weight: .heavy))
-                .foregroundStyle(.white)
+                .foregroundStyle(isPlacing ? theme.danger : .primary)
                 .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
-                .background(isPlacing ? theme.danger : theme.primary, in: Circle())
+                .screenQAGlass(interactive: true)
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())
         }
@@ -240,6 +246,29 @@ struct ScreenCommentToolbar: View {
     }
 
     var body: some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 0) { buttons }
+            } else {
+                buttons
+            }
+        }
+        .buttonStyle(.plain)
+        .font(.caption.weight(.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.65)
+        .padding(.horizontal, Self.spacing + 2)
+        .padding(.vertical, 1)
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.height(wraps: wraps))
+        .background {
+            Color.clear.screenQAGlass()
+                .padding(.vertical, 8)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var buttons: some View {
         Group {
             if wraps {
                 VStack(alignment: .trailing, spacing: Self.spacing) {
@@ -253,59 +282,28 @@ struct ScreenCommentToolbar: View {
                 }
             }
         }
-        .buttonStyle(.plain)
-        .font(.caption.weight(.semibold))
-        .lineLimit(1)
-        .minimumScaleFactor(0.65)
-        .padding(.horizontal, Self.spacing)
-        .padding(.vertical, 1)
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.height(wraps: wraps))
-        .background {
-            RoundedRectangle(cornerRadius: 14).fill(.ultraThinMaterial)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 14).fill(theme.primary.opacity(0.08))
-                }
-                .padding(.vertical, 5)
-        }
     }
 }
 
 struct ScreenCommentLauncher: View {
-    let theme: ScreenQATheme
-    /// The visual shape sits inside a wider 44-point-tall tap target.
     static let size: CGFloat = 44
-    static let width: CGFloat = 52
-    static let visualHeight: CGFloat = 22
-    private static let shape = RoundedRectangle(cornerRadius: 8)
+    static let width: CGFloat = 164
+    static let visualHeight: CGFloat = 12
     let onToggle: () -> Void
 
     var body: some View {
         Button(action: onToggle) {
-            Image(systemName: "text.bubble")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(theme.primary)
-                .frame(width: 40, height: Self.visualHeight)
-                .modifier(LauncherBackground(theme: theme))
-                .overlay { Self.shape.strokeBorder(theme.primary.opacity(0.24), lineWidth: 1) }
-                .frame(width: Self.width, height: Self.size)
+            Capsule()
+                .fill(Color(uiColor: .label).opacity(0.64))
+                .frame(width: 80, height: 2)
+                .frame(width: Self.width, height: Self.visualHeight)
+                .screenQAGlass(interactive: true)
+                .frame(height: Self.size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Start QA mode")
         .accessibilityIdentifier("screenCommentLauncher")
-    }
-
-    private struct LauncherBackground: ViewModifier {
-        let theme: ScreenQATheme
-
-        @ViewBuilder func body(content: Content) -> some View {
-            if #available(iOS 26.0, *) {
-                content.glassEffect(.regular.tint(theme.primary.opacity(0.06)), in: ScreenCommentLauncher.shape)
-            } else {
-                content.background(.thinMaterial, in: ScreenCommentLauncher.shape)
-            }
-        }
     }
 }
 
@@ -316,7 +314,7 @@ struct ScreenCommentLauncherOverlay: View {
     let onToggle: () -> Void
 
     var body: some View {
-        ScreenCommentLauncher(theme: theme, onToggle: onToggle)
+        ScreenCommentLauncher(onToggle: onToggle)
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.6)
             .position(x: frame.midX, y: frame.midY)
@@ -332,7 +330,6 @@ struct ScreenCommentOverlay: View {
     var onStartLive: () -> Void = {}
     @ObservedObject var session: ScreenCommentSession
     let frame: CGRect
-    let fadeHeight: CGFloat
     let wraps: Bool
     let showsHint: Bool
     let showsToolbar: Bool
@@ -365,18 +362,6 @@ struct ScreenCommentOverlay: View {
                     .gesture(SpatialTapGesture().onEnded { value in onPlace(value.location) })
             }
             if showsToolbar {
-                if fadeHeight > 0 {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .mask {
-                            LinearGradient(
-                                colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                        }
-                        .frame(height: fadeHeight)
-                        .position(x: frame.midX, y: frame.midY + fadeHeight / 2)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
                 ScreenCommentToolbar(
                     theme: configuration.theme, session: session, isPlacing: isPlacing,
                     onAdd: onAdd, onCancelPlacement: onCancelPlacement,

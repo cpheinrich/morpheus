@@ -437,6 +437,9 @@ public struct ScreenQAHost<Content: View>: View {
     }
 
     private var isCommenting: Bool { session.isActive && configuration.canComment }
+    private var systemOverlayVisibility: Visibility {
+        configuration.isAvailable && configuration.accountID != nil ? .hidden : .automatic
+    }
     private var offersLauncher: Bool {
         configuration.showsLauncher && configuration.isAvailable && configuration.accountID != nil && !session.isActive
     }
@@ -455,6 +458,7 @@ public struct ScreenQAHost<Content: View>: View {
         session.textLimits = configuration.textLimits
         controller.liveSceneIsActive = scenePhase == .active
         return content
+        .persistentSystemOverlays(systemOverlayVisibility)
         .background(gesture)
         .onAppear {
             session.useAccount(configuration.accountID)
