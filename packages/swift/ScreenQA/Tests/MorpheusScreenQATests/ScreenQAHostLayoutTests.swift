@@ -186,9 +186,9 @@ struct ScreenQAHostLayoutTests {
         let route = HostTouchRoute(window: window, scene: scene)
         let tabs = try #require(fixture.tabs.current?.frame)
         let idle = try route.root(ScreenCommentLauncherOverlay.self)
-        #expect(idle.frame.midX > tabs.midX)
+        #expect(idle.frame.midX == window.bounds.inset(by: window.safeAreaInsets).midX)
         #expect(idle.frame.midY > tabs.maxY)
-        #expect(idle.frame.size == CGSize(width: 52, height: 44))
+        #expect(idle.frame.size == CGSize(width: 164, height: 44))
         let launcherWindow = try #require(route.overlay(for: ScreenCommentLauncherOverlay.self))
         let launcherPoint = window.convert(
             CGPoint(x: idle.frame.midX, y: idle.frame.midY), from: launcherWindow)
