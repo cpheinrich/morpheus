@@ -80,7 +80,7 @@ private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFlo
         let rendered = try #require(renderToolbar(theme: lightAccent, scheme: scheme).cgImage)
         let pills = [
             ("Review", CGRect(x: 42, y: 46, width: 1, height: 1), CGRect(x: 54, y: 32, width: 125, height: 28)),
-            ("Exit", CGRect(x: 500, y: 46, width: 1, height: 1), CGRect(x: 536, y: 32, width: 64, height: 28)),
+            ("Exit", CGRect(x: 617, y: 46, width: 1, height: 1), CGRect(x: 630, y: 37, width: 25, height: 20)),
         ]
         for (label, fillRect, textRect) in pills {
             let fill = try #require(renderedLuminance(in: fillRect, image: rendered).first)

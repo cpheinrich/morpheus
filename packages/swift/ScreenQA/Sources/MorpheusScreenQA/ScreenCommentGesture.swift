@@ -5,7 +5,6 @@ import UIKit
 /// The controls draw in their own windows: the app window, its presentations and their safe areas
 /// stay as the app laid them out.
 struct ScreenCommentGesture: UIViewRepresentable {
-    @Environment(\.layoutDirection) private var layoutDirection
     let configuration: ScreenQAConfiguration
     var live: ScreenQALiveSession? = nil
     var showsLive = false
@@ -16,7 +15,6 @@ struct ScreenCommentGesture: UIViewRepresentable {
     let keepsOverlay: Bool
     let showsLauncher: Bool
     let launcherEnabled: Bool
-    let bottomNavigation: ScreenQABottomNavigationFrames?
     let showsHint: Bool
     @Binding var showingExit: Bool
     @Binding var candidate: ScreenCommentCandidate?
@@ -139,22 +137,20 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 return
             }
             let toolbar = makeToolbarWindow(in: scene)
-            let safeBounds = toolbar.bounds.inset(by: toolbar.safeAreaInsets)
-            let navigation = configuration.bottomNavigation.map {
-                ScreenQABottomNavigationFrames(
-                    row: toolbar.convert($0.row, from: window),
-                    launcher: toolbar.convert($0.launcher, from: window))
-            }
             let layout = ScreenCommentControlLayout(
-                in: safeBounds, keyboardFrame: keyboardFrame(in: toolbar, on: scene.screen),
-                showsLive: configuration.showsLive, navigation: navigation,
-                layoutDirection: configuration.layoutDirection)
+                in: toolbar.bounds, safeArea: window.safeAreaInsets,
+                keyboardFrame: keyboardFrame(in: toolbar, on: scene.screen),
+                showsLive: configuration.showsLive)
             let root = overlay(configuration: configuration, layout: layout)
-            let showsModal = configuration.candidate != nil || configuration.showingReview || configuration.showingExit
-            updateToolbarWindow(toolbar, root: root, capturesAllTouches: root.isPlacing || showsModal)
+            let showsModal =
+                configuration.candidate != nil || configuration.showingReview || configuration.showingExit
+            updateToolbarWindow(
+                toolbar, root: root, touchFrame: layout.toolbarTouches,
+                capturesAllTouches: root.isPlacing || showsModal)
             updateLauncher(
-                frame: toolbar.convert(layout.launcher, to: launcherWindow ?? toolbar),
-                scene: scene, configuration: configuration, visible: configuration.showsLauncher && !showsModal)
+                frame: layout.launcher, touchFrame: layout.launcherTouches,
+                scene: scene, configuration: configuration,
+                visible: configuration.showsLauncher && !showsModal)
         }
 
         private func keyboardFrame(in toolbar: UIWindow, on screen: UIScreen) -> CGRect? {
@@ -165,9 +161,10 @@ struct ScreenCommentGesture: UIViewRepresentable {
         }
 
         private func updateToolbarWindow(
-            _ toolbar: ScreenCommentOverlayWindow, root: ScreenCommentOverlay, capturesAllTouches: Bool
+            _ toolbar: ScreenCommentOverlayWindow, root: ScreenCommentOverlay, touchFrame: CGRect,
+            capturesAllTouches: Bool
         ) {
-            toolbar.controlsFrame = root.showsToolbar ? root.frame : .null
+            toolbar.controlsFrame = root.showsToolbar ? touchFrame : .null
             toolbar.capturesAllTouches = capturesAllTouches
             if let hosting = toolbar.rootViewController as? UIHostingController<ScreenCommentOverlay> {
                 hosting.rootView = root
@@ -238,12 +235,17 @@ struct ScreenCommentGesture: UIViewRepresentable {
         }
 
         private func updateLauncher(
-            frame: CGRect, scene: UIWindowScene, configuration: ScreenCommentGesture, visible: Bool
+            frame: CGRect, touchFrame: CGRect, scene: UIWindowScene, configuration: ScreenCommentGesture,
+            visible: Bool
         ) {
+            guard visible else {
+                launcherWindow?.isHidden = true
+                return
+            }
             let root = ScreenCommentLauncherOverlay(
                 theme: configuration.configuration.theme,
                 frame: frame,
-                enabled: configuration.launcherEnabled, isActive: configuration.session.isActive,
+                enabled: configuration.launcherEnabled,
                 onToggle: configuration.onToggle)
             if launcherWindow == nil {
                 let launcher = ScreenCommentOverlayWindow(windowScene: scene)
@@ -257,8 +259,8 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 (launcherWindow?.rootViewController as? UIHostingController<ScreenCommentLauncherOverlay>)?
                     .rootView = root
             }
-            launcherWindow?.controlsFrame = visible ? frame : .null
-            launcherWindow?.isHidden = !visible
+            launcherWindow?.controlsFrame = touchFrame
+            launcherWindow?.isHidden = false
         }
 
         private func overlay(
@@ -269,7 +271,8 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 live: configuration.showsLive ? configuration.live : nil,
                 onStartLive: configuration.onStartLive,
                 session: configuration.session,
-                frame: layout.toolbar, wraps: layout.wraps, showsHint: configuration.showsHint,
+                frame: layout.toolbar, fadeHeight: layout.fadeHeight, wraps: layout.wraps,
+                showsHint: configuration.showsHint,
                 showsToolbar: configuration.showsToolbar,
                 showingExit: configuration.$showingExit,
                 candidate: configuration.$candidate, showingReview: configuration.$showingReview,
@@ -302,35 +305,52 @@ struct ScreenCommentGesture: UIViewRepresentable {
 struct ScreenCommentControlLayout {
     let toolbar: CGRect
     let launcher: CGRect
+    let toolbarTouches: CGRect
+    let launcherTouches: CGRect
+    let fadeHeight: CGFloat
     let wraps: Bool
 
-    init(
-        in safeBounds: CGRect, keyboardFrame: CGRect? = nil, showsLive: Bool,
-        navigation: ScreenQABottomNavigationFrames? = nil, layoutDirection: LayoutDirection = .leftToRight
-    ) {
-        let available = Self.boundsAboveKeyboard(safeBounds, keyboardFrame: keyboardFrame)
-        let width = max(0, min(420, available.width - 16))
+    init(in bounds: CGRect, safeArea: UIEdgeInsets, keyboardFrame: CGRect? = nil, showsLive: Bool) {
+        let safeBounds = bounds.inset(by: safeArea)
+        let keyboardTop = Self.dockedKeyboardTop(in: safeBounds, keyboardFrame: keyboardFrame)
+        let width = max(0, min(420, safeBounds.width - 16))
         wraps = ScreenCommentToolbar.wraps(width: width, showsLive: showsLive)
         let height = ScreenCommentToolbar.height(wraps: wraps)
         let size = ScreenCommentLauncher.size
-        // A row that scrolled out, disappeared or is covered by the keyboard cannot anchor the controls.
-        let row = navigation.flatMap { available.contains($0.launcher) && $0.row.minY >= available.minY ? $0 : nil }
-        let launcherX = layoutDirection == .rightToLeft ? available.maxX - size - 8 : available.minX + 8
-        launcher = row?.launcher ?? CGRect(
-            x: launcherX, y: max(available.minY, available.maxY - size - 6),
-            width: size, height: size)
-        let bottom = row?.row.minY ?? launcher.minY
+        let hasBottomInset = safeArea.bottom >= 34
+        // Keep the keyboard accessory row and, on very short insets, the host's tab row usable.
+        // These positions affect only the overlay windows.
+        let keyboardBottom = keyboardTop.map { $0 - 64 }
+        let aboveNavigation = safeBounds.maxY - 76
+        let launcherInInset = hasBottomInset && keyboardTop == nil
+        let toolbarInInset = launcherInInset && !wraps
+        let launcherBottom = keyboardBottom ?? (launcherInInset ? bounds.maxY - 4 : aboveNavigation)
+        let toolbarBottom = keyboardBottom ?? (toolbarInInset ? bounds.maxY - 4 : aboveNavigation)
+
+        launcher = CGRect(
+            x: safeBounds.maxX - size - 8, y: max(safeBounds.minY, launcherBottom - size), width: size, height: size)
         toolbar = CGRect(
-            x: available.midX - width / 2, y: max(available.minY, bottom - 6 - height), width: width, height: height)
+            x: safeBounds.midX - width / 2, y: max(safeBounds.minY, toolbarBottom - height), width: width, height: height)
+
+        // Trim only the transparent upper margin over nearby app controls. The painted portions
+        // of the launcher and toolbar buttons are always tappable.
+        let launcherMargin = (size - ScreenCommentLauncher.diameter) / 2
+        let buttonHeight = showsLive ? ScreenQALiveControls.pillHeight : ScreenCommentToolbar.buttonDiameter
+        let toolbarMargin = (height - buttonHeight) / 2
+        launcherTouches = launcherInInset ? Self.trimmingTop(launcher, by: launcherMargin) : launcher
+        toolbarTouches = toolbarInInset ? Self.trimmingTop(toolbar, by: toolbarMargin) : toolbar
+        fadeHeight = toolbarInInset ? bounds.maxY - toolbar.midY : 0
     }
 
-    private static func boundsAboveKeyboard(_ safeBounds: CGRect, keyboardFrame: CGRect?) -> CGRect {
-        // Only a keyboard that overlaps the bottom edge removes a strip from the layout.
-        guard let keyboardFrame, keyboardFrame.maxY >= safeBounds.maxY else { return safeBounds }
+    private static func trimmingTop(_ frame: CGRect, by margin: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: frame.minY + margin, width: frame.width, height: frame.height - margin)
+    }
+
+    private static func dockedKeyboardTop(in safeBounds: CGRect, keyboardFrame: CGRect?) -> CGFloat? {
+        guard let keyboardFrame, keyboardFrame.maxY >= safeBounds.maxY else { return nil }
         let overlap = safeBounds.intersection(keyboardFrame)
-        guard !overlap.isEmpty, overlap.minY > safeBounds.minY else { return safeBounds }
-        return CGRect(x: safeBounds.minX, y: safeBounds.minY, width: safeBounds.width,
-                      height: overlap.minY - safeBounds.minY)
+        guard !overlap.isEmpty, overlap.minY > safeBounds.minY else { return nil }
+        return overlap.minY
     }
 }
 

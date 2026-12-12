@@ -11,11 +11,6 @@ private struct ScreenQAInactiveLauncherTrailingInsetKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    fileprivate var screenQAHasLauncherSlot: Bool {
-        get { self[ScreenQALauncherSlotKey.self] }
-        set { self[ScreenQALauncherSlotKey.self] = newValue }
-    }
-
     /// Screen QA no longer sets this, so it stays 0: the toolbar draws in its own window above the app.
     @available(
         *, deprecated, message: "Screen QA no longer reserves layout. Remove the reserved row; this stays 0."
@@ -35,66 +30,19 @@ extension EnvironmentValues {
     }
 }
 
-private struct ScreenQALauncherSlotKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-private struct ScreenQABottomNavigationKey: PreferenceKey {
-    static let defaultValue: ScreenQABottomNavigationFrames? = nil
-
-    static func reduce(value: inout ScreenQABottomNavigationFrames?, nextValue: () -> ScreenQABottomNavigationFrames?) {
-        if let next = nextValue() { value = next }
-    }
-}
-
-struct ScreenQABottomNavigationFrames: Equatable {
-    let row: CGRect
-    let launcher: CGRect
-}
-
 extension View {
-    /// Apply to the bottom tab row inside a `ScreenQAHost`, before any full-width background.
-    /// Eligible accounts get a leading launcher slot while the tabs use the remaining width.
-    public func screenQABottomNavigation() -> some View {
-        modifier(ScreenQABottomNavigation())
-    }
+    /// Compatibility for apps that anchored Screen QA to a tab row.
+    @available(
+        *, deprecated, message: "Screen QA uses the window's bottom safe area. Remove this modifier."
+    )
+    public func screenQABottomNavigation() -> some View { self }
 
     /// Compatibility for apps that previously reserved a separate launcher row.
-    @available(*, deprecated, message: "Apply screenQABottomNavigation() to the app's bottom tab row.")
-    public func screenQAReserveLauncherRow(when needed: Bool = true, background: Color = .clear) -> some View {
+    @available(*, deprecated, message: "Screen QA never reserves app layout. Remove this modifier.")
+    public func screenQAReserveLauncherRow(when needed: Bool = true, background: Color = .clear)
+        -> some View
+    {
         self
-    }
-}
-
-private struct ScreenQABottomNavigation: ViewModifier {
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.screenQAHasLauncherSlot) private var hasLauncherSlot
-
-    func body(content: Content) -> some View {
-        if hasLauncherSlot {
-            HStack(spacing: 6) {
-                Color.clear
-                    .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                content
-                    .frame(maxWidth: .infinity)
-            }
-            .background {
-                GeometryReader { proxy in
-                    let row = proxy.frame(in: .global)
-                    let size = ScreenCommentLauncher.size
-                    let x = layoutDirection == .leftToRight ? row.minX : row.maxX - size
-                    Color.clear.preference(
-                        key: ScreenQABottomNavigationKey.self,
-                        value: ScreenQABottomNavigationFrames(
-                            row: row, launcher: CGRect(x: x, y: row.midY - size / 2, width: size, height: size)))
-                }
-                .allowsHitTesting(false)
-            }
-        } else {
-            content
-        }
     }
 }
 
@@ -474,7 +422,6 @@ public final class ScreenQAController: ObservableObject {
 /// presentations keep their own layout and safe areas while QA opens, closes or captures.
 public struct ScreenQAHost<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var bottomNavigation: ScreenQABottomNavigationFrames?
     @ObservedObject private var controller: ScreenQAController
     @ObservedObject private var session: ScreenCommentSession
     private let configuration: ScreenQAConfiguration
@@ -491,7 +438,7 @@ public struct ScreenQAHost<Content: View>: View {
 
     private var isCommenting: Bool { session.isActive && configuration.canComment }
     private var offersLauncher: Bool {
-        configuration.showsLauncher && configuration.isAvailable && configuration.accountID != nil
+        configuration.showsLauncher && configuration.isAvailable && configuration.accountID != nil && !session.isActive
     }
     private var liveOwner: String? {
         guard configuration.isAvailable, configuration.liveSession?.isAvailable == true
@@ -508,8 +455,6 @@ public struct ScreenQAHost<Content: View>: View {
         session.textLimits = configuration.textLimits
         controller.liveSceneIsActive = scenePhase == .active
         return content
-        .environment(\.screenQAHasLauncherSlot, offersLauncher)
-        .onPreferenceChange(ScreenQABottomNavigationKey.self) { bottomNavigation = $0 }
         .background(gesture)
         .onAppear {
             session.useAccount(configuration.accountID)
@@ -612,7 +557,6 @@ public struct ScreenQAHost<Content: View>: View {
             keepsOverlay: isCommenting,
             showsLauncher: offersLauncher && !controller.capturing,
             launcherEnabled: canComment && !session.isUploading,
-            bottomNavigation: bottomNavigation,
             showsHint: controller.showingHint,
             showingExit: $controller.showingExit,
             candidate: $controller.candidate,
