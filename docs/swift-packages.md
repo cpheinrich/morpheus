@@ -110,37 +110,25 @@ Declare `https://github.com/cpheinrich/morpheus` in the app's `Package.swift` or
 reference with a release version requirement. Link the selected library product to the app target,
 resolve dependencies with the app's toolchain, and commit the resulting `Package.resolved`.
 
-Apply `screenQABottomNavigation()` to the app's existing bottom tab row inside `ScreenQAHost`.
-Keep the app's safe-area placement and full-row background on the outside of the modifier.
-Let the tabs share the width offered by the row and give their buttons at least 44-point tap
-targets.
+Wrap the app in `ScreenQAHost` and lay out its navigation and presentations normally.
+The host supplies the current account and eligibility through `ScreenQAConfiguration`.
 
 ```swift
 ScreenQAHost(controller: screenQA, configuration: configuration) {
-    screen.safeAreaInset(edge: .bottom, spacing: 0) {
-        appTabRow
-            .screenQABottomNavigation()
-            .background(.background)
-    }
+    screen
 }
 ```
 
-When `showsLauncher` is true for a signed-in, eligible account, the row reserves a 44-point slot
-at its leading edge. The launcher stays in the slot through activation and exit. Tap it in
-active mode to leave QA using the same draft prompt as Exit. Ineligible accounts get the
-full tab row. The toolbar layout sits 6 points above the row. At default size its visible
-background is 42 points high, with at least 44-point button hit areas. The toolbar wraps
-on narrow screens and uses symbols with
-accessible labels where text cannot fit.
+The package places the idle launcher at the bottom right of the window and replaces it with
+the compact QA toolbar during a session. The toolbar has an Exit button (×), respects the
+home indicator, and moves above a docked keyboard. Narrow windows can use two rows. Both
+states float above app presentations. The toolbar's material fades into the bottom of the
+window and passes through touches outside the QA controls, except during pin placement or
+while a QA sheet or prompt is open. Pin placement leaves the app's colors visible.
 
-QA windows draw the controls separately from screenshots of the app window. On screens without
-a tab row, the controls use the bottom safe area. A docked keyboard moves them above the keyboard
-when it covers the row. Outside QA controls, taps reach the app except during comment placement
-or while a QA sheet or prompt is open. Tap Cancel placement to return to app controls.
-
-Remove uses of the deprecated `screenQAActiveToolbarHeight`,
-`screenQAInactiveLauncherTrailingInset`, and `screenQAReserveLauncherRow` when adopting this layout.
-The legacy `accessExplanation` configuration argument is now optional.
+Remove `screenQABottomNavigation()` and any app padding used to make room for QA. The old
+modifier remains a source-compatible no-op, like `screenQAReserveLauncherRow`.
+`screenQAActiveToolbarHeight` and `screenQAInactiveLauncherTrailingInset` stay zero.
 
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.

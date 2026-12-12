@@ -15,67 +15,56 @@ struct ScreenQAHostLayoutTests {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     }
 
-    @Test func compactToolbarAndLauncherAlignWithTheActualNavigationRow() {
-        let safeBounds = CGRect(x: 20, y: 60, width: 390, height: 720)
-        let row = CGRect(x: 36, y: 702, width: 345, height: 72)
-        let slot = CGRect(x: 36, y: 716, width: 44, height: 44)
-        let layout = ScreenCommentControlLayout(
-            in: safeBounds, showsLive: true, navigation: .init(row: row, launcher: slot))
+    @Test func compactControlsShareTheBottomInsetAndLeaveTheAppEdgeTouchable() {
+        let bounds = CGRect(x: 0, y: 0, width: 430, height: 814)
+        let insets = UIEdgeInsets(top: 60, left: 20, bottom: 34, right: 20)
+        let layout = ScreenCommentControlLayout(in: bounds, safeArea: insets, showsLive: true)
 
         #expect(!layout.wraps)
-        #expect(layout.launcher == slot)
-        #expect(layout.toolbar == CGRect(x: 28, y: 650, width: 374, height: 46))
-        #expect(row.minY - layout.toolbar.maxY == 6)
+        #expect(layout.launcher == CGRect(x: 358, y: 766, width: 44, height: 44))
+        #expect(layout.toolbar == CGRect(x: 28, y: 764, width: 374, height: 46))
+        #expect(layout.launcherTouches == CGRect(x: 358, y: 780, width: 44, height: 30))
+        #expect(layout.toolbarTouches == CGRect(x: 28, y: 780, width: 374, height: 30))
+        #expect(layout.fadeHeight == 27)
     }
 
-    @Test func dockedKeyboardSupersedesAnOccludedNavigationRow() {
-        let safeBounds = CGRect(x: 20, y: 60, width: 300, height: 720)
-        let keyboard = CGRect(x: 200, y: 540, width: 280, height: 300)
-        let row = CGRect(x: 20, y: 720, width: 300, height: 60)
-        let slot = CGRect(x: 20, y: 728, width: 44, height: 44)
+    @Test func dockedKeyboardMovesBothStatesUpAndKeepsWrappedControlsTouchable() {
+        let bounds = CGRect(x: 0, y: 0, width: 340, height: 814)
+        let insets = UIEdgeInsets(top: 60, left: 20, bottom: 34, right: 20)
+        let keyboard = CGRect(x: 0, y: 540, width: 340, height: 300)
         let layout = ScreenCommentControlLayout(
-            in: safeBounds, keyboardFrame: keyboard, showsLive: true, navigation: .init(row: row, launcher: slot))
+            in: bounds, safeArea: insets, keyboardFrame: keyboard, showsLive: true)
 
         #expect(layout.wraps)
-        #expect(layout.toolbar == CGRect(x: 28, y: 390, width: 284, height: 94))
-        #expect(layout.launcher == CGRect(x: 28, y: 490, width: 44, height: 44))
+        #expect(layout.toolbar == CGRect(x: 28, y: 382, width: 284, height: 94))
+        #expect(layout.launcher == CGRect(x: 268, y: 432, width: 44, height: 44))
+        #expect(layout.toolbarTouches == layout.toolbar)
+        #expect(layout.launcherTouches == layout.launcher)
+        #expect(layout.fadeHeight == 0)
     }
 
-    @Test func rightToLeftFallbackKeepsTheLauncherOnTheLeadingSide() {
-        let bounds = CGRect(x: 20, y: 60, width: 390, height: 720)
-        let keyboard = CGRect(x: 0, y: 540, width: 430, height: 300)
-        let row = CGRect(x: 20, y: 720, width: 390, height: 60)
-        let slot = CGRect(x: 358, y: 728, width: 44, height: 44)
+    @Test func windowWithoutBottomInsetKeepsFullTargets() {
         let layout = ScreenCommentControlLayout(
-            in: bounds, keyboardFrame: keyboard, showsLive: false,
-            navigation: .init(row: row, launcher: slot), layoutDirection: .rightToLeft)
-        #expect(layout.launcher == CGRect(x: 358, y: 490, width: 44, height: 44))
-    }
+            in: CGRect(x: 0, y: 0, width: 320, height: 570), safeArea: .zero, showsLive: false)
 
-    @Test func navigationRowAboveKeyboardKeepsItsRealSlot() {
-        let safeBounds = CGRect(x: 0, y: 60, width: 390, height: 720)
-        let keyboard = CGRect(x: 0, y: 540, width: 390, height: 300)
-        let row = CGRect(x: 12, y: 484, width: 366, height: 56)
-        let slot = CGRect(x: 12, y: 490, width: 44, height: 44)
-        let layout = ScreenCommentControlLayout(
-            in: safeBounds, keyboardFrame: keyboard, showsLive: false, navigation: .init(row: row, launcher: slot))
-
-        #expect(layout.launcher == slot)
-        #expect(layout.toolbar == CGRect(x: 8, y: 432, width: 374, height: 46))
+        #expect(layout.toolbarTouches == CGRect(x: 8, y: 520, width: 304, height: 46))
+        #expect(layout.launcherTouches == CGRect(x: 268, y: 522, width: 44, height: 44))
     }
 
     @Test(arguments: [
-        CGRect(x: 20, y: 780, width: 390, height: 300), // Below the safe area.
-        CGRect(x: 410, y: 540, width: 280, height: 300), // Beside the window.
-        CGRect(x: 100, y: 540, width: 280, height: 239), // Floating.
-        CGRect(x: 20, y: 60, width: 390, height: 720), // No usable space above it.
+        CGRect(x: 20, y: 780, width: 390, height: 300),  // Below the safe area.
+        CGRect(x: 410, y: 540, width: 280, height: 300),  // Beside the window.
+        CGRect(x: 100, y: 540, width: 280, height: 239),  // Floating.
+        CGRect(x: 20, y: 60, width: 390, height: 720),  // No usable space above it.
     ])
-    func bottomFallbackUsesSafeAreaWithoutUsableDockedOcclusion(keyboard: CGRect) {
-        let safeBounds = CGRect(x: 20, y: 60, width: 390, height: 720)
-        let layout = ScreenCommentControlLayout(in: safeBounds, keyboardFrame: keyboard, showsLive: false)
+    func bottomFallbackIgnoresKeyboardsThatDoNotOccludeTheBottom(keyboard: CGRect) {
+        let bounds = CGRect(x: 0, y: 0, width: 430, height: 814)
+        let insets = UIEdgeInsets(top: 60, left: 20, bottom: 34, right: 20)
+        let layout = ScreenCommentControlLayout(
+            in: bounds, safeArea: insets, keyboardFrame: keyboard, showsLive: false)
 
-        #expect(layout.toolbar == CGRect(x: 28, y: 678, width: 374, height: 46))
-        #expect(layout.launcher == CGRect(x: 28, y: 730, width: 44, height: 44))
+        #expect(layout.toolbar == CGRect(x: 28, y: 764, width: 374, height: 46))
+        #expect(layout.launcher == CGRect(x: 358, y: 766, width: 44, height: 44))
     }
 
     @Test func hostContentKeepsItsFrameAndSafeAreaAcrossQAStates() async throws {
@@ -170,7 +159,7 @@ struct ScreenQAHostLayoutTests {
     @Test(.enabled("Needs the test host's window scene for touch routing") {
         await ScreenQAHostLayoutTests.windowScene != nil
     })
-    func bottomSlotRemainsStableThroughActivationCaptureAndExit() async throws {
+    func bottomOverlayLeavesTabGeometryStableThroughActivationCaptureAndExit() async throws {
         let scene = try #require(Self.windowScene)
         let priorKey = scene.windows.first(where: \.isKeyWindow)
         let fixture = HostFixture()
@@ -187,13 +176,12 @@ struct ScreenQAHostLayoutTests {
         let route = HostTouchRoute(window: window, scene: scene)
         let tabs = try #require(fixture.tabs.current?.frame)
         let idle = try route.root(ScreenCommentLauncherOverlay.self)
-        #expect(!idle.isActive)
-        #expect(idle.frame.minX == tabs.minX - 50)
-        #expect(idle.frame.midY == tabs.midY)
+        #expect(idle.frame.midX > tabs.midX)
+        #expect(idle.frame.midY > tabs.maxY)
         #expect(idle.frame.size == CGSize(width: 44, height: 44))
         let launcherWindow = try #require(route.overlay(for: ScreenCommentLauncherOverlay.self))
-        let toolbarWindow = try #require(route.overlay(for: ScreenCommentOverlay.self))
-        let launcherPoint = window.convert(CGPoint(x: idle.frame.midX, y: idle.frame.midY), from: launcherWindow)
+        let launcherPoint = window.convert(
+            CGPoint(x: idle.frame.midX, y: idle.frame.midY), from: launcherWindow)
         let tabPoint = CGPoint(x: tabs.midX, y: tabs.midY)
         #expect(route.claims(launcherPoint))
         #expect(!route.claims(tabPoint))
@@ -201,19 +189,16 @@ struct ScreenQAHostLayoutTests {
         idle.onToggle()
         await fixture.settle(window)
         let armed = try route.root(ScreenCommentOverlay.self)
-        let active = try route.root(ScreenCommentLauncherOverlay.self)
-        #expect(armed.isPlacing && active.isActive)
-        #expect(active.frame == idle.frame)
+        #expect(armed.isPlacing)
+        #expect(route.overlay(for: ScreenCommentLauncherOverlay.self) == nil)
         #expect(fixture.tabs.current?.frame == tabs)
         #expect(armed.frame.height == 46)
-        #expect(armed.frame.maxY == tabs.minY - 6)
-        #expect(launcherWindow.windowLevel > toolbarWindow.windowLevel)
+        #expect(armed.frame.maxY == idle.frame.maxY)
         #expect(route.claims(tabPoint))
 
         armed.onCancelPlacement()
         await fixture.settle(window)
         #expect(!route.claims(tabPoint))
-        #expect(route.claims(launcherPoint))
 
         fixture.controller.capturing = true
         await fixture.settle(window)
@@ -223,7 +208,7 @@ struct ScreenQAHostLayoutTests {
         await fixture.settle(window)
         #expect(route.claims(launcherPoint))
 
-        active.onToggle()
+        armed.onExit()
         await fixture.settle(window)
         #expect(!fixture.controller.session.isActive)
         #expect(try route.root(ScreenCommentLauncherOverlay.self).frame == idle.frame)
@@ -231,9 +216,7 @@ struct ScreenQAHostLayoutTests {
 
         fixture.model.isAvailable = false
         await fixture.settle(window)
-        let fullWidth = try #require(fixture.tabs.current?.frame)
-        #expect(fullWidth.minX == tabs.minX - 50)
-        #expect(fullWidth.maxX == tabs.maxX)
+        #expect(fixture.tabs.current?.frame == tabs)
         #expect(route.overlays.isEmpty)
         await fixture.unmount(window)
     }

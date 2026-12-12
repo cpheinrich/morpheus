@@ -166,12 +166,12 @@ struct ScreenCommentToolbar: View {
         let hasQuestion = session.hasUnansweredQuestion
         return Button(action: onReview) {
             pill(title, symbol: "text.bubble", textInset: hasQuestion ? 12 : 6)
-            .overlay(alignment: .topTrailing) {
-                if hasQuestion {
-                    Circle().fill(Color.orange).frame(width: 7, height: 7)
-                        .padding(8).allowsHitTesting(false)
+                .overlay(alignment: .topTrailing) {
+                    if hasQuestion {
+                        Circle().fill(Color.orange).frame(width: 7, height: 7)
+                            .padding(8).allowsHitTesting(false)
+                    }
                 }
-            }
         }
         .accessibilityLabel(title)
         .accessibilityValue(hasQuestion ? Text("Unanswered question") : Text(""))
@@ -181,14 +181,22 @@ struct ScreenCommentToolbar: View {
     @ViewBuilder private var sessionButtons: some View {
         reviewButton
         Button(action: onSend) {
-            pill(Text("Send All"), symbol: "paperplane.fill", foreground: theme.onPrimary, background: theme.primary)
+            pill(
+                Text("Send All"), symbol: "paperplane.fill", foreground: theme.onPrimary,
+                background: theme.primary)
         }
         .disabled(session.records.isEmpty || session.isUploading)
         .opacity(session.records.isEmpty ? 0.55 : 1)
         .accessibilityLabel("Send All")
         .accessibilityIdentifier("sendScreenCommentsFromHeader")
         Button(action: onExit) {
-            pill(Text("Exit"), symbol: "rectangle.portrait.and.arrow.right")
+            Image(systemName: "xmark")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color(uiColor: Self.pillForeground))
+                .frame(width: 28, height: 28)
+                .background(Color(uiColor: Self.pillBackground), in: Circle())
+                .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
+                .contentShape(Rectangle())
         }
         .disabled(session.isUploading)
         .accessibilityLabel("Exit")
@@ -204,11 +212,11 @@ struct ScreenCommentToolbar: View {
             title.fixedSize().padding(.horizontal, textInset)
             Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
         }
-            .frame(minWidth: ScreenCommentLauncher.size, maxWidth: .infinity)
-            .frame(height: ScreenCommentLauncher.size)
-            .foregroundStyle(foreground)
-            .background(background, in: Capsule().inset(by: 4))
-            .contentShape(Rectangle())
+        .frame(minWidth: ScreenCommentLauncher.size, maxWidth: .infinity)
+        .frame(height: ScreenCommentLauncher.size)
+        .foregroundStyle(foreground)
+        .background(background, in: Capsule().inset(by: 8))
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder private var placementButtons: some View {
@@ -219,7 +227,7 @@ struct ScreenCommentToolbar: View {
             Image(systemName: isPlacing ? "xmark" : "plus")
                 .font(.system(size: 16.5, weight: .heavy))
                 .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
+                .frame(width: 28, height: 28)
                 .background(isPlacing ? theme.danger : theme.primary, in: Circle())
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())
@@ -255,9 +263,9 @@ struct ScreenCommentToolbar: View {
         .background {
             RoundedRectangle(cornerRadius: 14).fill(.ultraThinMaterial)
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14).fill(theme.primary.opacity(0.14))
+                    RoundedRectangle(cornerRadius: 14).fill(theme.primary.opacity(0.08))
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 5)
         }
     }
 }
@@ -266,34 +274,30 @@ struct ScreenCommentLauncher: View {
     let theme: ScreenQATheme
     /// The tap target; the visible circle is `diameter` inside it.
     static let size: CGFloat = 44
-    static let diameter: CGFloat = 40
-    let isActive: Bool
+    static let diameter: CGFloat = 28
     let onToggle: () -> Void
 
     var body: some View {
         Button(action: onToggle) {
-            Image(systemName: isActive ? "text.bubble.fill" : "text.bubble")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(isActive ? theme.onPrimary : theme.primary)
+            Image(systemName: "text.bubble")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.primary)
                 .frame(width: Self.diameter, height: Self.diameter)
-                .modifier(LauncherBackground(theme: theme, isActive: isActive))
+                .modifier(LauncherBackground(theme: theme))
                 .overlay { Circle().strokeBorder(theme.primary.opacity(0.24), lineWidth: 1) }
                 .frame(width: Self.size, height: Self.size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isActive ? "Exit QA mode" : "Start QA mode")
+        .accessibilityLabel("Start QA mode")
         .accessibilityIdentifier("screenCommentLauncher")
     }
 
     private struct LauncherBackground: ViewModifier {
         let theme: ScreenQATheme
-        let isActive: Bool
 
         @ViewBuilder func body(content: Content) -> some View {
-            if isActive {
-                content.background(theme.primary, in: Circle())
-            } else if #available(iOS 26.0, *) {
+            if #available(iOS 26.0, *) {
                 content.glassEffect(.regular.tint(theme.primary.opacity(0.06)), in: Circle())
             } else {
                 content.background(.thinMaterial, in: Circle())
@@ -306,11 +310,10 @@ struct ScreenCommentLauncherOverlay: View {
     let theme: ScreenQATheme
     let frame: CGRect
     let enabled: Bool
-    let isActive: Bool
     let onToggle: () -> Void
 
     var body: some View {
-        ScreenCommentLauncher(theme: theme, isActive: isActive, onToggle: onToggle)
+        ScreenCommentLauncher(theme: theme, onToggle: onToggle)
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.6)
             .position(x: frame.midX, y: frame.midY)
@@ -326,6 +329,7 @@ struct ScreenCommentOverlay: View {
     var onStartLive: () -> Void = {}
     @ObservedObject var session: ScreenCommentSession
     let frame: CGRect
+    let fadeHeight: CGFloat
     let wraps: Bool
     let showsHint: Bool
     let showsToolbar: Bool
@@ -352,31 +356,44 @@ struct ScreenCommentOverlay: View {
                     .ignoresSafeArea()
             }
             if isPlacing {
-                Color.black.opacity(0.4)
+                Color.clear
                     .contentShape(Rectangle())
                     .accessibilityIdentifier("screenCommentPlacementSurface")
                     .gesture(SpatialTapGesture().onEnded { value in onPlace(value.location) })
             }
             if showsToolbar {
+                if fadeHeight > 0 {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .mask {
+                            LinearGradient(
+                                colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                        }
+                        .frame(height: fadeHeight)
+                        .position(x: frame.midX, y: frame.midY + fadeHeight / 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 ScreenCommentToolbar(
                     theme: configuration.theme, session: session, isPlacing: isPlacing,
                     onAdd: onAdd, onCancelPlacement: onCancelPlacement,
                     onReview: onReview, onSend: onSend, onExit: onExit, live: live, onStartLive: onStartLive,
-                    wraps: wraps)
-                    .frame(width: frame.width, height: frame.height)
-                    .overlay(alignment: .top) {
-                        if showsHint {
-                            Label("Tap + for another comment", systemImage: "plus.circle.fill")
-                                .font(.footnote.weight(.semibold))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                                .foregroundStyle(.white)
-                                .background(.black.opacity(0.84), in: Capsule())
-                                .alignmentGuide(.top) { $0[.bottom] + 6 }
-                                .allowsHitTesting(false)
-                        }
+                    wraps: wraps
+                )
+                .frame(width: frame.width, height: frame.height)
+                .overlay(alignment: .top) {
+                    if showsHint {
+                        Label("Tap + for another comment", systemImage: "plus.circle.fill")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .foregroundStyle(.white)
+                            .background(.black.opacity(0.84), in: Capsule())
+                            .alignmentGuide(.top) { $0[.bottom] + 6 }
+                            .allowsHitTesting(false)
                     }
-                    .position(x: frame.midX, y: frame.midY)
+                }
+                .position(x: frame.midX, y: frame.midY)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
