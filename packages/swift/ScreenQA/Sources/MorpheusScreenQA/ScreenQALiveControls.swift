@@ -18,9 +18,10 @@ struct ScreenQALiveControls: View {
                     Text(status).font(.system(size: 9, weight: .semibold))
                 }
             }
-            .frame(width: status == nil ? 44 : 71, height: 44)
-            .foregroundStyle(Color(uiColor: ScreenCommentToolbar.pillForeground))
-            .background { pill }
+            .frame(width: status == nil ? 36 : 71, height: Self.pillHeight)
+            .foregroundStyle(.primary)
+            .screenQAGlass(interactive: true)
+            .frame(minWidth: ScreenCommentLauncher.size, minHeight: ScreenCommentLauncher.size)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -32,9 +33,10 @@ struct ScreenQALiveControls: View {
             Button(action: session.toggleMute) {
                 Image(systemName: session.isMuted ? "mic.slash.fill" : "mic.fill")
                     .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(Color(uiColor: ScreenCommentToolbar.pillForeground))
-                    .background { pill }
+                    .frame(width: 30, height: Self.pillHeight)
+                    .foregroundStyle(.primary)
+                    .screenQAGlass(interactive: true)
+                    .frame(minWidth: ScreenCommentLauncher.size, minHeight: ScreenCommentLauncher.size)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -43,10 +45,6 @@ struct ScreenQALiveControls: View {
             .accessibilityValue(session.isMuted ? "Muted" : "Unmuted")
             .accessibilityIdentifier("muteLiveScreenQA")
         }
-    }
-
-    private var pill: some View {
-        Capsule().fill(Color(uiColor: ScreenCommentToolbar.pillBackground)).padding(.vertical, (ScreenCommentLauncher.size - Self.pillHeight) / 2)
     }
 
     private var status: String? {

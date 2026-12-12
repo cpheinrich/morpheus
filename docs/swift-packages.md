@@ -91,9 +91,10 @@ count” reads the combined `Results/summary.json`, writes the executed, failed 
 to the job summary, and fails the job when no test ran. Record that count and the artifact's
 `tested-sha.txt` when validating a release.
 
-Rendered checks attach images to the result bundle rather than writing files: for example,
-`ScreenCommentToolbarAppearanceTests` attaches `ScreenCommentToolbar-light.png` and
-`ScreenCommentToolbar-dark.png`, which the run exports into its screenshots artifact. Locally:
+The appearance tests attach light and dark Review and Exit glyphs to the result bundle.
+The offscreen render checks the text against a known background. Capture the appearance of
+native Liquid Glass from an app-hosted iOS test, where it can sample the actual background.
+To export the test attachments locally:
 
 ```sh
 qa_results="$(mktemp -d)"
@@ -119,12 +120,16 @@ ScreenQAHost(controller: screenQA, configuration: configuration) {
 }
 ```
 
-The package places a wide, rounded launcher at the bottom right of the window with room
-from the edge. The compact QA toolbar replaces it during a session. Its button surfaces
-leave a visible gap inside the surrounding material. The toolbar has an Exit button (×), respects the
-home indicator, and moves above a docked keyboard. A wrapped toolbar or a window without
-enough bottom inset floats higher to leave room for app navigation. Both states float above app presentations. The toolbar's material fades into the bottom of the
-window and passes through touches outside the QA controls, except during pin placement or
+Screen QA opens from a centered glass capsule with a thin line in the bottom safe area.
+The launcher gives way to a compact glass tray with individually spaced controls, including
+Exit (×). On iOS 26 and later these surfaces use native Liquid Glass. Older hosts use system
+material. For an eligible signed-in account the host requests that iOS hide persistent system
+overlays, including the Home indicator. iOS controls when the indicator appears and retains the
+Home gesture. An ineligible host uses the default system preference.
+
+Both QA states float above app presentations and move above a docked keyboard. A wrapped
+toolbar or a window without enough bottom inset floats higher to leave room for app navigation.
+The overlay passes touches through outside the QA controls, except during pin placement or
 while a QA sheet or prompt is open. Pin placement leaves the app's colors visible.
 
 Remove `screenQABottomNavigation()` and any app padding used to make room for QA. The old

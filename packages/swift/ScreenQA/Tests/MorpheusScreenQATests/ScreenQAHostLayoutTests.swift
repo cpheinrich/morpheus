@@ -21,13 +21,12 @@ struct ScreenQAHostLayoutTests {
         let layout = ScreenCommentControlLayout(in: bounds, safeArea: insets, showsLive: true)
 
         #expect(!layout.wraps)
-        #expect(layout.launcher == CGRect(x: 338, y: 766, width: 52, height: 44))
-        #expect(layout.toolbar == CGRect(x: 28, y: 764, width: 374, height: 46))
-        #expect(layout.launcherTouches == CGRect(x: 338, y: 777, width: 52, height: 33))
-        #expect(layout.toolbarTouches == CGRect(x: 28, y: 773.5, width: 374, height: 36.5))
-        #expect(layout.fadeHeight == 27)
-        #expect(layout.launcherTouches.contains(CGPoint(x: 364, y: 778)))
-        #expect(!layout.launcherTouches.contains(CGPoint(x: 364, y: 776)))
+        #expect(layout.launcher == CGRect(x: 133, y: 766, width: 164, height: 44))
+        #expect(layout.toolbar == CGRect(x: 47, y: 764, width: 336, height: 46))
+        #expect(layout.launcherTouches == CGRect(x: 133, y: 782, width: 164, height: 28))
+        #expect(layout.toolbarTouches == CGRect(x: 47, y: 773.5, width: 336, height: 36.5))
+        #expect(layout.launcherTouches.contains(CGPoint(x: 135, y: 783)))
+        #expect(!layout.launcherTouches.contains(CGPoint(x: 215, y: 781)))
     }
 
     @Test func dockedKeyboardMovesBothStatesUpAndKeepsWrappedControlsTouchable() {
@@ -39,28 +38,27 @@ struct ScreenQAHostLayoutTests {
 
         #expect(layout.wraps)
         #expect(layout.toolbar == CGRect(x: 28, y: 382, width: 284, height: 94))
-        #expect(layout.launcher == CGRect(x: 248, y: 432, width: 52, height: 44))
+        #expect(layout.launcher == CGRect(x: 88, y: 432, width: 164, height: 44))
         #expect(layout.toolbarTouches == layout.toolbar)
         #expect(layout.launcherTouches == layout.launcher)
-        #expect(layout.fadeHeight == 0)
     }
 
     @Test func windowWithoutBottomInsetFloatsAboveNavigationWithFullTargets() {
         let layout = ScreenCommentControlLayout(
             in: CGRect(x: 0, y: 0, width: 320, height: 570), safeArea: .zero, showsLive: false)
 
-        #expect(layout.toolbarTouches == CGRect(x: 8, y: 448, width: 304, height: 46))
-        #expect(layout.launcherTouches == CGRect(x: 248, y: 450, width: 52, height: 44))
+        #expect(layout.toolbarTouches == CGRect(x: 20, y: 448, width: 280, height: 46))
+        #expect(layout.launcherTouches == CGRect(x: 78, y: 450, width: 164, height: 44))
     }
 
-    @Test func narrowWrappedToolbarClearsNavigationWhileTheLauncherKeepsItsCorner() {
+    @Test func narrowWrappedToolbarClearsNavigationWhileLauncherStaysCentered() {
         let layout = ScreenCommentControlLayout(
             in: CGRect(x: 0, y: 0, width: 300, height: 814),
             safeArea: UIEdgeInsets(top: 60, left: 0, bottom: 34, right: 0), showsLive: true)
 
         #expect(layout.wraps)
         #expect(layout.toolbarTouches == CGRect(x: 8, y: 610, width: 284, height: 94))
-        #expect(layout.launcher == CGRect(x: 228, y: 766, width: 52, height: 44))
+        #expect(layout.launcher == CGRect(x: 68, y: 766, width: 164, height: 44))
     }
 
     @Test(arguments: [
@@ -75,8 +73,27 @@ struct ScreenQAHostLayoutTests {
         let layout = ScreenCommentControlLayout(
             in: bounds, safeArea: insets, keyboardFrame: keyboard, showsLive: false)
 
-        #expect(layout.toolbar == CGRect(x: 28, y: 764, width: 374, height: 46))
-        #expect(layout.launcher == CGRect(x: 338, y: 766, width: 52, height: 44))
+        #expect(layout.toolbar == CGRect(x: 75, y: 764, width: 280, height: 46))
+        #expect(layout.launcher == CGRect(x: 133, y: 766, width: 164, height: 44))
+    }
+
+    @Test func onlyEligibleSignedInHostsRequestHidingTheHomeIndicator() async {
+        let fixture = HostFixture()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        fixture.show(in: window)
+        defer { window.isHidden = true }
+        await fixture.settle(window)
+        #expect(fixture.hosting.prefersHomeIndicatorAutoHidden)
+
+        fixture.model.isAvailable = false
+        await fixture.settle(window)
+        #expect(!fixture.hosting.prefersHomeIndicatorAutoHidden)
+
+        fixture.model.accountID = nil
+        fixture.model.isAvailable = true
+        await fixture.settle(window)
+        #expect(!fixture.hosting.prefersHomeIndicatorAutoHidden)
+        await fixture.unmount(window)
     }
 
     @Test func hostContentKeepsItsFrameAndSafeAreaAcrossQAStates() async throws {
@@ -188,9 +205,9 @@ struct ScreenQAHostLayoutTests {
         let route = HostTouchRoute(window: window, scene: scene)
         let tabs = try #require(fixture.tabs.current?.frame)
         let idle = try route.root(ScreenCommentLauncherOverlay.self)
-        #expect(idle.frame.midX > tabs.midX)
+        #expect(idle.frame.midX == window.bounds.inset(by: window.safeAreaInsets).midX)
         #expect(idle.frame.midY > tabs.maxY)
-        #expect(idle.frame.size == CGSize(width: 52, height: 44))
+        #expect(idle.frame.size == CGSize(width: 164, height: 44))
         let launcherWindow = try #require(route.overlay(for: ScreenCommentLauncherOverlay.self))
         let launcherPoint = window.convert(
             CGPoint(x: idle.frame.midX, y: idle.frame.midY), from: launcherWindow)
@@ -338,6 +355,7 @@ private final class HostFixture {
     final class Model: ObservableObject {
         @Published var showsLauncher = true
         @Published var showsTabs = false
+        @Published var accountID: String? = "fixture"
         @Published var isAvailable = true
         @Published var mounted = true
     }
@@ -354,7 +372,7 @@ private final class HostFixture {
                 ScreenQAHost(
                     controller: controller,
                     configuration: ScreenQAConfiguration(
-                        appName: "Fixture", accountID: "fixture", isAvailable: model.isAvailable, isForeground: true,
+                        appName: "Fixture", accountID: model.accountID, isAvailable: model.isAvailable, isForeground: true,
                         showsLauncher: model.showsLauncher, screenName: "Projects",
                         accessExplanation: "Unavailable", send: { _, _, _, _, _, _ in })
                 ) {

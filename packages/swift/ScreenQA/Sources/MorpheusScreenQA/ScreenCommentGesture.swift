@@ -271,7 +271,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 live: configuration.showsLive ? configuration.live : nil,
                 onStartLive: configuration.onStartLive,
                 session: configuration.session,
-                frame: layout.toolbar, fadeHeight: layout.fadeHeight, wraps: layout.wraps,
+                frame: layout.toolbar, wraps: layout.wraps,
                 showsHint: configuration.showsHint,
                 showsToolbar: configuration.showsToolbar,
                 showingExit: configuration.$showingExit,
@@ -307,13 +307,12 @@ struct ScreenCommentControlLayout {
     let launcher: CGRect
     let toolbarTouches: CGRect
     let launcherTouches: CGRect
-    let fadeHeight: CGFloat
     let wraps: Bool
 
     init(in bounds: CGRect, safeArea: UIEdgeInsets, keyboardFrame: CGRect? = nil, showsLive: Bool) {
         let safeBounds = bounds.inset(by: safeArea)
         let keyboardTop = Self.dockedKeyboardTop(in: safeBounds, keyboardFrame: keyboardFrame)
-        let width = max(0, min(420, safeBounds.width - 16))
+        let width = max(0, min(showsLive ? 336 : 280, safeBounds.width - 16))
         wraps = ScreenCommentToolbar.wraps(width: width, showsLive: showsLive)
         let height = ScreenCommentToolbar.height(wraps: wraps)
         let size = ScreenCommentLauncher.size
@@ -329,7 +328,7 @@ struct ScreenCommentControlLayout {
 
         let launcherWidth = ScreenCommentLauncher.width
         launcher = CGRect(
-            x: safeBounds.maxX - launcherWidth - 20, y: max(safeBounds.minY, launcherBottom - size),
+            x: safeBounds.midX - launcherWidth / 2, y: max(safeBounds.minY, launcherBottom - size),
             width: launcherWidth, height: size)
         toolbar = CGRect(
             x: safeBounds.midX - width / 2, y: max(safeBounds.minY, toolbarBottom - height), width: width, height: height)
@@ -341,7 +340,6 @@ struct ScreenCommentControlLayout {
         let toolbarMargin = (height - buttonHeight) / 2
         launcherTouches = launcherInInset ? Self.trimmingTop(launcher, by: launcherMargin) : launcher
         toolbarTouches = toolbarInInset ? Self.trimmingTop(toolbar, by: toolbarMargin) : toolbar
-        fadeHeight = toolbarInInset ? bounds.maxY - toolbar.midY : 0
     }
 
     private static func trimmingTop(_ frame: CGRect, by margin: CGFloat) -> CGRect {
