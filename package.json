@@ -15,6 +15,7 @@
   "exports": {
     ".": "./dist/index.js",
     "./cd": "./dist/cd/index.js",
+    "./cd-v3": "./dist/cd-v3/index.js",
     "./pm": "./dist/pm/index.js",
     "./inbox": "./dist/inbox/index.js",
     "./heartbeat": "./dist/heartbeat/index.js",
