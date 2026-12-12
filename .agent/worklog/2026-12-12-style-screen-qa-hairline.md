@@ -13,6 +13,7 @@ placement, modal and access handling stays with the overlay controller.
 On iOS 27.2 the hosted probe supplies synthetic content and an inert Live transport
 to capture light and dark appearances, assess label contrast and exercise placement,
 Live status, mute, exit, tab navigation, keyboard avoidance and denied access.
-The earlier offscreen contrast probe sampled opaque private pill colors. ImageRenderer
-cannot resolve native Liquid Glass, so appearance evidence comes from an actual
-hosted app window.
+The offscreen appearance regression checks Review and Exit glyph contrast against known
+light and dark backgrounds with a light host accent. A UIWindow test reads the hosting
+controller's Home indicator preference before and after access revocation and sign-out.
+Native glass compositing is assessed in hosted app captures.

@@ -91,9 +91,10 @@ count” reads the combined `Results/summary.json`, writes the executed, failed 
 to the job summary, and fails the job when no test ran. Record that count and the artifact's
 `tested-sha.txt` when validating a release.
 
-Rendered checks may attach images to the result bundle, which the run exports into its
-screenshots artifact. Capture Liquid Glass appearance from an app-hosted iOS test: an
-offscreen ImageRenderer cannot resolve the native glass surface or its content. Locally:
+The appearance tests attach light and dark Review and Exit glyphs to the result bundle.
+The offscreen render checks the text against a known background. Capture the appearance of
+native Liquid Glass from an app-hosted iOS test, where it can sample the actual background.
+To export the test attachments locally:
 
 ```sh
 qa_results="$(mktemp -d)"

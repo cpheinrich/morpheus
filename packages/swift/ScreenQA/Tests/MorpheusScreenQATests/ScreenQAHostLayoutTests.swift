@@ -77,6 +77,25 @@ struct ScreenQAHostLayoutTests {
         #expect(layout.launcher == CGRect(x: 133, y: 766, width: 164, height: 44))
     }
 
+    @Test func onlyEligibleSignedInHostsRequestHidingTheHomeIndicator() async {
+        let fixture = HostFixture()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        fixture.show(in: window)
+        defer { window.isHidden = true }
+        await fixture.settle(window)
+        #expect(fixture.hosting.prefersHomeIndicatorAutoHidden)
+
+        fixture.model.isAvailable = false
+        await fixture.settle(window)
+        #expect(!fixture.hosting.prefersHomeIndicatorAutoHidden)
+
+        fixture.model.accountID = nil
+        fixture.model.isAvailable = true
+        await fixture.settle(window)
+        #expect(!fixture.hosting.prefersHomeIndicatorAutoHidden)
+        await fixture.unmount(window)
+    }
+
     @Test func hostContentKeepsItsFrameAndSafeAreaAcrossQAStates() async throws {
         let fixture = HostFixture()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -336,6 +355,7 @@ private final class HostFixture {
     final class Model: ObservableObject {
         @Published var showsLauncher = true
         @Published var showsTabs = false
+        @Published var accountID: String? = "fixture"
         @Published var isAvailable = true
         @Published var mounted = true
     }
@@ -352,7 +372,7 @@ private final class HostFixture {
                 ScreenQAHost(
                     controller: controller,
                     configuration: ScreenQAConfiguration(
-                        appName: "Fixture", accountID: "fixture", isAvailable: model.isAvailable, isForeground: true,
+                        appName: "Fixture", accountID: model.accountID, isAvailable: model.isAvailable, isForeground: true,
                         showsLauncher: model.showsLauncher, screenName: "Projects",
                         accessExplanation: "Unavailable", send: { _, _, _, _, _, _ in })
                 ) {

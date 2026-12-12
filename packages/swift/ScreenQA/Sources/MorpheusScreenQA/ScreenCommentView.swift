@@ -135,13 +135,26 @@ public enum ScreenCommentCapture {
     }
 }
 
+extension EnvironmentValues {
+    // Offscreen renders can use system material to measure glyph contrast without a compositor.
+    @Entry var screenQAUsesNativeGlass = true
+}
+
 extension View {
-    @ViewBuilder
     func screenQAGlass(interactive: Bool = false) -> some View {
-        if #available(iOS 26.0, *) {
-            glassEffect(.regular.interactive(interactive), in: Capsule())
+        modifier(ScreenQAGlass(interactive: interactive))
+    }
+}
+
+private struct ScreenQAGlass: ViewModifier {
+    @Environment(\.screenQAUsesNativeGlass) private var usesNativeGlass
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), usesNativeGlass {
+            content.glassEffect(.regular.interactive(interactive), in: Capsule())
         } else {
-            background(.thinMaterial, in: Capsule())
+            content.background(.thinMaterial, in: Capsule())
         }
     }
 }
@@ -149,6 +162,7 @@ extension View {
 struct ScreenCommentToolbar: View {
     private static let spacing: CGFloat = 4
     static let buttonDiameter: CGFloat = 22
+    private static let labelColor = Color(uiColor: .label)
     let theme: ScreenQATheme
     @ObservedObject var session: ScreenCommentSession
     let isPlacing: Bool
@@ -191,7 +205,7 @@ struct ScreenCommentToolbar: View {
         reviewButton
         Button(action: onSend) {
             pill(Text("Send All"), symbol: "paperplane.fill",
-                 foreground: session.records.isEmpty || session.isUploading ? .secondary : .primary)
+                 foreground: session.records.isEmpty || session.isUploading ? .secondary : Self.labelColor)
         }
         .disabled(session.records.isEmpty || session.isUploading)
         .accessibilityLabel("Send All")
@@ -199,7 +213,7 @@ struct ScreenCommentToolbar: View {
         Button(action: onExit) {
             Image(systemName: "xmark")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Self.labelColor)
                 .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
                 .screenQAGlass(interactive: true)
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
@@ -212,7 +226,7 @@ struct ScreenCommentToolbar: View {
 
     private func pill(
         _ title: Text, symbol: String, textInset: CGFloat = 6,
-        foreground: Color = .primary
+        foreground: Color = Self.labelColor
     ) -> some View {
         ViewThatFits {
             title.fixedSize().padding(.horizontal, textInset)
@@ -233,7 +247,7 @@ struct ScreenCommentToolbar: View {
         Button(action: isPlacing ? onCancelPlacement : onAdd) {
             Image(systemName: isPlacing ? "xmark" : "plus")
                 .font(.system(size: 14, weight: .heavy))
-                .foregroundStyle(isPlacing ? theme.danger : .primary)
+                .foregroundStyle(isPlacing ? theme.danger : Self.labelColor)
                 .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
                 .screenQAGlass(interactive: true)
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
