@@ -122,9 +122,9 @@ class UpdateControllerTests(unittest.TestCase):
     def test_promotion_validates_before_switch(self):
         calls = []
         with patch.object(controller, "host_is_busy", return_value=False), patch.object(controller, "report", return_value={"selected": "/Applications/Xcode.app/Contents/Developer", "selectedMatches": False}), \
-             patch.object(controller, "stage", side_effect=lambda *a: calls.append("stage")), \
-             patch.object(controller, "validate", side_effect=lambda *a: calls.append("validate")), \
-             patch.object(controller, "activate", side_effect=lambda *a: calls.append("activate")):
+             patch.object(controller, "stage", side_effect=lambda *_args: calls.append("stage")), \
+             patch.object(controller, "validate", side_effect=lambda *_args: calls.append("validate")), \
+             patch.object(controller, "activate", side_effect=lambda *_args: calls.append("activate")):
             result = controller.reconcile("27.2", "27B52", [], "promote", Path("/tmp/state"))
         self.assertEqual(result, "promoted")
         self.assertEqual(calls, ["stage", "validate", "activate"])
@@ -285,7 +285,7 @@ class UpdateControllerTests(unittest.TestCase):
         with patch.object(controller, "APPLICATIONS", root), patch.object(controller, "matching_app", return_value=None), \
              patch.object(controller.os, "access", return_value=True), \
              patch.object(controller, "installed_build", side_effect=identity), patch.object(controller, "run", side_effect=command), \
-             patch.object(controller, "run_xcodes", side_effect=lambda argv, *a: (Path(argv[-1]) / "x.xip").write_text("")), \
+             patch.object(controller, "run_xcodes", side_effect=lambda argv, *_args: (Path(argv[-1]) / "x.xip").write_text("")), \
              patch.object(controller, "ensure_components") as components, \
              patch.object(controller.shutil, "which", return_value="/opt/homebrew/bin/xcodes"), \
              patch.object(controller.shutil, "disk_usage", return_value=SimpleNamespace(free=80 * 1024**3)):
