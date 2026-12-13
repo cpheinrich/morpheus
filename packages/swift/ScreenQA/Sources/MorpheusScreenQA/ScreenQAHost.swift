@@ -229,7 +229,6 @@ public final class ScreenQAController: ObservableObject {
     @Published var showingReview = false
     @Published var capturing = false
     @Published var error: String?
-    @Published var showingHint = false
     @Published var showingExit = false
     /// The pending pin the open editor recovered from storage, for its notice.
     @Published var recoveredDraftID: String?
@@ -251,7 +250,6 @@ public final class ScreenQAController: ObservableObject {
             let liveConfiguration = configuration.liveSession, let window = live.window, let scene = window.windowScene
         else { return }
         placing = false
-        showingHint = false
         live.start(
             accountID: accountID, configuration: liveConfiguration,
             eligible: { [weak self, weak window, weak scene] in
@@ -352,17 +350,8 @@ public final class ScreenQAController: ObservableObject {
         do { try session.dropPendingDraftIfUnchanged() } catch { self.error = error.localizedDescription }
     }
 
-    func showHint() {
-        withAnimation(.easeOut(duration: 0.2)) { showingHint = true }
-        Task {
-            try? await Task.sleep(for: .seconds(2.5))
-            withAnimation(.easeOut(duration: 0.2)) { showingHint = false }
-        }
-    }
-
     func requestExit() {
         placing = false
-        showingHint = false
         guard !session.isUploading else {
             error = ScreenCommentSessionError.uploadInProgress(appName: session.appName).localizedDescription
             return
@@ -561,7 +550,6 @@ public struct ScreenQAHost<Content: View>: View {
             keepsOverlay: isCommenting,
             showsLauncher: offersLauncher && !controller.capturing,
             launcherEnabled: canComment && !session.isUploading,
-            showsHint: controller.showingHint,
             showingExit: $controller.showingExit,
             candidate: $controller.candidate,
             showingReview: $controller.showingReview,
@@ -574,10 +562,7 @@ public struct ScreenQAHost<Content: View>: View {
                 session.resumeAutomaticReviews(isAllowed: canComment)
             },
             recoveredDraftID: controller.recoveredDraftID,
-            onEditorDismissed: { [controller, session] in
-                controller.editorDismissed()
-                if session.isActive { controller.showHint() }
-            },
+            onEditorDismissed: controller.editorDismissed,
             isPlacing: controller.placing,
             session: session,
             onToggle: controller.toggle,

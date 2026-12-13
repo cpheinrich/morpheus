@@ -121,8 +121,8 @@ ScreenQAHost(controller: screenQA, configuration: configuration) {
 ```
 
 Screen QA opens from a centered glass capsule with a thin line in the bottom safe area.
-The launcher gives way to a compact glass tray with individually spaced controls, including
-Exit (×). On iOS 26 and later these surfaces use native Liquid Glass. Older hosts use system
+The launcher gives way to individually spaced glass controls, including a labeled Exit.
+On iOS 26 and later these surfaces use native Liquid Glass. Older hosts use system
 material. For an eligible signed-in account the host requests that iOS hide persistent system
 overlays, including the Home indicator. iOS controls when the indicator appears and retains the
 Home gesture. An ineligible host uses the default system preference.
@@ -130,7 +130,7 @@ Home gesture. An ineligible host uses the default system preference.
 Both QA states float above app presentations and move above a docked keyboard. A wrapped
 toolbar or a window without enough bottom inset floats higher to leave room for app navigation.
 The overlay passes touches through outside the QA controls, except during pin placement or
-while a QA sheet or prompt is open. Pin placement leaves the app's colors visible.
+while a QA sheet or prompt is open. A subtle tint marks when the next tap will place a pin.
 
 Remove `screenQABottomNavigation()` and any app padding used to make room for QA. The old
 modifier remains a source-compatible no-op, like `screenQAReserveLauncherRow`.

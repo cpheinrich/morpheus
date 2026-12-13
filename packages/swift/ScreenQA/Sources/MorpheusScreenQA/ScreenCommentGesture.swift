@@ -15,7 +15,6 @@ struct ScreenCommentGesture: UIViewRepresentable {
     let keepsOverlay: Bool
     let showsLauncher: Bool
     let launcherEnabled: Bool
-    let showsHint: Bool
     @Binding var showingExit: Bool
     @Binding var candidate: ScreenCommentCandidate?
     @Binding var showingReview: Bool
@@ -272,7 +271,6 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 onStartLive: configuration.onStartLive,
                 session: configuration.session,
                 frame: layout.toolbar, wraps: layout.wraps,
-                showsHint: configuration.showsHint,
                 showsToolbar: configuration.showsToolbar,
                 showingExit: configuration.$showingExit,
                 candidate: configuration.$candidate, showingReview: configuration.$showingReview,

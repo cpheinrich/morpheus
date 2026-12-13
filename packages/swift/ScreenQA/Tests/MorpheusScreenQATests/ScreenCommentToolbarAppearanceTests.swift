@@ -30,6 +30,33 @@ private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFlo
 @MainActor
 @Suite struct ScreenCommentToolbarAppearanceTests {
     @Test(arguments: [ColorScheme.light, .dark])
+    func pinPlacementTintsTheAppOnlyWhileArmed(scheme: ColorScheme) throws {
+        let resting = try placementLuminance(isPlacing: false, scheme: scheme)
+        let armed = try placementLuminance(isPlacing: true, scheme: scheme)
+
+        #expect(abs(resting - 0.214) < 0.01)
+        #expect(abs(armed - (scheme == .light ? 0.171 : 0.263)) < 0.02)
+    }
+
+    private func placementLuminance(isPlacing: Bool, scheme: ColorScheme) throws -> CGFloat {
+        let configuration = ScreenQAConfiguration(
+            appName: "Fixture", accountID: "fixture", isAvailable: true,
+            isForeground: true, showsLauncher: false, screenName: "Log", send: { _, _, _, _, _, _ in })
+        let overlay = ScreenCommentOverlay(
+            configuration: configuration, session: makeSession(), frame: .zero,
+            wraps: false, showsToolbar: false,
+            showingExit: .constant(false), candidate: .constant(nil), showingReview: .constant(false),
+            onSave: { _, _ in }, onEditorDismissed: {}, isPlacing: isPlacing,
+            onKeepDrafts: {}, onDiscardDrafts: {}, onAdd: {}, onPlace: { _ in },
+            onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {})
+            .frame(width: 100, height: 100)
+            .background(Color(white: 0.5))
+            .environment(\.colorScheme, scheme)
+        let image = try #require(ImageRenderer(content: overlay).cgImage)
+        return try #require(renderedLuminance(in: CGRect(x: 50, y: 50, width: 1, height: 1), image: image).first)
+    }
+
+    @Test(arguments: [ColorScheme.light, .dark])
     func reviewAndExitKeepContrastWithALightHostAccent(scheme: ColorScheme) throws {
         var theme = ScreenQATheme.standard
         theme.primary = Color(white: 0.8)
