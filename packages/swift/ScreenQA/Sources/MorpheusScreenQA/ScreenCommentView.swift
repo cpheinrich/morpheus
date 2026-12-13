@@ -211,10 +211,9 @@ struct ScreenCommentToolbar: View {
         .accessibilityLabel("Send All")
         .accessibilityIdentifier("sendScreenCommentsFromHeader")
         Button(action: onExit) {
-            Image(systemName: "xmark")
-                .font(.system(size: 13, weight: .semibold))
+            Text("Exit")
                 .foregroundStyle(Self.labelColor)
-                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
+                .frame(width: 36, height: Self.buttonDiameter)
                 .screenQAGlass(interactive: true)
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())
@@ -275,11 +274,6 @@ struct ScreenCommentToolbar: View {
         .padding(.vertical, 1)
         .frame(maxWidth: .infinity)
         .frame(height: Self.height(wraps: wraps))
-        .background {
-            Color.clear.screenQAGlass()
-                .padding(.vertical, 8)
-                .allowsHitTesting(false)
-        }
     }
 
     private var buttons: some View {
@@ -345,7 +339,6 @@ struct ScreenCommentOverlay: View {
     @ObservedObject var session: ScreenCommentSession
     let frame: CGRect
     let wraps: Bool
-    let showsHint: Bool
     let showsToolbar: Bool
     @Binding var showingExit: Bool
     @Binding var candidate: ScreenCommentCandidate?
@@ -370,7 +363,7 @@ struct ScreenCommentOverlay: View {
                     .ignoresSafeArea()
             }
             if isPlacing {
-                Color.clear
+                Color(uiColor: .label).opacity(0.10)
                     .contentShape(Rectangle())
                     .accessibilityIdentifier("screenCommentPlacementSurface")
                     .gesture(SpatialTapGesture().onEnded { value in onPlace(value.location) })
@@ -383,18 +376,6 @@ struct ScreenCommentOverlay: View {
                     wraps: wraps
                 )
                 .frame(width: frame.width, height: frame.height)
-                .overlay(alignment: .top) {
-                    if showsHint {
-                        Label("Tap + for another comment", systemImage: "plus.circle.fill")
-                            .font(.footnote.weight(.semibold))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .foregroundStyle(.white)
-                            .background(.black.opacity(0.84), in: Capsule())
-                            .alignmentGuide(.top) { $0[.bottom] + 6 }
-                            .allowsHitTesting(false)
-                    }
-                }
                 .position(x: frame.midX, y: frame.midY)
             }
         }
