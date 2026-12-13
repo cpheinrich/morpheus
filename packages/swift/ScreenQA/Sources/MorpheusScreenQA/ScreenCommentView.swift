@@ -741,7 +741,7 @@ struct ScreenCommentReview: View {
                         )
                     }
                     if !session.records.isEmpty { summary }
-                    if canHandOff, let handoff = configuration.handoff { handoffOptions(handoff) }
+                    if configuration.showsHandoff(session), let handoff = configuration.handoff { handoffOptions(handoff) }
                     ForEach(Array(session.records.enumerated()), id: \.element.id) { index, record in
                         card(for: record, number: index + 1)
                     }
@@ -916,7 +916,9 @@ struct ScreenCommentReview: View {
             Toggle(isOn: $handOff) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(handoff.title)
-                    Text(handoff.detail).font(.caption).foregroundStyle(theme.secondaryText)
+                    if !handoff.detail.isEmpty {
+                        Text(handoff.detail).font(.caption).foregroundStyle(theme.secondaryText)
+                    }
                 }
             }
             .accessibilityIdentifier(handoff.accessibilityIdentifier)
@@ -930,7 +932,7 @@ struct ScreenCommentReview: View {
                 .accessibilityIdentifier(handoff.optionAccessibilityIdentifier)
             }
         }
-        .disabled(session.isUploading || session.handoffOption != nil)
+        .disabled(!handoff.allowsNewHandoffs || session.isUploading || session.handoffOption != nil)
         .onAppear {
             if let saved = session.handoffOption {
                 handOff = true

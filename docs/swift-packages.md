@@ -233,6 +233,13 @@ identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfig
 accessory and a busy binding. The caller can use that binding to disable submission during dictation.
 Setting `isEditable` to false disables the field and hides the dictation accessory.
 
+### Pausing batch handoff
+
+Set `ScreenQABatchHandoff.allowsNewHandoffs` to false to keep the switch visible but disabled
+for available hosts once there are comments to send. Ordinary sends continue and a handoff
+already saved with a draft can still be retried. Pass an empty `detail` to omit the switch’s
+description.
+
 ### Live Screen QA
 
 Pass `liveSession: ScreenQALiveSessionConfiguration(...)` to `ScreenQAConfiguration` to offer a

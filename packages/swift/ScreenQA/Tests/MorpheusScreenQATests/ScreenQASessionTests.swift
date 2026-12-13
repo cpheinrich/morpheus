@@ -614,6 +614,33 @@ struct ScreenQASessionTests {
         #expect(session.didComplete)
     }
 
+    @Test func pausedHandoffStillSendsCommentsWithoutQueueing() async throws {
+        let uid = "screen-qa-paused-\(UUID().uuidString)"
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        try addComments(1, to: session)
+        let expectedIDs = session.records.map(\.id)
+        var sent = [String]()
+        var configuration = ScreenQAConfiguration(
+            appName: "Screen QA", accountID: uid, isAvailable: true, isForeground: true,
+            showsLauncher: true, screenName: "Track", send: { record, _, _, _, _, _ in sent.append(record.id) },
+            handoff: .init(
+                isAvailable: true, title: "Build and deploy", detail: "", optionTitle: "Make feature flag",
+                optionDetail: "", accessibilityIdentifier: "build", optionAccessibilityIdentifier: "flag",
+                completionMessage: "Queued", maximumMessageBytes: 12_000,
+                queue: { _, _, _ in Issue.record("A paused handoff must not queue a new batch.") }))
+        #expect(configuration.canHandOff(session))
+        configuration.handoff?.allowsNewHandoffs = false
+        #expect(!configuration.canHandOff(session))
+        #expect(configuration.showsHandoff(session))
+
+        await configuration.submit(session, handoff: true)
+        #expect(session.didComplete)
+        #expect(!session.didQueueHandoff)
+        #expect(sent == expectedIDs)
+    }
+
     /// A chosen batch handoff persists with the draft; when the handoff
     /// fails after every report uploaded, the next send, even after relaunch, retries only it.
     @Test func aFailedHandoffRetriesAfterRelaunchWithoutResendingReports() async throws {
