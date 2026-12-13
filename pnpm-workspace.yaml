@@ -23,3 +23,4 @@ overrides:
   websocket-driver@0.7.5: 0.8.3
   websocket-driver@0.8.1: 0.8.3
   websocket-driver@0.8.2: 0.8.3
+  ws@8.21.3: 8.23.0
