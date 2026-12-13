@@ -643,7 +643,7 @@ struct ScreenQASessionTests {
 
     /// A chosen batch handoff persists with the draft; when the handoff
     /// fails after every report uploaded, the next send, even after relaunch, retries only it.
-    @Test func aFailedHandoffRetriesAfterRelaunchWithoutResendingReports() async throws {
+    @Test func aFailedHandoffRetriesAfterRelaunchWhileNewHandoffsArePaused() async throws {
         let uid = "screen-qa-handoff-\(UUID().uuidString)"
         let session = makeSession()
         session.useAccount(uid)
@@ -681,7 +681,15 @@ struct ScreenQASessionTests {
         #expect(relaunched.batchReference == reference)
         #expect(relaunched.handoffOption == true)
         #expect(relaunched.records.map(\.uploaded) == [true, true])
-        await relaunched.submit(currentUserID: uid, isAllowed: true, queue: queue, send: send)
+        let paused = ScreenQAConfiguration(
+            appName: "Screen QA", accountID: uid, isAvailable: true, isForeground: true,
+            showsLauncher: true, screenName: "Track", send: send,
+            handoff: .init(
+                isAvailable: true, title: "Build and deploy", detail: "", optionTitle: "Make feature flag",
+                optionDetail: "", accessibilityIdentifier: "build", optionAccessibilityIdentifier: "flag",
+                completionMessage: "Queued", maximumMessageBytes: 12_000, allowsNewHandoffs: false, queue: queue))
+        #expect(!paused.canHandOff(relaunched))
+        await paused.submit(relaunched)
         #expect(relaunched.didComplete)
         #expect(relaunched.didQueueHandoff)
         #expect(relaunched.completedBatchReference == reference)
