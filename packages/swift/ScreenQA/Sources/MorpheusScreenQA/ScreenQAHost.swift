@@ -91,6 +91,8 @@ public struct ScreenQAPinContext {
 public struct ScreenQABatchHandoff {
     /// Whether the handoff can be offered to this account right now.
     public var isAvailable: Bool
+    /// When false, eligible hosts show the switch disabled and cannot select a new handoff.
+    public var allowsNewHandoffs: Bool
     public var title: String
     public var detail: String
     public var optionTitle: String
@@ -112,9 +114,11 @@ public struct ScreenQABatchHandoff {
         accessibilityIdentifier: String, optionAccessibilityIdentifier: String, completionMessage: String,
         maximumMessageBytes: Int, completionTitle: String = "Comments saved",
         retryMessage: String = "Comments saved. The next step still needs confirmation.",
-        retryTitle: String = "Retry handoff", queue: @escaping ScreenCommentSession.HandoffQueue
+        retryTitle: String = "Retry handoff", allowsNewHandoffs: Bool = true,
+        queue: @escaping ScreenCommentSession.HandoffQueue
     ) {
         self.isAvailable = isAvailable
+        self.allowsNewHandoffs = allowsNewHandoffs
         self.title = title
         self.detail = detail
         self.optionTitle = optionTitle
@@ -204,17 +208,23 @@ public struct ScreenQAConfiguration {
     /// Whether a pin can be placed right now.
     public var canComment: Bool { isAvailable && accountID != nil && isForeground }
 
-    /// Whether Review offers the handoff for this batch now.
+    /// Whether a new handoff can be selected for this batch.
     func canHandOff(_ session: ScreenCommentSession) -> Bool {
-        guard let handoff, handoff.isAvailable else { return false }
+        guard let handoff, handoff.isAvailable, handoff.allowsNewHandoffs else { return false }
         return session.supportsHandoffBatch(maximumMessageBytes: handoff.maximumMessageBytes)
+    }
+
+    /// Whether Review shows a handoff switch, including the disabled paused state.
+    func showsHandoff(_ session: ScreenCommentSession) -> Bool {
+        guard let handoff, handoff.isAvailable else { return false }
+        return handoff.allowsNewHandoffs ? canHandOff(session) : !session.records.isEmpty
     }
 
     /// Sends the batch. A configured handoff's queue always goes with it, so a handoff chosen
     /// earlier for this draft completes even while a new one could not be offered.
     func submit(_ session: ScreenCommentSession, handoff choice: Bool? = nil) async {
         await session.submit(
-            currentUserID: accountID, isAllowed: isAvailable, handoff: choice,
+            currentUserID: accountID, isAllowed: isAvailable, handoff: handoff?.allowsNewHandoffs == false ? nil : choice,
             maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue, send: send)
     }
 }
@@ -593,7 +603,7 @@ public struct ScreenQAHost<Content: View>: View {
                 controller.placing = false
                 controller.showingReview = true
                 // With a handoff on offer, or one chosen, the person decides in Review first.
-                if !configuration.canHandOff(session) && session.handoffOption == nil {
+                if !configuration.showsHandoff(session) && session.handoffOption == nil {
                     Task { await configuration.submit(session) }
                 }
             },
