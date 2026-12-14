@@ -29,7 +29,7 @@ export const runCommand = async (command, args, cwd) => {
         return {
             code: typeof failed.code === "number" ? failed.code : 1,
             stdout: failed.stdout ?? "",
-            stderr: failed.stderr ?? failed.message,
+            stderr: failed.stderr || failed.message,
         };
     }
 };
@@ -58,6 +58,22 @@ function structured(stdout) {
     catch {
         return null;
     }
+}
+/** Both subprocess failures and successful CLI transports can carry a failed MCP call. */
+function commandFailure(result) {
+    let protocolError = false;
+    let detail = result.stderr || result.stdout;
+    try {
+        const response = JSON.parse(result.stdout);
+        protocolError = response.isError === true;
+        if (protocolError)
+            detail = response.content?.map(part => part.text ?? "").join("\n") || detail;
+    }
+    catch { /* Ordinary commands need not produce JSON. */ }
+    if (result.code === 0 && !protocolError)
+        return undefined;
+    return detail.trim().split("\n").slice(-8).join("\n").slice(0, 2000)
+        || `command exited ${result.code} without diagnostics`;
 }
 function enabled(config, key) {
     const match = new RegExp(`^\\s*${key}\\s*=\\s*(true|false)\\s*$`, "m").exec(config);
@@ -98,16 +114,39 @@ async function watchSettings(runner, invocation, cwd, issues) {
         issues.push("background index watching is not enabled");
     return { autoIndex, autoWatch };
 }
+/** The upstream limit is capped; a missing first-page row is not an absent index. */
+async function findCheckoutProject(runner, invocation, cwd, issues) {
+    const canonicalRoot = await realpath(cwd).catch(() => cwd);
+    let offset = 0;
+    while (true) {
+        const result = await invoke(runner, invocation, ["cli", "--json", "list_projects", "--limit", "100", "--offset", String(offset)], cwd);
+        const failure = commandFailure(result);
+        if (failure) {
+            issues.push(`list_projects failed: ${failure}`);
+            return undefined;
+        }
+        const page = structured(result.stdout);
+        if (!Array.isArray(page?.projects)) {
+            issues.push("list_projects returned an unreadable response");
+            return undefined;
+        }
+        const project = page.projects.find(candidate => candidate.root_path === canonicalRoot);
+        if (project)
+            return project;
+        if (!page.has_more) {
+            issues.push("this exact checkout has no codebase-memory index");
+            return undefined;
+        }
+        if (page.projects.length === 0) {
+            issues.push("list_projects returned an empty page with more results pending");
+            return undefined;
+        }
+        offset += page.projects.length;
+    }
+}
 /** This exact checkout's index and whether it is at the current HEAD (null when that cannot be verified). */
 async function checkoutIndex(runner, invocation, cwd, codebaseIssues) {
-    const canonicalRoot = await realpath(cwd).catch(() => cwd);
-    const projectsResult = await invoke(runner, invocation, ["cli", "--json", "list_projects", "--limit", "50000"], cwd);
-    const projects = projectsResult.code === 0
-        ? structured(projectsResult.stdout)?.projects ?? []
-        : [];
-    const project = projects.find((candidate) => candidate.root_path === canonicalRoot);
-    if (!project)
-        codebaseIssues.push("this exact checkout has no codebase-memory index");
+    const project = await findCheckoutProject(runner, invocation, cwd, codebaseIssues);
     let projectFresh = null;
     if (project) {
         const [statusResult, headResult] = await Promise.all([
@@ -201,25 +240,38 @@ export async function codebaseMemoryStatus(root, opts = {}) {
 export async function installCodebaseMemory(root, opts = {}) {
     const runner = opts.runner ?? runCommand;
     const cwd = resolve(root);
+    opts.onProgress?.("Checking codebase-memory device and exact checkout...");
     const before = await codebaseMemoryStatus(cwd, { ...opts, runner });
     if (before.codebaseMemoryReady)
         return { status: before, changed: false };
-    const invocation = before.available && before.version === CODEBASE_MEMORY_VERSION
-        ? nativeInvocation
-        : npmInvocation;
-    const install = await invoke(runner, invocation, ["install", "-y"], cwd);
-    const installerWarning = install.code === 0
-        ? undefined
-        : (install.stderr || install.stdout).trim().split("\n").slice(-4).join("\n");
-    await invoke(runner, invocation, ["config", "set", "auto_index", "true"], cwd);
-    await invoke(runner, invocation, ["config", "set", "auto_watch", "true"], cwd);
-    await invoke(runner, invocation, ["cli", "--json", "index_repository", "--repo-path", cwd, "--mode", "full"], cwd);
+    const pinned = before.available && before.version === CODEBASE_MEMORY_VERSION;
+    const invocation = pinned ? nativeInvocation : npmInvocation;
+    const diagnostics = [];
+    const step = async (label, args) => {
+        opts.onProgress?.(label);
+        const result = await invoke(runner, invocation, args, cwd);
+        const failure = commandFailure(result);
+        if (failure)
+            diagnostics.push(`${args.join(" ")}: ${failure}`);
+    };
+    // A new worktree needs its own index, not another device activation.
+    if (!pinned || before.configuredClients.length === 0) {
+        await step("Installing pinned runtime and agent configuration...", ["install", "-y"]);
+    }
+    if (before.autoIndex !== true) {
+        await step("Enabling automatic indexing...", ["config", "set", "auto_index", "true"]);
+    }
+    if (before.autoWatch !== true) {
+        await step("Enabling background watching...", ["config", "set", "auto_watch", "true"]);
+    }
+    await step(`Indexing exact checkout ${cwd} (up to 15 minutes)...`, ["cli", "--json", "index_repository", "--repo-path", cwd, "--mode", "full"]);
+    opts.onProgress?.("Verifying exact checkout index at HEAD...");
     const status = await codebaseMemoryStatus(cwd, {
         ...opts,
         runner,
         invocation: opts.invocation ?? nativeInvocation,
     });
-    return { status, changed: true, installerWarning };
+    return { status, changed: true, installerWarning: diagnostics.join("\n") || undefined };
 }
 export function formatCodebaseMemoryStatus(status, installerWarning) {
     const yes = "\x1b[32m✓\x1b[0m";
@@ -243,7 +295,7 @@ export function formatCodebaseMemoryStatus(status, installerWarning) {
         ? `${yes} Exact checkout indexed at HEAD (${status.projectName})`
         : `${no} Exact checkout index is missing, stale, or unverifiable`);
     if (installerWarning) {
-        lines.push("", "\x1b[33mUpstream installer reported a configuration ownership warning.\x1b[0m", installerWarning);
+        lines.push("", "\x1b[33mBootstrap command diagnostics (functional verification below determines readiness).\x1b[0m", installerWarning);
     }
     if (!status.ready) {
         lines.push("", ...status.issues.map((issue) => `  - ${issue}`));

@@ -1550,12 +1550,16 @@ sibling worktree, is not operational evidence.
 1. inspects before writing and returns immediately when the device and checkout are operational;
 2. installs a reviewed, exact package pin through the official npm wrapper when the native binary
    is absent or reports another version;
-3. delegates client-specific file merging to the upstream installer, then sets `auto_index=true`
-   and `auto_watch=true` as Morpheus policy;
+3. delegates client-specific file merging to the upstream installer only when the pinned runtime
+   or a supported client configuration is absent, then enables any missing `auto_index` or
+   `auto_watch` setting;
 4. creates a full index for the exact real path of the current checkout; and
-5. verifies a ready project at that path whose recorded Git SHA equals `HEAD`, with at least one
+5. follows project-list pagination to verify a ready project at that path whose recorded Git SHA
+   equals `HEAD`, with at least one
    supported local agent client configured.
 
+Bootstrap announces each stage before execution and retains failed-command diagnostics, including
+MCP error envelopes returned with exit code zero. Exact-checkout verification still decides readiness.
 `--check` is read-only, and `morpheus doctor` carries the same finding with the repair command.
 Generated `AGENTS.md` and README files put the check at the start of work, so a newly cloned
 Morpheus project declares the device dependency rather than assuming another machine configured
