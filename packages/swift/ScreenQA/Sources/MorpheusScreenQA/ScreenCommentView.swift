@@ -415,6 +415,7 @@ extension ScreenCommentOverlay {
             metadata: candidate.metadata, number: (savedIndex ?? session.records.count) + 1,
             limits: configuration.textLimits,
             draft: draft == nil ? nil : session.pendingTextBinding,
+            photos: draft == nil ? nil : session.commentPhotoAccess(configuration),
             recovered: draft != nil && recoveredDraftID == candidate.id.uuidString,
             editsSavedComment: savedIndex != nil,
             onDiscard: draft == nil ? nil : { try session.discardPendingDraft() }
@@ -506,12 +507,14 @@ struct ScreenCommentEditor: View {
     let limits: ScreenQATextLimits
     /// The durable pending text, when this editor edits a staged pin.
     let draft: Binding<String>?
+    let photos: ScreenQAPhotoAccess?
     let recovered: Bool
     let editsSavedComment: Bool
     let onDiscard: (() throws -> Void)?
     @State private var localMessage: String
     @State private var errorMessage: String?
     @State private var dictationBusy = false
+    @State private var importingPhotos = false
     @State private var confirmingDiscard = false
     @FocusState private var messageFocused: Bool
 
@@ -522,12 +525,14 @@ struct ScreenCommentEditor: View {
         theme: ScreenQATheme, dictation: ScreenQAConfiguration.Dictation?,
         image: UIImage?, metadata: ScreenCommentMetadata, number: Int,
         savedMessage: String? = nil, limits: ScreenQATextLimits = ScreenQATextLimits(),
-        draft: Binding<String>? = nil, recovered: Bool = false, editsSavedComment: Bool = false,
+        draft: Binding<String>? = nil, photos: ScreenQAPhotoAccess? = nil,
+        recovered: Bool = false, editsSavedComment: Bool = false,
         onDiscard: (() throws -> Void)? = nil,
         onSave: @escaping (String) throws -> Void
     ) {
         self.limits = limits
         self.draft = draft
+        self.photos = photos
         self.recovered = recovered
         self.editsSavedComment = editsSavedComment
         self.onDiscard = onDiscard
@@ -576,8 +581,13 @@ struct ScreenCommentEditor: View {
                                     .focused($messageFocused)
                                     .accessibilityIdentifier("screenCommentMessage")
                             }
-                            if let dictation {
-                                dictation(messageBinding, $dictationBusy) { messageFocused = false }
+                            if let photos {
+                                ScreenQAPhotoField(
+                                    access: photos, editable: true, pickerDisabled: dictationBusy, importing: $importingPhotos
+                                ) { dictationControl }
+                                .id(photos.scope)
+                            } else {
+                                dictationControl
                             }
                         }
                     }
@@ -618,7 +628,7 @@ struct ScreenCommentEditor: View {
                         } catch { errorMessage = error.localizedDescription }
                     }
                     .disabled(
-                        dictationBusy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        importingPhotos || dictationBusy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             || !limits.allowsSaveAttempt(message)
                     )
                     .accessibilityIdentifier("saveScreenComment")
@@ -629,6 +639,12 @@ struct ScreenCommentEditor: View {
 }
 
 extension ScreenCommentEditor {
+    @ViewBuilder private var dictationControl: some View {
+        if let dictation {
+            dictation(messageBinding, $dictationBusy) { messageFocused = false }
+        }
+    }
+
     @ViewBuilder
     private var recoveredNotice: some View {
         if recovered {
@@ -682,13 +698,14 @@ struct ScreenCommentReview: View {
     @State private var handOff = false
     @State private var handoffOption = false
     @State private var notesDictationBusy = false
+    @State private var importingBatchPhotos = false
 
     private var theme: ScreenQATheme { configuration.theme }
     private var canHandOff: Bool { configuration.canHandOff(session) }
 
     /// Review's own Send All, with the handoff choice when one is offered.
     private func send() {
-        guard !notesDictationBusy else { return }
+        guard !notesDictationBusy, !importingBatchPhotos else { return }
         let choice = canHandOff && handOff ? handoffOption : nil
         Task { await configuration.submit(session, handoff: choice) }
     }
@@ -781,6 +798,7 @@ struct ScreenCommentReview: View {
                                 metadata: record.metadata, number: index + 1, savedMessage: record.message,
                                 limits: configuration.textLimits,
                                 draft: isDurable ? session.pendingTextBinding : nil,
+                                photos: isDurable ? session.commentPhotoAccess(configuration) : nil,
                                 editsSavedComment: session.isPendingEdit(of: record.id),
                                 onDiscard: isDurable ? { try session.discardPendingDraft() } : nil
                             ) { message in
@@ -838,7 +856,7 @@ struct ScreenCommentReview: View {
                     .buttonStyle(.borderedProminent)
                     .tint(theme.primary)
                     .foregroundStyle(theme.onPrimary)
-                    .disabled(notesDictationBusy)
+                    .disabled(notesDictationBusy || importingBatchPhotos)
                     .accessibilityIdentifier("sendScreenComments")
                 if let reviewer = session.reviewer, !session.isHandoffPending {
                     Text("You can send without answering \(reviewer.name)’s questions.")
@@ -906,6 +924,10 @@ struct ScreenCommentReview: View {
                 draft: Binding(get: { session.notes }, set: session.updateNotes),
                 isEditable: session.canEditNotes, dictation: configuration.dictation,
                 isDictating: $notesDictationBusy)
+            .withPhotos(
+                configuration.sendWithPhotos != nil ? session.batchPhotoScope.map {
+                    ScreenQAPhotoAccess(session: session, scope: $0, identifier: "addScreenQABatchPhotos")
+                } : nil, importing: $importingBatchPhotos)
         }
     }
 

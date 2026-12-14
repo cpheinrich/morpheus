@@ -258,6 +258,7 @@ public struct ScreenCommentRecord: Codable, Identifiable {
     var sendStarted: Bool? = nil
     public var qa: ScreenCommentReviewState?
     public var snapshot: QASnapshot? = nil
+    var photoIDs: [UUID]? = nil
 
     /// An existing report only confirms a retry if it contains the text being sent. Older drafts
     /// may have lost the original send's acknowledgment before the app recorded it locally.
@@ -360,13 +361,14 @@ struct ScreenCommentManifest: Codable {
     let sessionID: String
     var records: [ScreenCommentRecord]
     var notes: String?
+    var batchPhotoIDs: [UUID]? = nil
     /// The batch handoff chosen at send time. Keep the original key for saved drafts.
     var handoffOption: Bool?
     /// The one unsaved pin, persisted before Save. Older builds ignore it; older drafts omit it.
     var pendingDraft: ScreenQAPendingDraft? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessionID, records, notes, pendingDraft
+        case sessionID, records, notes, pendingDraft, batchPhotoIDs
         case handoffOption = "factoryFeatureFlag"
     }
 }
@@ -428,6 +430,7 @@ public final class ScreenCommentSession: ObservableObject {
     /// The comment being sent right now, for its row's status.
     @Published public private(set) var sendingRecordID: String?
     @Published public private(set) var notes = ""
+    @Published var batchPhotoIDs: [UUID] = []
     static let notesLimit = 2_000
     /// The one unsaved pin and its editor text, persisted with the account's draft before Save.
     @Published public internal(set) var pendingDraft: ScreenQAPendingDraft?
@@ -545,6 +548,7 @@ public final class ScreenCommentSession: ObservableObject {
         reviewTasks = [:]
         reviewTaskTokens = [:]
         userID = uid
+        batchPhotoIDs = []
         handoffOption = nil
         notes = ""
         didQueueHandoff = false
@@ -570,8 +574,10 @@ public final class ScreenCommentSession: ObservableObject {
         records = saved.records
         handoffOption = saved.handoffOption
         notes = saved.notes ?? ""
+        batchPhotoIDs = saved.batchPhotoIDs ?? []
         pendingDraft = saved.pendingDraft
         pruneUnownedArtifacts(uid: uid)
+        pruneUnusedPhotos(uid: uid)
     }
 
     /// Whether a read failed only because the file, or a folder above it, does not exist.
@@ -771,22 +777,25 @@ public final class ScreenCommentSession: ObservableObject {
         reviewTaskTokens.removeValue(forKey: record.id)
         try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid))
         try? FileManager.default.removeItem(at: accessoryDirectoryURL(record.id, uid: uid))
+        pruneUnusedPhotos(uid: uid)
     }
 
     /// Commits the next batch's manifest first, then deletes the sent batch's screenshots, so an
     /// interruption never leaves a manifest pointing at deleted files. A failed write restores memory.
     private func commitBatchKeepingPendingDraft(_ pending: ScreenQAPendingDraft, uid: String) throws {
-        let previous = (sessionID, records, notes, handoffOption)
+        let previous = (sessionID, records, notes, handoffOption, batchPhotoIDs)
         let sent = records.filter { $0.id != pending.id }
         sessionID = UUID().uuidString
         records = []
         notes = ""
+        batchPhotoIDs = []
         handoffOption = nil
         do { try persist() } catch {
-            (sessionID, records, notes, handoffOption) = previous
+            (sessionID, records, notes, handoffOption, batchPhotoIDs) = previous
             throw error
         }
         for record in sent { try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid)) }
+        pruneUnusedPhotos(uid: uid)
     }
 
     public func discard() throws {
@@ -815,6 +824,7 @@ public final class ScreenCommentSession: ObservableObject {
         records = []
         handoffOption = nil
         notes = ""
+        batchPhotoIDs = []
         liveTargets = [:]
         if !keepsPending { sessionID = UUID().uuidString }
         detachUpload()
@@ -1225,7 +1235,8 @@ public final class ScreenCommentSession: ObservableObject {
         )
         let data = try JSONEncoder().encode(
             ScreenCommentManifest(
-                sessionID: sessionID, records: records, notes: notes.isEmpty ? nil : notes, handoffOption: handoffOption,
+                sessionID: sessionID, records: records, notes: notes.isEmpty ? nil : notes,
+                batchPhotoIDs: batchPhotoIDs.isEmpty ? nil : batchPhotoIDs, handoffOption: handoffOption,
                 pendingDraft: pendingDraft
             ))
         var values = URLResourceValues()

@@ -233,6 +233,19 @@ identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfig
 accessory and a busy binding. The caller can use that binding to disable submission during dictation.
 Setting `isEditable` to false disables the field and hides the dictation accessory.
 
+### Photos attached to Screen Comments
+
+Set `ScreenQAConfiguration.sendWithPhotos` to offer the system Photos picker in the durable
+comment editor and in batch Notes. The sender receives the pinned screenshot separately.
+`ScreenQAAttachedPhotos.comment` belongs to the report. Its `batch` images travel with the
+first report in the batch, so the host can store them once. Use the stable attachment IDs on
+retry, and return success only after all images and the report have been stored.
+
+Each field accepts three photos. The picker turns them into bounded JPEGs without original
+camera metadata. The draft keeps the JPEG files in the account's protected store. Editing and
+discarding use the same commit rules as comment text. Hosts that provide only `send` keep their
+existing editor and transport.
+
 ### Pausing batch handoff
 
 Set `ScreenQABatchHandoff.allowsNewHandoffs` to false to keep the switch visible but disabled

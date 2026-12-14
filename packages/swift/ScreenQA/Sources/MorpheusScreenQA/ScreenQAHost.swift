@@ -160,6 +160,12 @@ public struct ScreenQAConfiguration {
     public var accessExplanation: String
     /// The transport: stores one comment as a report, idempotently on its stable id.
     public var send: ScreenCommentSession.Sender
+    /// Opt in to photo picking by supplying a sender that stores context photos beside the screenshot.
+    public var sendWithPhotos: PhotoSender?
+    public typealias PhotoSender = @MainActor (
+        ScreenCommentRecord, Data, String, String?, [String: Any]?, ScreenQAAttachedPhotos,
+        @escaping @MainActor (Double) -> Void
+    ) async throws -> Void
     /// Optional app diagnostics frozen at pin time.
     public var snapshot: ((ScreenQAPinContext) -> QASnapshot?)?
     /// Optional dictation in the editor.
@@ -223,9 +229,18 @@ public struct ScreenQAConfiguration {
     /// Sends the batch. A configured handoff's queue always goes with it, so a handoff chosen
     /// earlier for this draft completes even while a new one could not be offered.
     func submit(_ session: ScreenCommentSession, handoff choice: Bool? = nil) async {
+        let sender: ScreenCommentSession.Sender = { [weak session] record, screenshot, id, notes, review, progress in
+            guard let sendWithPhotos else {
+                try await send(record, screenshot, id, notes, review, progress)
+                return
+            }
+            guard let session else { throw ScreenCommentSessionError.draftUnavailable }
+            let photos = try session.attachedPhotos(for: record, owner: accountID)
+            try await sendWithPhotos(record, screenshot, id, notes, review, photos, progress)
+        }
         await session.submit(
             currentUserID: accountID, isAllowed: isAvailable, handoff: handoff?.allowsNewHandoffs == false ? nil : choice,
-            maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue, send: send)
+            maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue, send: sender)
     }
 }
 
