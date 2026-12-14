@@ -47,7 +47,64 @@ barrier is materially smaller and keeps its authority and bound visible, so no p
   `git diff --check` — pass.
 - Exact-checkout graph metadata records no gap for the workflow or focused test. Documentation and
   `.agent` records are excluded by design and were read directly.
+- Hosted `artifact-abi` passed at implementation candidate `6d6f41b0` in run 49409828597, with
+  the catalog entry appearing on attempt 2 before the unchanged downloader and byte verification.
 
 ## Independent review
 
-Pending fresh review.
+Fresh normal-risk review conditionally cleared the exact candidate after one substantive evidence
+gap. `AR-001` found that the fake `gh` did not validate the actual `--jq` predicate, so the test
+could not prove exact-name selection. The conditioned fix asserts the fully expanded exact fixture
+name and non-expired filter; it touches only the allowed test path, and the required 276 focused
+tests pass. The reviewer found no other issue, verified exact-head hosted CI and claim
+reconciliation, and agreed a diagram would not help this linear barrier.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "59042c7d6aefa053d82cd341eb7f1c780e05e9aa",
+  "reviewed": "6d6f41b022cc3fc839c3ffd03ef0de82ef6b05b3",
+  "covered": "7bf865ca9700a815d30c919fc6ef98f7189f1cc3",
+  "authorSession": "01a27687-e8a0-77e2-be4a-263b9114df7f",
+  "reviewerSession": "/root/morpheus_artifact_remediation/artifact_readback_review",
+  "risk": "normal",
+  "elapsedMinutes": 6.22805,
+  "timing": {
+    "source": "clock",
+    "durationMs": 373683,
+    "evidence": "Reviewer invocation observed from 2026-12-14T22:36:50.092Z to 2026-12-14T22:43:03.775Z."
+  },
+  "outcome": "complete",
+  "summary": "Fresh normal-risk review conditionally cleared the exact candidate after AR-001 identified that the fake gh did not prove the exact catalog predicate. The conditioned test-only fix asserts the expanded fixture name and non-expired filter, and all 276 required focused tests pass. No other issue was found; hosted CI and claim reconciliation were verified, and no diagram was needed.",
+  "contextRead": [
+    "AGENTS.md",
+    "docs/runbooks/independent-review.md",
+    "docs/runbooks/test-quality.md",
+    "docs/artifact-snapshots.md",
+    ".agent/decisions.md",
+    ".agent/worklog/2026-10-23-bound-artifact-snapshots.md",
+    ".agent/worklog/2026-12-14-stabilize-artifact-readback.md",
+    "hq/product/roadmap/MO-26-12-14-13.23.16-report-graph-bootstrap-failures.md",
+    "hq/product/roadmap/MO-26-12-14-13.50.43-stabilize-artifact-readback.md"
+  ],
+  "findings": [
+    {
+      "id": "AR-001",
+      "severity": "substantive",
+      "description": "The fake gh ignored the supplied --jq predicate, so the test could pass if the barrier accepted any non-expired run artifact and the exact-name downloader could fail again.",
+      "paths": [
+        "tests/artifact-workflows.test.ts"
+      ],
+      "disposition": "fixed",
+      "response": "Asserted that every recorded gh call carries the fully expanded exact fixture-name and non-expired predicate.",
+      "condition": {
+        "paths": [
+          "tests/artifact-workflows.test.ts"
+        ],
+        "evidence": "pnpm exec vitest run tests/artifact-workflows.test.ts tests/workflows.test.ts tests/ci-scope.test.ts"
+      },
+      "conditionMet": "Commit 7bf865ca touches only the conditioned test path and the required focused command passed 276/276 tests."
+    }
+  ]
+}
+```
