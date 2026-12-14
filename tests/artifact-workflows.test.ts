@@ -167,6 +167,7 @@ describe("bounded artifact integration", () => {
         const apiCalls = readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
         expect(apiCalls).toHaveLength(expectedCalls);
         expect(apiCalls.every(args => args.includes("repos/cpheinrich/morpheus/actions/runs/42/artifacts?per_page=100"))).toBe(true);
+        expect(apiCalls.every(args => args[args.indexOf("--jq") + 1] === '.artifacts[] | select(.name == "artifact-abi-fixture-42-1" and .expired == false) | .id')).toBe(true);
         const waits = readFileSync(sleeps, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
         expect(waits).toEqual(Array.from({ length: expectedSleeps }, () => ["5"]));
       }
