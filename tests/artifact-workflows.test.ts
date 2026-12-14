@@ -143,6 +143,35 @@ describe("bounded artifact integration", () => {
     expect(upload.if).toContain("steps.artifact_abi.outputs.admitted == 'true'");
     expect(job.steps.at(-1)?.run).toContain("abi_fixture.py verify");
   });
+  it("waits for exact ABI fixture catalog visibility and fails at the bounded attempt", () => {
+    const steps = read(".github/workflows/ci.yml").jobs["artifact-abi"]!.steps;
+    const uploadIndex = steps.findIndex(s => s.uses === uploadPin);
+    const barrierIndex = steps.findIndex(s => s.name === "Wait for uploaded ABI fixture to become catalog-visible");
+    const downloadIndex = steps.findIndex(s => s.uses?.startsWith("actions/download-artifact@"));
+    const barrier = steps[barrierIndex]!;
+    expect(barrierIndex).toBeGreaterThan(uploadIndex);
+    expect(downloadIndex).toBeGreaterThan(barrierIndex);
+    expect(barrier.env).toMatchObject({ GH_TOKEN: "${{ github.token }}", ARTIFACT_NAME: "artifact-abi-fixture-${{ github.run_id }}-${{ github.run_attempt }}" });
+    expect(barrier.run).toContain("for attempt in $(seq 1 12)");
+    expect(barrier.run).toContain(".expired == false");
+    const dir = mkdtempSync(join(tmpdir(), "artifact-catalog-"));
+    try {
+      const gh = join(dir, "gh"), sleep = join(dir, "sleep"), count = join(dir, "count"), calls = join(dir, "calls.jsonl"), sleeps = join(dir, "sleeps.jsonl");
+      writeFileSync(gh, `#!${process.execPath}\nconst fs=require('node:fs'),p=process.env.PROBE_COUNT,n=Number(fs.readFileSync(p,'utf8'))+1;fs.writeFileSync(p,String(n));fs.appendFileSync(process.env.PROBE_CALLS,JSON.stringify(process.argv.slice(2))+'\\n');if(n>=Number(process.env.VISIBLE_AFTER))process.stdout.write('123456\\n');\n`);
+      writeFileSync(sleep, `#!${process.execPath}\nrequire('node:fs').appendFileSync(process.env.PROBE_SLEEPS,JSON.stringify(process.argv.slice(2))+'\\n');\n`);
+      chmodSync(gh, 0o700); chmodSync(sleep, 0o700);
+      for (const [visibleAfter, expectedStatus, expectedCalls, expectedSleeps] of [[3, 0, 3, 2], [99, 1, 12, 11]] as const) {
+        writeFileSync(count, "0"); writeFileSync(calls, ""); writeFileSync(sleeps, "");
+        const result = spawnSync("/bin/bash", ["-c", barrier.run!], { env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PROBE_COUNT: count, PROBE_CALLS: calls, PROBE_SLEEPS: sleeps, VISIBLE_AFTER: String(visibleAfter), ARTIFACT_NAME: "artifact-abi-fixture-42-1", GITHUB_REPOSITORY: "cpheinrich/morpheus", GITHUB_RUN_ID: "42" }, encoding: "utf8" });
+        expect(result.status, result.stderr).toBe(expectedStatus);
+        const apiCalls = readFileSync(calls, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
+        expect(apiCalls).toHaveLength(expectedCalls);
+        expect(apiCalls.every(args => args.includes("repos/cpheinrich/morpheus/actions/runs/42/artifacts?per_page=100"))).toBe(true);
+        const waits = readFileSync(sleeps, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as string[]);
+        expect(waits).toEqual(Array.from({ length: expectedSleeps }, () => ["5"]));
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   it("attempts both Python boundaries and returns failure after any install, version or suite failure", () => {
     const script = read(".github/workflows/ci.yml").jobs["artifact-abi"]!.steps.find(s => s.name === "Test Python 3.9 and 3.14 compatibility")!.run!;
     const suites = ["test_stage.py", "test_ci_trace.py", "test_processing_environment.py", "test_abi_fixture.py"];
