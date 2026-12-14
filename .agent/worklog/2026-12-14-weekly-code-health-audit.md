@@ -82,6 +82,87 @@ Audited exact `origin/main` `59042c7d6aef` after merging it into the claimed iso
 
 ## Independent review
 
-Initial fresh review blocked on the omitted recurring artifact race and an incorrect baseline file
-count. The count is corrected and the race is ranked and isolated in draft #868; follow-up review
-of the corrected audit package is pending.
+Fresh normal-risk review initially blocked on one substantive omission, one minor count error, and one incidental hosted limitation. The audit now ranks the recurring artifact-catalog race and links reviewed draft #868, corrects the current baseline to 3,331 tracked paths, and records the transient Factory registry 404. The same reviewer verified the clean trunk merge and cleared exact commit 6723d0b7 in a 2.14-minute follow-up with no new findings.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "3231d8fb7c57a0100059132f26b9ca4132b4378b",
+  "reviewed": "d895bd958f44d340f89b5fd4f23b0ccabba2c97d",
+  "covered": "6723d0b781a1b8965896fdc0ebf8be2bdab888bb",
+  "authorSession": "01a2757f-03bd-7bc2-a829-5ed0a886bfef",
+  "reviewerSession": "/root/morpheus_audit_review",
+  "risk": "normal",
+  "elapsedMinutes": 7.345866666666667,
+  "timing": {
+    "source": "clock",
+    "durationMs": 440752,
+    "evidence": "Author clock measured reviewer turn from epoch 1797284483.869655 to 1797284924.621977."
+  },
+  "outcome": "complete",
+  "summary": "Fresh normal-risk review initially blocked on one substantive omission, one minor count error, and one incidental hosted limitation. The audit now ranks the recurring artifact-catalog race and links reviewed draft #868, corrects the current baseline to 3,331 tracked paths, and records the transient Factory registry 404. The same reviewer verified the clean trunk merge and cleared exact commit 6723d0b7 in a 2.14-minute follow-up with no new findings.",
+  "contextRead": [
+    "AGENTS.md",
+    "docs/runbooks/independent-review.md",
+    "docs/runbooks/simplification-audit.md",
+    "docs/runbooks/test-quality.md",
+    "hq/product/roadmap/MO-26-11-30-08.59.17-audit-code-health.md",
+    ".agent/worklog/2026-11-30-weekly-code-health-audit.md",
+    ".agent/worklog/2026-12-14-weekly-code-health-audit.md",
+    ".agent/worklog/2026-11-04-migrate-factory-host.md",
+    ".agent/worklog/2026-12-14-stabilize-artifact-readback.md",
+    "qa/audits/2026-11-30-technical-health.md",
+    "qa/audits/2026-12-14-technical-health.md"
+  ],
+  "findings": [
+    {
+      "id": "AUD-CI-REPEAT",
+      "severity": "substantive",
+      "description": "The audit said no bounded remediation existed even though artifact-abi had twice uploaded its fixture and then failed immediate download with Artifact not found.",
+      "paths": [
+        "qa/audits/2026-12-14-technical-health.md",
+        ".agent/worklog/2026-12-14-weekly-code-health-audit.md"
+      ],
+      "disposition": "fixed",
+      "response": "Ranked all three reproduced runs, linked governed reviewed draft #868, and recorded its bounded 12-attempt visibility barrier before the pinned official downloader."
+    },
+    {
+      "id": "AUD-COUNT",
+      "severity": "minor",
+      "description": "The initial audit reported 3,330 tracked paths for a baseline that contained 3,327.",
+      "paths": [
+        "qa/audits/2026-12-14-technical-health.md",
+        ".agent/worklog/2026-12-14-weekly-code-health-audit.md"
+      ],
+      "disposition": "fixed",
+      "response": "After cleanly merging current origin/main 59042c7d, recomputed the exact baseline with git ls-tree and corrected both records to 3,331 tracked paths."
+    },
+    {
+      "id": "AUD-FACTORY-NPM",
+      "severity": "incidental",
+      "description": "Audit-head Factory validation failed while npm briefly returned 404 for the newly published google-auth-library 11.4.1 tarball.",
+      "paths": [
+        ".agent/worklog/2026-12-14-weekly-code-health-audit.md"
+      ],
+      "disposition": "fixed",
+      "response": "Recorded the hosted limitation; registry metadata now resolves and subsequent exact-main and audit-head Factory jobs pass."
+    }
+  ],
+  "followUps": [
+    {
+      "reviewerSession": "/root/morpheus_audit_review",
+      "commit": "6723d0b781a1b8965896fdc0ebf8be2bdab888bb",
+      "base": "59042c7d6aefa053d82cd341eb7f1c780e05e9aa",
+      "scopeReason": "Trunk advanced after the initial blocked turn; the reviewer inspected the clean merge plus corrections for every initial finding and the linked remediation draft.",
+      "outcome": "cleared",
+      "elapsedMinutes": 2.1435,
+      "timing": {
+        "source": "clock",
+        "durationMs": 128610,
+        "evidence": "Author clock measured resumed reviewer turn from epoch 1797288504.940388 to 1797288633.550503."
+      },
+      "summary": "Cleared exact commit 6723d0b7 with no new findings. The reviewer verified the clean trunk merge, all three corrected findings, the current tracked-path count, and reviewed draft #868's passing artifact qualification."
+    }
+  ]
+}
+```
