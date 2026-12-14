@@ -160,6 +160,12 @@ public struct ScreenQAConfiguration {
     public var accessExplanation: String
     /// The transport: stores one comment as a report, idempotently on its stable id.
     public var send: ScreenCommentSession.Sender
+    /// Opt in to photo picking by supplying a sender that stores context photos beside the screenshot.
+    public var sendWithPhotos: PhotoSender?
+    public typealias PhotoSender = @MainActor (
+        ScreenCommentRecord, Data, String, String?, [String: Any]?, ScreenQAAttachedPhotos,
+        @escaping @MainActor (Double) -> Void
+    ) async throws -> Void
     /// Optional app diagnostics frozen at pin time.
     public var snapshot: ((ScreenQAPinContext) -> QASnapshot?)?
     /// Optional dictation in the editor.
@@ -225,7 +231,8 @@ public struct ScreenQAConfiguration {
     func submit(_ session: ScreenCommentSession, handoff choice: Bool? = nil) async {
         await session.submit(
             currentUserID: accountID, isAllowed: isAvailable, handoff: handoff?.allowsNewHandoffs == false ? nil : choice,
-            maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue, send: send)
+            maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue,
+            sendWithPhotos: sendWithPhotos, send: send)
     }
 }
 

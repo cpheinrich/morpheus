@@ -258,6 +258,7 @@ public struct ScreenCommentRecord: Codable, Identifiable {
     var sendStarted: Bool? = nil
     public var qa: ScreenCommentReviewState?
     public var snapshot: QASnapshot? = nil
+    var photoIDs: [UUID]? = nil
 
     /// An existing report only confirms a retry if it contains the text being sent. Older drafts
     /// may have lost the original send's acknowledgment before the app recorded it locally.
@@ -360,13 +361,14 @@ struct ScreenCommentManifest: Codable {
     let sessionID: String
     var records: [ScreenCommentRecord]
     var notes: String?
+    var batchPhotoIDs: [UUID]? = nil
     /// The batch handoff chosen at send time. Keep the original key for saved drafts.
     var handoffOption: Bool?
     /// The one unsaved pin, persisted before Save. Older builds ignore it; older drafts omit it.
     var pendingDraft: ScreenQAPendingDraft? = nil
 
     enum CodingKeys: String, CodingKey {
-        case sessionID, records, notes, pendingDraft
+        case sessionID, records, notes, pendingDraft, batchPhotoIDs
         case handoffOption = "factoryFeatureFlag"
     }
 }
@@ -428,6 +430,7 @@ public final class ScreenCommentSession: ObservableObject {
     /// The comment being sent right now, for its row's status.
     @Published public private(set) var sendingRecordID: String?
     @Published public private(set) var notes = ""
+    @Published var batchPhotoIDs: [UUID] = []
     static let notesLimit = 2_000
     /// The one unsaved pin and its editor text, persisted with the account's draft before Save.
     @Published public internal(set) var pendingDraft: ScreenQAPendingDraft?
@@ -545,6 +548,7 @@ public final class ScreenCommentSession: ObservableObject {
         reviewTasks = [:]
         reviewTaskTokens = [:]
         userID = uid
+        batchPhotoIDs = []
         handoffOption = nil
         notes = ""
         didQueueHandoff = false
@@ -570,8 +574,10 @@ public final class ScreenCommentSession: ObservableObject {
         records = saved.records
         handoffOption = saved.handoffOption
         notes = saved.notes ?? ""
+        batchPhotoIDs = saved.batchPhotoIDs ?? []
         pendingDraft = saved.pendingDraft
         pruneUnownedArtifacts(uid: uid)
+        pruneUnusedPhotos(uid: uid)
     }
 
     /// Whether a read failed only because the file, or a folder above it, does not exist.
@@ -771,22 +777,25 @@ public final class ScreenCommentSession: ObservableObject {
         reviewTaskTokens.removeValue(forKey: record.id)
         try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid))
         try? FileManager.default.removeItem(at: accessoryDirectoryURL(record.id, uid: uid))
+        pruneUnusedPhotos(uid: uid)
     }
 
     /// Commits the next batch's manifest first, then deletes the sent batch's screenshots, so an
     /// interruption never leaves a manifest pointing at deleted files. A failed write restores memory.
     private func commitBatchKeepingPendingDraft(_ pending: ScreenQAPendingDraft, uid: String) throws {
-        let previous = (sessionID, records, notes, handoffOption)
+        let previous = (sessionID, records, notes, handoffOption, batchPhotoIDs)
         let sent = records.filter { $0.id != pending.id }
         sessionID = UUID().uuidString
         records = []
         notes = ""
+        batchPhotoIDs = []
         handoffOption = nil
         do { try persist() } catch {
-            (sessionID, records, notes, handoffOption) = previous
+            (sessionID, records, notes, handoffOption, batchPhotoIDs) = previous
             throw error
         }
         for record in sent { try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid)) }
+        pruneUnusedPhotos(uid: uid)
     }
 
     public func discard() throws {
@@ -815,6 +824,7 @@ public final class ScreenCommentSession: ObservableObject {
         records = []
         handoffOption = nil
         notes = ""
+        batchPhotoIDs = []
         liveTargets = [:]
         if !keepsPending { sessionID = UUID().uuidString }
         detachUpload()
@@ -949,7 +959,8 @@ public final class ScreenCommentSession: ObservableObject {
     /// relaunch hands off without sending any report again. `queue` performs it.
     public func submit(
         currentUserID: String?, isAllowed: Bool, handoff: Bool? = nil, maximumHandoffMessageBytes: Int = .max,
-        queue: HandoffQueue? = nil, send: @escaping Sender
+        queue: HandoffQueue? = nil, sendWithPhotos: ScreenQAConfiguration.PhotoSender? = nil,
+        send: @escaping Sender
     ) async {
         guard !isUploading else { return }
         guard let uid = userID, currentUserID == uid else {
@@ -961,9 +972,8 @@ public final class ScreenCommentSession: ObservableObject {
             return
         }
         do {
-            try refuseOrphanedEdit()
-            try textLimits.validate(notes: notes, comments: records.filter { !$0.uploaded && $0.sendStarted != true }.map(\.message))
-            try prepareHandoff(handoff, maximumMessageBytes: maximumHandoffMessageBytes)
+            try prepareSubmission(
+                uid: uid, checksPhotos: sendWithPhotos != nil, handoff: handoff, maximumBytes: maximumHandoffMessageBytes)
         } catch {
             uploadError = error.localizedDescription
             return
@@ -978,7 +988,8 @@ public final class ScreenCommentSession: ObservableObject {
         let waitingSessionID = sessionID
         let waiter = UUID()
         activeWaiter = waiter
-        let task = uploadTask ?? startUpload(uid: uid, sessionID: sessionID, queue: queue, send: send)
+        let task = uploadTask ?? startUpload(
+            uid: uid, sessionID: sessionID, queue: queue, sendWithPhotos: sendWithPhotos, send: send)
         let outcome = await wait(for: task)
         // An account change hands the screen to the next account: this wait no longer owns it,
         // and must not end another submit's upload state. (A completed send clears its session,
@@ -996,6 +1007,13 @@ public final class ScreenCommentSession: ObservableObject {
         case .stalled:
             uploadError = ScreenCommentSessionError.uploadStalled(appName: appName).localizedDescription
         }
+    }
+
+    private func prepareSubmission(uid: String, checksPhotos: Bool, handoff: Bool?, maximumBytes: Int) throws {
+        try refuseOrphanedEdit()
+        try textLimits.validate(notes: notes, comments: records.filter { !$0.uploaded && $0.sendStarted != true }.map(\.message))
+        if checksPhotos, uploadTask == nil { try checkPendingPhotos(uid: uid) }
+        try prepareHandoff(handoff, maximumMessageBytes: maximumBytes)
     }
 
     private func prepareHandoff(_ choice: Bool?, maximumMessageBytes: Int) throws {
@@ -1016,7 +1034,8 @@ public final class ScreenCommentSession: ObservableObject {
     }
 
     private func startUpload(
-        uid: String, sessionID uploadSessionID: String, queue: HandoffQueue?, send: @escaping Sender
+        uid: String, sessionID uploadSessionID: String, queue: HandoffQueue?,
+        sendWithPhotos: ScreenQAConfiguration.PhotoSender?, send: @escaping Sender
     ) -> Task<Void, Error> {
         let token = UUID()
         let task = Task { @MainActor [weak self] in
@@ -1026,7 +1045,7 @@ public final class ScreenCommentSession: ObservableObject {
             }
             do {
                 try await self.uploadPending(
-                    uid: uid, sessionID: uploadSessionID, token: token, queue: queue, send: send)
+                    uid: uid, sessionID: uploadSessionID, token: token, queue: queue, sendWithPhotos: sendWithPhotos, send: send)
             } catch {
                 guard self.uploadToken == token else { throw error }
                 // A different message for this ID cannot be retried. Release a chosen handoff
@@ -1085,7 +1104,8 @@ public final class ScreenCommentSession: ObservableObject {
     }
 
     private func uploadPending(
-        uid: String, sessionID uploadSessionID: String, token: UUID, queue: HandoffQueue?, send: @escaping Sender
+        uid: String, sessionID uploadSessionID: String, token: UUID, queue: HandoffQueue?,
+        sendWithPhotos: ScreenQAConfiguration.PhotoSender?, send: @escaping Sender
     ) async throws {
         // UIKit's finite assertion, so locking the phone mid-send does not suspend it at once. Its
         // expiration handler ends it (exactly once, inside the handler, as UIKit requires to
@@ -1106,17 +1126,21 @@ public final class ScreenCommentSession: ObservableObject {
             guard let photo = try? Data(contentsOf: imageURL(for: record, uid: uid)) else {
                 throw ScreenCommentSessionError.noImage
             }
+            let photos = try sendWithPhotos.map { _ in try attachedPhotos(for: record, owner: uid) }
             try markSendStarted(at: index)
             sendingRecordID = record.id
             lastUploadActivity = Date()
-            try await send(
-                record, photo, uploadSessionID, batchNotes.isEmpty ? nil : batchNotes, qaReviewData(for: record)
-            ) { [weak self] fraction in
+            let progress: @MainActor (Double) -> Void = { [weak self] fraction in
                 guard let self, self.uploadToken == token else { return }
                 self.lastUploadActivity = Date()
-                self.uploadProgress = max(
-                    self.uploadProgress,
-                    completedCount + 0.9 * min(1, max(0, fraction)))
+                self.uploadProgress = max(self.uploadProgress, completedCount + 0.9 * min(1, max(0, fraction)))
+            }
+            let notes = batchNotes.isEmpty ? nil : batchNotes
+            let review = qaReviewData(for: record)
+            if let sendWithPhotos, let photos {
+                try await sendWithPhotos(record, photo, uploadSessionID, notes, review, photos, progress)
+            } else {
+                try await send(record, photo, uploadSessionID, notes, review, progress)
             }
             guard try markUploaded(record, token: token, completedCount: completedCount)
             else { return }
@@ -1225,7 +1249,8 @@ public final class ScreenCommentSession: ObservableObject {
         )
         let data = try JSONEncoder().encode(
             ScreenCommentManifest(
-                sessionID: sessionID, records: records, notes: notes.isEmpty ? nil : notes, handoffOption: handoffOption,
+                sessionID: sessionID, records: records, notes: notes.isEmpty ? nil : notes,
+                batchPhotoIDs: batchPhotoIDs.isEmpty ? nil : batchPhotoIDs, handoffOption: handoffOption,
                 pendingDraft: pendingDraft
             ))
         var values = URLResourceValues()

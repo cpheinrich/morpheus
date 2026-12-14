@@ -86,6 +86,7 @@ public struct ScreenQAPendingDraft: Codable, Equatable, Identifiable {
     public let capturedAt: Date
     public internal(set) var message: String
     var snapshot: QASnapshot?
+    var photoIDs: [UUID]? = nil
     /// Accessory operations started and not yet committed or cancelled. Save waits for them.
     public internal(set) var pendingOperations: [String] = []
     /// Accessory operations whose text is already in `message`, persisted in the same write.
@@ -106,7 +107,7 @@ public struct ScreenQAPendingDraft: Codable, Equatable, Identifiable {
         lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.message.utf8.elementsEqual(rhs.message.utf8)
             && lhs.pendingOperations == rhs.pendingOperations
             && lhs.appliedOperations == rhs.appliedOperations && lhs.cancelledOperations == rhs.cancelledOperations
-            && lhs.capturedAt == rhs.capturedAt
+            && lhs.capturedAt == rhs.capturedAt && lhs.photoIDs == rhs.photoIDs
     }
 }
 
@@ -230,7 +231,7 @@ extension ScreenCommentSession {
         else { throw ScreenCommentSessionError.draftUnavailable }
         pendingDraft = ScreenQAPendingDraft(
             id: record.id, metadata: record.metadata, capturedAt: record.capturedAt,
-            message: record.message, snapshot: nil, editsSavedComment: true)
+            message: record.message, snapshot: nil, photoIDs: record.photoIDs, editsSavedComment: true)
         do { try persist() } catch {
             pendingDraft = nil
             throw error
@@ -274,7 +275,7 @@ extension ScreenCommentSession {
         let record = ScreenCommentRecord(
             id: draft.id, kindRaw: recordKind, message: message, metadata: draft.metadata,
             capturedAt: draft.capturedAt, uploaded: false,
-            qa: reviewer == nil ? nil : ScreenCommentReviewState(), snapshot: draft.snapshot)
+            qa: reviewer == nil ? nil : ScreenCommentReviewState(), snapshot: draft.snapshot, photoIDs: draft.photoIDs)
         records.append(record)
         pendingDraft = nil
         do { try persist() } catch {
@@ -289,6 +290,8 @@ extension ScreenCommentSession {
     private func saveEdit(_ draft: ScreenQAPendingDraft, reviewAllowed: Bool) throws {
         guard let index = records.firstIndex(where: { $0.id == draft.id }), canEdit(records[index])
         else { throw ScreenCommentSessionError.draftUnavailable }
+        let original = records[index]
+        records[index].photoIDs = draft.photoIDs
         pendingDraft = nil
         do {
             if records[index].message.utf8.elementsEqual(draft.message.utf8) {
@@ -297,9 +300,11 @@ extension ScreenCommentSession {
                 try updateMessage(for: draft.id, message: draft.message, reviewAllowed: reviewAllowed)
             }
         } catch {
+            records[index] = original
             pendingDraft = draft
             throw error
         }
+        if let uid = userID { removeUnusedPhotos(original.photoIDs ?? [], uid: uid) }
     }
 
     /// Discard: removes the pending pin, its screenshot and accessory files.
@@ -316,6 +321,7 @@ extension ScreenCommentSession {
             try? FileManager.default.removeItem(at: pendingImageURL(draft.id, uid: uid))
         }
         removeAccessoryFiles(of: draft.id, uid: uid)
+        removeUnusedPhotos(draft.photoIDs ?? [], uid: uid)
     }
 
     /// After the editor closes without Save or Discard: drops only an edit equal to its saved
@@ -323,7 +329,7 @@ extension ScreenCommentSession {
     func dropPendingDraftIfUnchanged() throws {
         guard let draft = pendingDraft, draft.editsSavedComment == true, draft.pendingOperations.isEmpty,
             draft.appliedOperations.isEmpty, let saved = records.first(where: { $0.id == draft.id }),
-            saved.message.utf8.elementsEqual(draft.message.utf8)
+            saved.message.utf8.elementsEqual(draft.message.utf8), saved.photoIDs == draft.photoIDs
         else { return }
         try discardPendingDraft()
     }
@@ -443,7 +449,7 @@ extension ScreenCommentSession {
 
     /// Rejects a callback for another account, batch or a disposed draft.
     @discardableResult
-    private func requireCurrent(_ scope: ScreenQADraftScope) throws -> ScreenQAPendingDraft {
+    func requireCurrent(_ scope: ScreenQADraftScope) throws -> ScreenQAPendingDraft {
         guard userID == scope.ownerID else { throw ScreenCommentSessionError.wrongAccount }
         // Locked storage is temporary, not a disposal: the host keeps its ledger and retries.
         guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
@@ -455,7 +461,7 @@ extension ScreenCommentSession {
         return draft
     }
 
-    private func write(_ draft: ScreenQAPendingDraft, restoring previous: ScreenQAPendingDraft) throws {
+    func write(_ draft: ScreenQAPendingDraft, restoring previous: ScreenQAPendingDraft) throws {
         pendingDraft = draft
         do { try persist() } catch {
             pendingDraft = previous

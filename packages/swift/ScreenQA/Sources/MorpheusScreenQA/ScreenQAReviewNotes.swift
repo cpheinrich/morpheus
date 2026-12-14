@@ -11,6 +11,7 @@ public struct ScreenQAReviewNotes: View {
     private let dictation: ScreenQAConfiguration.Dictation?
     @Binding private var isDictating: Bool
     @FocusState private var isFocused: Bool
+    private var photos: (ScreenQAPhotoAccess, Binding<Bool>)?
 
     /// The dictation accessory sets `isDictating` so the host can defer submission.
     public init(
@@ -28,6 +29,18 @@ public struct ScreenQAReviewNotes: View {
         self._isDictating = isDictating
     }
 
+    func withPhotos(_ access: ScreenQAPhotoAccess?, importing: Binding<Bool>) -> Self {
+        var copy = self
+        copy.photos = access.map { ($0, importing) }
+        return copy
+    }
+
+    @ViewBuilder private var dictationControl: some View {
+        if isEditable, let dictation {
+            dictation($draft, $isDictating) { isFocused = false }
+        }
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(LocalizedStringKey(title)).font(.headline)
@@ -37,8 +50,13 @@ public struct ScreenQAReviewNotes: View {
                     .focused($isFocused)
                     .accessibilityLabel(Text(LocalizedStringKey(title)))
                     .accessibilityIdentifier(accessibilityIdentifier)
-                if isEditable, let dictation {
-                    dictation($draft, $isDictating) { isFocused = false }
+                if let (access, importing) = photos {
+                    ScreenQAPhotoField(
+                        access: access, editable: isEditable, pickerDisabled: isDictating, importing: importing
+                    ) { dictationControl }
+                    .id(access.scope)
+                } else {
+                    dictationControl
                 }
             }
             .padding(10)
