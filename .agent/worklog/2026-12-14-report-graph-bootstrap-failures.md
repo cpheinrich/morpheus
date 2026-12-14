@@ -27,10 +27,17 @@ fallback, with no graph completeness claim. Context MCP successfully searched th
 ## Validation
 
 - Frozen-lockfile install passed.
-- Twelve focused codebase-memory tests passed; four initial regressions fail on original source.
+- Fifteen focused codebase-memory tests passed; four initial regressions fail on original source,
+  and three pagination regressions fail on the first candidate.
 - Typecheck, lint, compile, PM index and git diff --check passed.
-- Complexity passed: 24 touched functions, 56 total in three measured files, no finding.
-- Full pnpm test and a live independent stdio MCP bootstrap smoke are running; results follow.
+- Complexity passed: 32 touched functions, 63 total in three measured files, no finding.
+- Full pnpm test passed: 169 files, 4,944 tests, before the pagination correction below.
+- Live independent stdio MCP stayed callable before/after bootstrap, but the first smoke exposed
+  false missing-index reporting: upstream caps list_projects at 100 despite a requested 50,000.
+  This device has 258 indexes. The synthetic repo was outside page one. The fix follows has_more
+  with the returned row count; three added regressions fail before it. An empty continuing page
+  and later-page failure are reported without claiming the index is absent.
+- Live smoke is being repeated against the pagination correction; final focused/typecheck/lint/compile/index checks passed.
 
 ## Independent review
 

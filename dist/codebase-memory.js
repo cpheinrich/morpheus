@@ -114,21 +114,39 @@ async function watchSettings(runner, invocation, cwd, issues) {
         issues.push("background index watching is not enabled");
     return { autoIndex, autoWatch };
 }
+/** The upstream limit is capped; a missing first-page row is not an absent index. */
+async function findCheckoutProject(runner, invocation, cwd, issues) {
+    const canonicalRoot = await realpath(cwd).catch(() => cwd);
+    let offset = 0;
+    while (true) {
+        const result = await invoke(runner, invocation, ["cli", "--json", "list_projects", "--limit", "100", "--offset", String(offset)], cwd);
+        const failure = commandFailure(result);
+        if (failure) {
+            issues.push(`list_projects failed: ${failure}`);
+            return undefined;
+        }
+        const page = structured(result.stdout);
+        if (!Array.isArray(page?.projects)) {
+            issues.push("list_projects returned an unreadable response");
+            return undefined;
+        }
+        const project = page.projects.find(candidate => candidate.root_path === canonicalRoot);
+        if (project)
+            return project;
+        if (!page.has_more) {
+            issues.push("this exact checkout has no codebase-memory index");
+            return undefined;
+        }
+        if (page.projects.length === 0) {
+            issues.push("list_projects returned an empty page with more results pending");
+            return undefined;
+        }
+        offset += page.projects.length;
+    }
+}
 /** This exact checkout's index and whether it is at the current HEAD (null when that cannot be verified). */
 async function checkoutIndex(runner, invocation, cwd, codebaseIssues) {
-    const canonicalRoot = await realpath(cwd).catch(() => cwd);
-    const projectsResult = await invoke(runner, invocation, ["cli", "--json", "list_projects", "--limit", "50000"], cwd);
-    const projects = projectsResult.code === 0
-        ? structured(projectsResult.stdout)?.projects ?? []
-        : [];
-    const project = projects.find((candidate) => candidate.root_path === canonicalRoot);
-    const lookupFailure = commandFailure(projectsResult);
-    if (lookupFailure)
-        codebaseIssues.push(`list_projects failed: ${lookupFailure}`);
-    else if (!structured(projectsResult.stdout))
-        codebaseIssues.push("list_projects returned an unreadable response");
-    else if (!project)
-        codebaseIssues.push("this exact checkout has no codebase-memory index");
+    const project = await findCheckoutProject(runner, invocation, cwd, codebaseIssues);
     let projectFresh = null;
     if (project) {
         const [statusResult, headResult] = await Promise.all([

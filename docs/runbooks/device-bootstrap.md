@@ -38,6 +38,7 @@ configured, checkout repair skips device activation and leaves enabled maintenan
 It prints progress before each stage and retains command failures, including MCP errors returned
 through a successful CLI transport. Resolve the named command error, rerun
 `morpheus codebase-memory install`, then `morpheus codebase-memory install --check`.
+Project discovery follows every returned page until the exact checkout is found or the listing ends.
 A failed project-list lookup is reported as a lookup failure rather than an absent index. A worktree needs its own exact-checkout index even when the main
 clone is already indexed.
 

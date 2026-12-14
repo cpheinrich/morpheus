@@ -1554,7 +1554,8 @@ sibling worktree, is not operational evidence.
    or a supported client configuration is absent, then enables any missing `auto_index` or
    `auto_watch` setting;
 4. creates a full index for the exact real path of the current checkout; and
-5. verifies a ready project at that path whose recorded Git SHA equals `HEAD`, with at least one
+5. follows project-list pagination to verify a ready project at that path whose recorded Git SHA
+   equals `HEAD`, with at least one
    supported local agent client configured.
 
 Bootstrap announces each stage before execution and retains failed-command diagnostics, including

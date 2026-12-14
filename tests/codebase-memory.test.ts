@@ -317,4 +317,44 @@ describe("codebase-memory operational mode", () => {
     expect(result.stdout).toBe("");
   });
 
+  it("finds an exact index beyond a clamped first page without reinstalling", async () => {
+    const calls: string[] = [];
+    const state: FakeState = { nativeAvailable: true, autoIndex: true, autoWatch: true,
+      indexed: true, indexedHead: "abc123" };
+    const base = fakeRunner(root, state, calls);
+    const offsets: string[] = [];
+    const runner: CodebaseMemoryCommandRunner = async (command, args, cwd) => {
+      if (args.includes("list_projects")) {
+        const offset = args.includes("--offset") ? args[args.indexOf("--offset") + 1] : "0";
+        offsets.push(offset ?? "missing");
+        if (offset === "0") return ok(envelope({ projects: Array.from({ length: 100 }, (_, n) =>
+          ({ name: `other-${n}`, root_path: `/other/${n}` })), has_more: true, returned: 100, limit: 100 }));
+        expect(offset).toBe("100");
+      }
+      return base(command, args, cwd);
+    };
+    const result = await installCodebaseMemory(root, { home, runner });
+    expect(result.status.projectFresh).toBe(true);
+    expect(result.changed).toBe(false);
+    expect(offsets).toEqual(["0", "100"]);
+    expect(calls.some(call => call.includes("install -y") || call.includes("index_repository"))).toBe(false);
+  });
+
+  it.each(["failure", "empty"])("does not report an absent index after a %s next page", async mode => {
+    const state: FakeState = { nativeAvailable: true, autoIndex: true, autoWatch: true,
+      indexed: true, indexedHead: "abc123" };
+    const base = fakeRunner(root, state, []);
+    const runner: CodebaseMemoryCommandRunner = async (command, args, cwd) => {
+      if (!args.includes("list_projects")) return base(command, args, cwd);
+      const offset = args.includes("--offset") ? args[args.indexOf("--offset") + 1] : "0";
+      if (offset === "0") return ok(envelope({ projects: [{ name: "other", root_path: "/other" }], has_more: true }));
+      expect(offset).toBe("1");
+      return mode === "failure" ? failed("page unavailable") : ok(envelope({ projects: [], has_more: true }));
+    };
+    const status = await codebaseMemoryStatus(root, { home, runner });
+    expect(status.ready).toBe(false);
+    expect(status.issues).toContain(mode === "failure" ? "list_projects failed: page unavailable" : "list_projects returned an empty page with more results pending");
+    expect(status.issues).not.toContain("this exact checkout has no codebase-memory index");
+  });
+
 });
