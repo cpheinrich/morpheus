@@ -17,7 +17,7 @@ export async function install(root: string, check: boolean): Promise<number> {
     return status.ready ? 0 : 1;
   }
 
-  const result = await installCodebaseMemory(root);
+  const result = await installCodebaseMemory(root, { onProgress: message => console.log(message) });
   console.log(formatCodebaseMemoryStatus(result.status, result.installerWarning));
   if (result.status.ready) {
     console.log(
@@ -27,7 +27,7 @@ export async function install(root: string, check: boolean): Promise<number> {
     );
     return 0;
   }
-  console.log("\nCould not reach operational mode. Resolve the findings above, then run --check.");
+  console.log("\nCould not reach operational mode. Resolve the command diagnostics above, rerun `morpheus codebase-memory install`, then run --check.");
   if (result.status.morpheusFresh === false) {
     console.log("Run `morpheus self update`; it does not touch active source work.");
   }
