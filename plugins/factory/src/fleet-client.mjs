@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { deleteApp, initializeApp } from "firebase/app";
-import { getAuth, signInWithEmailAndPassword, signOut } from "firebase/auth";
+import { getAuth, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { doc, getFirestore, onSnapshot, terminate } from "firebase/firestore";
 
 // The supervisor also enforces its last confirmed lease on a separate timer.
@@ -34,8 +34,9 @@ async function boundedRequest(ms, request) {
   } finally { signal.removeEventListener("abort", onTimeout); }
 }
 
-async function requestFleet(endpoint, user, op, body, signal) {
+async function requestFleet(endpoint, user, op, body, signal, beforeSend) {
   const token = await user.getIdToken();
+  if (beforeSend) await beforeSend();
   signal.throwIfAborted();
   const response = await fetch(endpoint, {
     method: "POST", redirect: "error", signal,
@@ -49,7 +50,7 @@ async function requestFleet(endpoint, user, op, body, signal) {
     throw Object.assign(new Error(`Factory authority request rejected (${response.status}).`), { retryable: false });
   }
   const value = await response.json().catch(() => null);
-  throw Object.assign(new Error(value?.error ?? "Factory service rejected the operation"), { retryable });
+  throw Object.assign(new Error(value?.error ?? "Factory service rejected the operation"), { retryable, status: response.status });
 }
 
 export async function readFleetConfig(path) {
@@ -58,10 +59,18 @@ export async function readFleetConfig(path) {
     const stat = await file.stat();
     if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) || stat.size > 65536)
       throw new Error("Factory credentials require a private owner-only configuration file");
-    return JSON.parse(await file.readFile("utf8"));
+    const contents = await file.readFile("utf8");
+    try { return JSON.parse(contents); }
+    catch { throw new Error("Factory credentials require a valid JSON configuration file"); }
   } finally {
     await file.close();
   }
+}
+
+export async function sendFleetPasswordReset(firebase, email, send = sendPasswordResetEmail) {
+  const app = initializeApp(firebase, randomUUID());
+  try { await send(getAuth(app), email); }
+  finally { await deleteApp(app); }
 }
 
 export async function connectFleet(config, signIn = signInWithEmailAndPassword) {
@@ -79,8 +88,9 @@ export async function connectFleet(config, signIn = signInWithEmailAndPassword) 
     throw error;
   }
   return {
-    call: (op, body) => boundedRequest(requestTimeout(op),
-      signal => requestFleet(endpoint, user, op, body, signal)),
+    uid: user.uid,
+    call: (op, body, beforeSend) => boundedRequest(requestTimeout(op),
+      signal => requestFleet(endpoint, user, op, body, signal, beforeSend)),
     listen(wake, error) { return onSnapshot(doc(db, "factorySignals", user.uid), wake, error); },
     async close() {
       try {
@@ -92,21 +102,22 @@ export async function connectFleet(config, signIn = signInWithEmailAndPassword) 
 }
 
 // The service resolves a repeated message ID to the same task transactionally.
-export async function submitFleetTask(client, body) {
-  try { return await client.call("submit", body); }
+export async function submitFleetTask(client, body, operation = "submit") {
+  try { return await client.call(operation, body); }
   catch (error) {
     if (error?.retryable !== true) throw error;
   }
-  try { return await client.call("submit", body); }
+  try { return await client.call(operation, body); }
   catch (error) {
     if (error?.retryable !== true) throw error;
     throw new Error(`Factory submission acknowledgement is uncertain. Retry the same message ID: ${body.messageId}.`, { cause: error });
   }
 }
 
-export function waitForFleetTask(client, body, seconds = 25) {
+export function waitForFleetTask(client, body, seconds = 25, { retryTransient = false, signal } = {}) {
   let stop;
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     let busy = false;
     let latest;
     const read = async () => {
@@ -115,17 +126,22 @@ export function waitForFleetTask(client, body, seconds = 25) {
       try {
         latest = await client.call("get", body);
         if (!["TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"].includes(latest.task.state)) resolve(latest);
-      } catch (error) { reject(error); }
+      } catch (error) {
+        if (!retryTransient || error?.retryable !== true) reject(error);
+      }
       finally { busy = false; }
     };
     const unsubscribe = client.listen(read, () => {});
     const interval = setInterval(read, 5000);
     const deadline = setTimeout(() => resolve(latest ?? { pending: true }), seconds * 1000);
-    void read();
+    const abort = () => reject(signal.reason);
+    signal?.addEventListener("abort", abort, { once: true });
     stop = () => {
-      unsubscribe();
       clearInterval(interval);
       clearTimeout(deadline);
+      signal?.removeEventListener("abort", abort);
+      unsubscribe();
     };
+    void read();
   }).finally(() => stop?.());
 }

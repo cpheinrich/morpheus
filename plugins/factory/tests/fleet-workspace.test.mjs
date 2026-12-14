@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import childProcess, { execFileSync, spawn } from "node:child_process";
 import { once, EventEmitter } from "node:events";
 import { PassThrough, Readable } from "node:stream";
@@ -20,6 +20,9 @@ import { authorizeFleetProjects } from "../scripts/fleet-mcp.mjs";
 import { projectRun, dispatchFleet } from "../scripts/fleet-delegate.mjs";
 import { checkoutWorkspace } from "../src/fleet-workspace-checkout.mjs";
 import { fetchStudioRevision, fetchWorkspaceRevision } from "../src/fleet-source.mjs";
+import { managerProfile, managerProject } from "../src/fleet-manager-triage.mjs";
+import { inspectionProfile } from "../src/fleet-inspection.mjs";
+import { implementationProfile, managerRepairEnrollment, repairSource, reviewProfile, validRepairEnrollment } from "../src/fleet-manager-repair.mjs";
 import { observeFactory } from "../src/host/reporting/factory.mjs";
 
 const git = (cwd, ...args) => execFileSync("/usr/bin/git", ["-C", cwd, ...args], {
@@ -27,7 +30,7 @@ const git = (cwd, ...args) => execFileSync("/usr/bin/git", ["-C", cwd, ...args],
 }).trim();
 const executorScript = fileURLToPath(new URL("../scripts/fleet-executor.mjs", import.meta.url));
 
-async function fixture(t) {
+async function fixture(t, { contextManifest = false, repairProtection = false } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "factory-workspace-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const mirrors = {}, revisions = {}, repositories = [];
@@ -44,6 +47,7 @@ async function fixture(t) {
     if (project === "app") {
       await mkdir(join(upstream, ".morpheus"));
       await writeFile(join(upstream, ".morpheus", "credentials.json"), pointer);
+      if (contextManifest) await writeFile(join(upstream, "morpheus.json"), "{}");
     }
     git(upstream, "add", "."); git(upstream, "commit", "-qm", "Published");
     revisions[project] = git(upstream, "rev-parse", "HEAD");
@@ -79,7 +83,8 @@ import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, relative } from 'node:path';
 const config=${JSON.stringify(configPath)}, wrapper=${JSON.stringify(join(companion, "bin", "credentials"))};
-const protectedPath = path => [config, wrapper, ${JSON.stringify(join(companion, ".git"))}].some(file => { const rel=relative(path,file); return rel==='' || (!rel.startsWith('..') && !rel.startsWith('/')); });
+const protectedPath = path => [config, wrapper, ${JSON.stringify(join(operator, "cbm"))}, ${JSON.stringify(join(companion, ".git"))},
+  ...${JSON.stringify(repairProtection ? [join(bin, "claude"), mirrors.app, join(mirrors.app, "config"), join(mirrors.app, "objects")] : [])}].some(file => { const rel=relative(path,file); return rel==='' || (!rel.startsWith('..') && !rel.startsWith('/')); });
 const { stat, access }=fs;
 fs.stat=async(path,...args)=>{const info=await stat(path,...args);if(typeof path==='string'&&protectedPath(path)){info.uid=0;info.mode &= ~0o022; if(path===config)info.mode=(info.mode&~0o777)|0o640;}return info;};
 fs.access=async(path,mode)=>{if(mode===2&&path===wrapper&&process.env.WRAPPER_WRITABLE==='1')return;if(mode===2&&typeof path==='string'&&protectedPath(path))throw Object.assign(new Error('fixture denied'),{code:'EACCES'});return access(path,mode);};
@@ -138,7 +143,9 @@ async function service(t, f, objects = {}, inProcess = false) {
   const config = { projects: { app: project, library: project }, workspaces: { related: f.policy },
     users: { controller: { role: "controller", projects: ["app", "library"] }, worker: { role: "worker", hostId: "host", slotId: "slot" } } };
   db.docs.set("factorySlots/slot", { hostId: "host", capacity: 1, available: true, observedAt: 100 });
-  const handler = createFleetApi({ db, config, objects, verifyToken: async uid => ({ uid }), clock: () => now, log: () => {} });
+  const createHandler = () => createFleetApi({ db, config, objects, verifyToken: async uid => ({ uid }),
+    clock: () => typeof now === "function" ? now() : now, log: () => {} });
+  let handler = createHandler();
   let server;
   if (!inProcess) {
     server = createServer(handler);
@@ -157,7 +164,7 @@ async function service(t, f, objects = {}, inProcess = false) {
     const response = await fetch(`http://127.0.0.1:${server.address().port}/v1`, { method: "POST", headers, body });
     return { status: response.status, value: await response.json() };
   }
-  return { db, call, config, setTime(value) { now = value; } };
+  return { db, call, config, setTime(value) { now = value; }, restart() { handler = createHandler(); } };
 }
 
 function privateInputStore(deniedOnce = true) {
@@ -181,6 +188,466 @@ function privateInputStore(deniedOnce = true) {
     return file.bytes;
   } };
 }
+
+const repairDigest = value => createHash("sha256").update(value).digest("hex");
+
+async function repairService(t) {
+  const objects = privateInputStore(false);
+  const api = await service(t, { config: { model: "gpt-6.1-sol" } }, objects, true);
+  const project = "repair-fixture";
+  const approval = { target: {
+    repo: "example/application", ownerId: 42, pr: 17, base: "main", baseSha: "a".repeat(40),
+    headRef: "fix/widget", head: "b".repeat(40),
+  }, allowedPaths: ["src/widget.txt"] };
+  const scheduled = { runId: "12345678901", scheduledAt: "2026-12-03T01:02:03Z", ...approval };
+  const worker = (slotId, repairProfile) => ({ role: "worker", hostId: slotId + "-host", slotId, repairProfile });
+  Object.assign(api.config.users, {
+    "repair-controller": { role: "controller", projects: [project] },
+    implementer: worker("implementation-slot", implementationProfile), reviewer: worker("review-slot", reviewProfile),
+  });
+  const enrollment = managerRepairEnrollment.parse({ controllerUid: "repair-controller", approval,
+    implementation: { workerUid: "implementer", provider: "codex" }, review: { workerUid: "reviewer", provider: "codex" } });
+  const repairProject = api.config.projects[project] = { ...api.config.projects.app, workspace: undefined,
+    workspaceKey: "repair-fixture", workspaceLease: "task", eligibleSlots: ["implementation-slot", "review-slot"], managerRepair: enrollment };
+  const request = (profile = implementationProfile, brief = scheduled) => {
+    const text = JSON.stringify(profile === implementationProfile ? { profile, request: brief } : { profile, candidate: brief });
+    return { rootId: project, project, revision: approval.target.head, text, messageId: repairDigest(text), profile };
+  };
+  const submit = (body = request(), uid = "repair-controller") => api.call("submit_manager_repair", body, uid);
+  const heartbeat = (uid, repairProfile) => api.call("heartbeat",
+    { available: true, capacity: 1, privateInputs: true, repairProfile }, uid);
+  return { ...api, objects, project, approval, scheduled, repairProject, request, submit, heartbeat };
+}
+
+test("repair enrollment pins the scoped controller, role profiles and exact canonical request", async t => {
+  const f = await repairService(t);
+  assert.equal(validRepairEnrollment(f.config, f.project, f.repairProject), true);
+  const { managerRepair } = f.repairProject;
+  assert.equal(managerRepairEnrollment.safeParse({ ...managerRepair, approval: f.scheduled }).success, false);
+  for (const change of [
+    config => { config.users.reviewer.repairProfile = implementationProfile; },
+    config => { config.users.reviewer.slotId = config.users.implementer.slotId; },
+    config => { config.projects.app.eligibleSlots = ["implementation-slot"]; },
+    config => { config.users["repair-controller"].projects.push("app"); },
+    config => { config.projects[f.project].inspectionController = "repair-controller"; },
+  ]) {
+    const config = structuredClone(f.config);
+    change(config);
+    assert.equal(validRepairEnrollment(config, f.project, config.projects[f.project]), false);
+  }
+  const request = f.request();
+  assert.equal((await f.submit()).status, 403, "operator config alone cannot activate legacy workers");
+  assert.equal((await f.heartbeat("worker", implementationProfile)).status, 403);
+  assert.equal((await f.heartbeat("implementer", implementationProfile)).status, 200);
+  assert.equal((await f.submit(request, "controller")).status, 403);
+  assert.equal((await f.submit({ ...request, rootId: "another" })).status, 403);
+  assert.equal((await f.submit({ ...request, revision: f.approval.target.baseSha })).status, 403);
+  assert.equal((await f.submit({ ...request, profile: reviewProfile })).status, 403);
+  assert.equal((await f.submit({ ...request, messageId: "arbitrary" })).status, 403);
+  const nonCanonical = request.text + " ";
+  assert.equal((await f.submit({ ...request, text: nonCanonical, messageId: repairDigest(nonCanonical) })).status, 403);
+  for (const change of [
+    approval => { approval.runId = "012345678901"; },
+    approval => { approval.scheduledAt = "2026-12-03T01:02:03+00:00"; },
+    approval => { approval.target.repo = "another/application"; },
+    approval => { approval.target.ownerId = 43; },
+    approval => { approval.target.pr = 18; },
+    approval => { approval.target.base = "release"; },
+    approval => { approval.target.baseSha = approval.target.head; },
+    approval => { approval.target.headRef = "fix/another"; },
+    approval => { approval.target.head = approval.target.baseSha; },
+    approval => { approval.allowedPaths.push("src/another.txt"); },
+  ]) {
+    const brief = JSON.parse(request.text);
+    change(brief.request);
+    const text = JSON.stringify(brief);
+    assert.equal((await f.submit({ ...request, text, messageId: repairDigest(text) })).status, 403, text);
+  }
+  for (const op of ["submit", "submit_manager_triage", "upload_input"]) {
+    const body = { ...request, name: "repair.patch", type: "application/octet-stream", bytes: "AA==" };
+    assert.equal((await f.call(op, body, "repair-controller")).status, 403, op);
+  }
+  assert.equal(f.objects.files.size, 0);
+  const submitted = await f.submit();
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.value));
+  const { task } = submitted.value;
+  assert.deepEqual(task.eligibleSlots, ["implementation-slot"]);
+  assert.equal(task.workspaceKey, `task-${task.id}`);
+  assert.equal(task.source.baseSha, f.approval.target.baseSha);
+  assert.equal(task.source.revision, f.approval.target.head);
+  assert.deepEqual(task.source.allowedPaths, f.approval.allowedPaths);
+  assert.equal(task.source.runId, f.scheduled.runId);
+  assert.equal(task.source.scheduledAt, f.scheduled.scheduledAt);
+  assert.equal((await f.heartbeat("implementer")).status, 200);
+  f.restart();
+  assert.deepEqual((await f.submit()).value, { task, replay: true });
+  for (const changed of [{ runId: "12345678902" }, { scheduledAt: "2026-12-03T01:02:04Z" }]) {
+    const result = await f.submit(f.request(implementationProfile, { ...f.scheduled, ...changed }));
+    assert.equal(result.status, 409);
+  }
+  const changedApproval = { ...f.approval, allowedPaths: ["src/other.txt"] };
+  f.repairProject.managerRepair = { ...managerRepair, approval: changedApproval };
+  assert.equal((await f.submit(f.request(implementationProfile, { ...f.scheduled, ...changedApproval }))).status, 409);
+  f.repairProject.managerRepair = managerRepair;
+  assert.equal([...f.db.docs.keys()].filter(key => key.startsWith("factorySubmissions/")).length, 1);
+  assert.deepEqual([...f.db.docs.keys()].filter(key => key.startsWith("factoryTasks/")), [`factoryTasks/${task.id}`]);
+  assert.equal(f.objects.files.size, 0);
+  const claim = { taskId: task.id, attemptId: randomUUID(), repairProfile: implementationProfile };
+  assert.deepEqual((await f.call("claim", claim, "implementer")).value, { reason: "not-preferred" });
+  assert.deepEqual((await f.call("claim", claim, "worker")).value, { reason: "unknown-task" });
+  assert.deepEqual((await f.call("claim", { ...claim, repairProfile: undefined }, "implementer")).value, { reason: "unknown-task" });
+  await f.heartbeat("implementer", implementationProfile);
+  const enrollment = f.repairProject.managerRepair;
+  delete f.repairProject.managerRepair;
+  assert.deepEqual((await f.call("claim", claim, "implementer")).value, { reason: "unknown-task" });
+  f.repairProject.managerRepair = enrollment;
+  f.config.users.implementer.hostId = "changed-host";
+  assert.equal((await f.submit()).status, 409, "same message cannot select a different worker identity");
+});
+
+async function settleRepairFixture(f, task, role, profile, patch, name) {
+  const attemptId = randomUUID();
+  const scope = { taskId: task.id, attemptId };
+  const claim = await f.call("claim", { ...scope, privateInputs: true, repairProfile: profile }, role);
+  assert.equal(claim.value.attempt?.id, attemptId, JSON.stringify(claim.value));
+  const type = profile === reviewProfile ? "application/json" : "application/octet-stream";
+  const upload = await f.call("upload", { ...scope, name, type, bytes: patch.toString("base64") }, role);
+  assert.equal(upload.status, 200);
+  const admissionId = randomUUID(), sessionId = randomUUID();
+  const finish = { ...scope, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId,
+    invocation: { launch: "session", admissionId, sessionId, profile }, result: { summary: "fixture", artifacts: [name] } };
+  return { scope, finish, artifact: upload.value };
+}
+
+async function reviewServiceFixture(t) {
+  const f = await repairService(t);
+  const patch = Buffer.from([0, 255, 2, 10]);
+  await f.heartbeat("implementer", implementationProfile);
+  await f.heartbeat("reviewer", reviewProfile);
+  const { task } = (await f.submit()).value;
+  const impl = await settleRepairFixture(f, task, "implementer", implementationProfile, patch, "repair.patch");
+  const { admissionId, sessionId } = impl.finish.invocation;
+  const { hostId, slotId } = f.config.users.implementer;
+  const candidate = { request: f.scheduled, tree: "c".repeat(40), head: "d".repeat(40), implementation: {
+    rootId: f.project, taskId: task.id, contextId: task.contextId, attemptId: impl.scope.attemptId,
+    admissionId, sessionId, hostId, slotId, artifact: {
+      name: impl.artifact.name, objectName: impl.artifact.objectName, type: impl.artifact.type,
+      size: impl.artifact.size, generation: impl.artifact.generation, sha256: impl.artifact.sha256,
+    },
+  } };
+  const review = f.request(reviewProfile, candidate);
+  return { f, task, patch, impl, candidate, review, admissionId, sessionId };
+}
+
+test("review stages only the authenticated implementation's verified patch and requires an independent settlement", async t => {
+  const { f, task, patch, impl, candidate, review, admissionId, sessionId } = await reviewServiceFixture(t);
+  assert.equal((await f.submit(review)).status, 403, "working implementation cannot feed review");
+  assert.equal((await f.call("finish", { ...impl.finish, invocation: { ...impl.finish.invocation, profile: undefined } }, "implementer")).status, 400);
+  assert.equal((await f.call("finish", impl.finish, "reviewer")).status, 404);
+  assert.deepEqual((await f.call("finish", impl.finish, "implementer")).value, { settled: true });
+  const receiptPath = `factoryReceipts/${task.id}`;
+  const receipt = f.db.docs.get(receiptPath);
+  assert.equal(receipt.profile, implementationProfile);
+  for (const change of [{ terminationVerified: false }, { profile: undefined }, { source: { ...receipt.source, revision: "e".repeat(40) } }]) {
+    f.db.docs.set(receiptPath, { ...receipt, ...change });
+    assert.equal((await f.submit(review)).status, 403);
+  }
+  f.db.docs.set(receiptPath, receipt);
+  const wrongTask = { ...candidate, implementation: { ...candidate.implementation, taskId: randomUUID() } };
+  assert.deepEqual(await f.submit(f.request(reviewProfile, wrongTask)),
+    { status: 403, value: { error: "Review requires the admitted Manager repair implementation" } });
+  for (const change of [{ runId: "12345678902" }, { scheduledAt: "2026-12-03T01:02:04Z" }]) {
+    const wrongRun = { ...candidate, request: { ...candidate.request, ...change } };
+    assert.equal((await f.submit(f.request(reviewProfile, wrongRun))).status, 403);
+  }
+  for (const change of [{ contextId: "e".repeat(64) }, { sessionId: randomUUID() },
+    { artifact: { ...candidate.implementation.artifact, generation: "18" } }]) {
+    const changed = { ...candidate, implementation: { ...candidate.implementation, ...change } };
+    assert.equal((await f.submit(f.request(reviewProfile, changed))).status, 403);
+  }
+  assert.equal(f.objects.files.size, 1, "refused reviews cannot stage an input");
+  const realPut = f.objects.put;
+  f.objects.put = async () => { throw new Error("synthetic sealing interruption"); };
+  assert.equal((await f.submit(review)).status, 500);
+  f.objects.put = realPut;
+  f.restart();
+  const changedReview = f.request(reviewProfile, { ...candidate, tree: "e".repeat(40) });
+  assert.equal((await f.submit(changedReview)).status, 409);
+  assert.equal(f.objects.files.size, 1);
+  assert.deepEqual([...f.db.docs.keys()].filter(key => key.startsWith("factoryTasks/")), [`factoryTasks/${task.id}`]);
+  const submitted = await f.submit(review);
+  assert.equal(submitted.status, 200, JSON.stringify(submitted.value));
+  const reviewTask = submitted.value.task;
+  const [sealed] = reviewTask.inputs;
+  assert.equal(reviewTask.brief.text, review.text);
+  assert.deepEqual(reviewTask.eligibleSlots, ["review-slot"]);
+  assert.equal(sealed.objectName, `factory-inputs/${task.contextId}/${f.project}/${review.messageId}/repair.patch`);
+  assert.equal(sealed.sha256, repairDigest(patch));
+  assert.deepEqual((await f.submit(review)).value, { task: reviewTask, replay: true });
+  assert.equal((await f.submit(changedReview)).status, 409);
+  assert.equal(f.objects.files.size, 2);
+  const original = f.objects.files.get(impl.artifact.objectName);
+  original.info.generation = "18";
+  assert.equal((await f.submit(review)).status, 403, "original artifact generation is part of the review identity");
+  original.info.generation = impl.artifact.generation;
+  original.bytes = Buffer.from([0, 255, 3, 10]);
+  assert.equal((await f.submit(review)).status, 403, "metadata alone cannot attest bytes");
+  original.bytes = patch;
+  const sealedObject = f.objects.files.get(sealed.objectName);
+  sealedObject.info.generation = "18";
+  assert.equal((await f.submit(review)).status, 409, "a replay cannot select a replacement sealed generation");
+  sealedObject.info.generation = sealed.generation;
+  const clear = Buffer.from(JSON.stringify({ version: 1, verdict: "clear", candidateSha256: review.messageId }));
+  const runner = await settleRepairFixture(f, reviewTask, "reviewer", reviewProfile, clear, "review.json");
+  assert.equal((await f.call("upload", { ...runner.scope, name: "review.json", type: "application/json", bytes: "e30=" }, "reviewer")).status, 400);
+  const input = { ...runner.scope, name: "repair.patch" };
+  assert.equal((await f.call("input", input, "implementer")).status, 404);
+  assert.deepEqual((await f.call("input", input, "reviewer")).value, { input: sealed, bytes: patch.toString("base64") });
+  assert.equal((await f.call("finish", { ...runner.finish, invocation: { ...runner.finish.invocation, sessionId: sessionId.toUpperCase() } }, "reviewer")).status, 400);
+  assert.equal((await f.call("finish", { ...runner.finish, outcome: "TASK_STATE_FAILED",
+    invocation: { ...runner.finish.invocation, sessionId } }, "reviewer")).status, 400);
+  assert.equal((await f.call("finish", { ...runner.finish, admissionId, invocation: { ...runner.finish.invocation, admissionId } }, "reviewer")).status, 400);
+  assert.deepEqual((await f.call("finish", runner.finish, "reviewer")).value, { settled: true });
+  assert.equal(f.db.docs.get(`factoryReceipts/${reviewTask.id}`).profile, reviewProfile);
+});
+
+async function workingReview(t) {
+  const { f, impl, review } = await reviewServiceFixture(t);
+  assert.deepEqual(await f.call("finish", impl.finish, "implementer"), { status: 200, value: { settled: true } });
+  const submitted = await f.submit(review);
+  assert.equal(submitted.status, 200);
+  const task = submitted.value.task;
+  const scope = { taskId: task.id, attemptId: randomUUID() };
+  const claim = await f.call("claim", { ...scope, privateInputs: true, repairProfile: reviewProfile }, "reviewer");
+  assert.equal(claim.status, 200);
+  const attempt = claim.value.attempt;
+  assert.equal(attempt.id, scope.attemptId);
+  const name = "review.json", admissionId = randomUUID();
+  const upload = { ...scope, name, type: "application/json", bytes: Buffer.from(JSON.stringify({
+    version: 1, verdict: "clear", candidateSha256: review.messageId,
+  })).toString("base64") };
+  const finish = { ...scope, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId,
+    invocation: { launch: "session", admissionId, sessionId: randomUUID(), profile: reviewProfile },
+    result: { summary: "fixture clear", artifacts: [name] } };
+  const call = (op, body) => f.call(op, body, "reviewer");
+  const read = async () => (await f.call("get", { rootId: f.project, taskId: task.id }, "repair-controller")).value;
+  const ownership = () => ({ slot: f.db.docs.get(`factorySlots/${attempt.slotId}`).attemptId,
+    workspace: f.db.docs.get(`factoryWorkspaces/${task.workspaceKey}`) });
+  const held = { slot: attempt.id, workspace: scope };
+  return { f, attempt, upload, finish, call, read, ownership, held };
+}
+
+test("review upload and settlement refuse expired authority at their own checks", async t => {
+  const { f, attempt, upload, finish, call, read, ownership, held } = await workingReview(t);
+  const before = [...f.objects.files.keys()];
+  let reads = 0;
+  f.setTime(() => ++reads === 1 ? attempt.leaseUntil - 1 : attempt.leaseUntil);
+  assert.deepEqual(await call("upload", upload), { status: 409, value: { error: "Factory review attempt cannot publish artifacts" } });
+  assert.deepEqual([...f.objects.files.keys()], before);
+  f.setTime(attempt.leaseUntil - 1);
+  const staged = await call("upload", upload);
+  assert.equal(staged.status, 200);
+  assert.deepEqual([...f.objects.files.keys()], [...before, staged.value.objectName]);
+  f.setTime(attempt.leaseUntil);
+  assert.deepEqual(await call("finish", finish), { status: 200, value: { settled: false } });
+  const observed = await read();
+  assert.equal(observed.task.state, "TASK_STATE_WORKING");
+  assert.deepEqual(observed.task.attempt, attempt);
+  assert.equal(observed.task.result, undefined);
+  assert.equal(observed.receipt, undefined);
+  assert.deepEqual(ownership(), held);
+  assert.deepEqual(await f.call("download", { rootId: f.project, taskId: finish.taskId, name: upload.name }, "repair-controller"),
+    { status: 404, value: { error: "Unknown Factory artifact" } });
+});
+
+test("canceled review cannot upload or publish clear and retains ownership until cleanup", async t => {
+  const { f, attempt, upload, finish, call, read, ownership, held } = await workingReview(t);
+  const staged = await call("upload", upload);
+  assert.equal(staged.status, 200);
+  const cancel = await f.call("cancel", { rootId: f.project, taskId: finish.taskId }, "repair-controller");
+  assert.equal(cancel.status, 200);
+  const files = [...f.objects.files.keys()];
+  const originalPut = f.objects.put;
+  f.objects.put = () => assert.fail("Canceled upload reached storage");
+  assert.deepEqual(await call("upload", upload), { status: 409, value: { error: "Factory attempt cannot publish artifacts" } });
+  f.objects.put = originalPut;
+  const incomplete = { taskId: finish.taskId, attemptId: finish.attemptId, outcome: "TASK_STATE_FAILED", result: null, cleanupVerified: false };
+  assert.deepEqual(await call("finish", incomplete), { status: 200, value: { settled: false } });
+  const pending = await read();
+  assert.equal(pending.task.state, "TASK_STATE_UNSPECIFIED");
+  assert.deepEqual(pending.task.attempt, attempt);
+  assert.equal(pending.task.result, undefined);
+  assert.equal(pending.receipt, undefined);
+  assert.deepEqual(ownership(), held);
+  assert.deepEqual(await call("finish", finish), { status: 200, value: { settled: true } });
+  const terminal = await read();
+  assert.equal(terminal.task.state, "TASK_STATE_CANCELED");
+  assert.equal(terminal.task.attempt, null);
+  assert.equal(terminal.task.result, null);
+  assert.equal(terminal.receipt.state, "TASK_STATE_CANCELED");
+  assert.equal(terminal.receipt.terminationVerified, true);
+  assert.deepEqual(ownership(), { slot: null, workspace: undefined });
+  assert.deepEqual([...f.objects.files.keys()], files);
+  assert.deepEqual(await f.call("download", { rootId: f.project, taskId: finish.taskId, name: upload.name }, "repair-controller"),
+    { status: 404, value: { error: "Unknown Factory artifact" } });
+});
+
+test("ordinary tasks cannot manufacture a repair receipt", async t => {
+  const api = await service(t, { config: { model: "gpt-6.1-sol" } }, privateInputStore(false), true);
+  api.config.projects.app.workspace = undefined;
+  const request = { project: "app", revision: "b".repeat(40), text: "ordinary", messageId: "ordinary" };
+  assert.equal((await api.call("submit_manager_repair", { ...request, profile: implementationProfile })).status, 403);
+  const { task } = (await api.call("submit", request)).value;
+  const worker = await settleRepairFixture(api, task, "worker", undefined, Buffer.from("ordinary"), "repair.patch");
+  assert.equal((await api.call("finish", { ...worker.finish, invocation: { ...worker.finish.invocation, profile: implementationProfile } }, "worker")).status, 400);
+  assert.deepEqual((await api.call("finish", worker.finish, "worker")).value, { settled: true });
+  assert.equal(api.db.docs.get(`factoryReceipts/${task.id}`).profile, undefined);
+});
+
+test("scoped controllers can use their own projects and cannot read or cancel another owner's task", async t => {
+  const f = await fixture(t), api = await service(t, f);
+  for (const [uid, project] of [["app-owner", "app"], ["library-owner", "library"]]) {
+    api.config.users[uid] = { role: "controller", projects: [project] };
+    api.config.projects[project] = { ...api.config.projects[project], workspace: undefined, workspaceKey: project };
+  }
+  const submit = project => ({ project, revision: f.revisions[project], provider: "codex", text: "fixture", messageId: "same-message" });
+  for (const [uid, project, outside] of [["app-owner", "app", "library"], ["library-owner", "library", "app"]]) {
+    const allowed = await api.call("readiness", { project, provider: "codex" }, uid);
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.value.project, project);
+    assert.equal((await api.call("readiness", { project: outside, provider: "codex" }, uid)).status, 403);
+    assert.equal((await api.call("submit", submit(outside), uid)).status, 403);
+  }
+  const first = await api.call("submit", submit("app"), "app-owner");
+  const second = await api.call("submit", submit("library"), "library-owner");
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.notEqual(first.value.task.contextId, second.value.task.contextId);
+  const input = { taskId: first.value.task.id };
+  assert.equal((await api.call("get", input, "library-owner")).status, 404);
+  assert.equal((await api.call("cancel", input, "library-owner")).status, 404);
+  assert.equal((await api.call("get", { ...input, rootId: "another-root" }, "app-owner")).status, 404);
+  assert.equal((await api.call("get", input, "app-owner")).value.task.state, "TASK_STATE_SUBMITTED");
+});
+
+test("inspection admits only its dedicated controller and slot and settles only a scout text result", async t => {
+  const f = await fixture(t), api = await service(t, f, {}, true);
+  const project = "app-inspection";
+  api.config.projects[project] = { ...api.config.projects.app, workspace: undefined,
+    workspaceKey: project, eligibleSlots: ["inspect-slot"], inspectionController: "inspector" };
+  api.config.users.inspector = { role: "controller", projects: [project] };
+  api.config.users.runner = { role: "worker", hostId: "inspect-host", slotId: "inspect-slot" };
+  api.config.users.controller.projects.push(project);
+  api.db.docs.set("factorySlots/inspect-slot", { hostId: "inspect-host", capacity: 1, available: true, observedAt: 100 });
+  const request = { project, provider: "codex", revision: f.revisions.app, messageId: "fixture-inspection", text: "fixture" };
+  assert.equal((await api.call("submit", request)).status, 403);
+  assert.equal((await api.call("submit", { ...request, provider: "claude" }, "inspector")).status, 403);
+  api.config.users.inspector.projects.push("app");
+  assert.equal((await api.call("submit", request, "inspector")).status, 403);
+  api.config.users.inspector.projects.pop();
+  api.config.projects.app.eligibleSlots = ["inspect-slot"];
+  assert.equal((await api.call("submit", request, "inspector")).status, 403);
+  api.config.projects.app.eligibleSlots = ["slot"];
+  const submitted = await api.call("submit", request, "inspector");
+  assert.equal(submitted.status, 200);
+  assert.deepEqual(submitted.value.task.source, { project, revision: f.revisions.app, checkout: "git", profile: inspectionProfile });
+  const taskId = submitted.value.task.id;
+  const attemptId = randomUUID();
+  const attempt = { taskId, attemptId };
+  assert.equal((await api.call("claim", attempt, "runner")).value.attempt.id, attemptId);
+  assert.equal((await api.call("upload", { ...attempt, name: "fixture.txt", type: "text/plain", bytes: "Zml4dHVyZQ==" }, "runner")).status, 403);
+  const admissionId = randomUUID();
+  const invocation = { launch: "session", admissionId, sessionId: randomUUID() };
+  const finish = { ...attempt, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId,
+    result: { summary: "fixture graph result" } };
+  assert.equal((await api.call("finish", { ...finish, invocation }, "runner")).status, 400);
+  const completed = await api.call("finish", { ...finish, invocation: { ...invocation, profile: inspectionProfile } }, "runner");
+  assert.deepEqual(completed.value, { settled: true });
+  const snapshot = await api.call("get", { taskId }, "inspector");
+  assert.equal(snapshot.value.task.result.summary, "fixture graph result");
+  assert.equal(snapshot.value.receipt.profile, inspectionProfile);
+});
+
+for (const legacy of [true, false]) test(`Manager controller replays and settles the ${legacy ? "legacy" : "enrolled"} packet`, async t => {
+  const f = await fixture(t), objects = privateInputStore(false), api = await service(t, f, objects, true);
+  const projectId = legacy ? managerProject : "example-manager";
+  const repo = legacy ? "cpheinrich/morpheus" : "example/morpheus";
+  const enrollment = { project: projectId, repo, ownerId: 101, base: "main" };
+  const operation = legacy ? "submit" : "submit_manager_triage";
+  const project = { ...api.config.projects.app, workspace: undefined, workspaceKey: "manager-lock", eligibleSlots: ["manager-slot"] };
+  api.config.projects[projectId] = project;
+  api.config.users.manager = { role: "controller", projects: [projectId] };
+  api.config.users.runner = { role: "worker", hostId: "manager-host", slotId: "manager-slot" };
+  api.config.claudeSelection = { provider: "claude", gateway: "fixture-claude", model: "claude-sonnet-4-6" };
+  const brief = { repo, project: projectId, ownerId: 101, pr: 17, head: f.revisions.app, base: "main", route: "triage" };
+  const text = JSON.stringify(brief);
+  const hash = value => createHash("sha256").update(value).digest("hex");
+  const request = { project: projectId, rootId: projectId, provider: "claude", speed: "standard",
+    revision: f.revisions.app, messageId: hash(text), text,
+    display: { title: "Triage Morpheus PR #17", summary: "Classify the selected draft.", pullRequests: [17] } };
+  if (!legacy) {
+    assert.equal((await api.call(operation, request, "manager")).status, 403, "missing protected project configuration");
+    project.managerTriage = { ...enrollment, controllerUid: "manager" };
+    api.config.users.other = { role: "controller", projects: [projectId] };
+    assert.equal((await api.call(operation, request, "other")).status, 403);
+    api.config.users.manager.projects.push("app");
+    assert.equal((await api.call(operation, request, "manager")).status, 403, "controller has an additional grant");
+    api.config.users.manager.projects.pop();
+    assert.equal((await api.call("submit", request, "manager")).status, 403, "ordinary submission cannot use this enrollment");
+    for (const fields of [{ repo: "another/morpheus" }, { project: "app" }, { ownerId: 102 },
+      { head: f.revisions.library }, { base: "release" }, { pr: 18 }, { unrelated: true }]) {
+      const altered = JSON.stringify({ ...brief, ...fields });
+      assert.equal((await api.call(operation, { ...request, text: altered, messageId: hash(altered) }, "manager")).status, 403);
+    }
+    for (const fields of [{ rootId: "wrong-root" }, { speed: "fast" }, { messageId: "wrong-message" }])
+      assert.equal((await api.call(operation, { ...request, ...fields }, "manager")).status, 403);
+  }
+  assert.equal((await api.call(operation, request)).status, 403);
+  assert.equal((await api.call(operation, { ...request, display: undefined }, "manager")).status, 403);
+  api.config.projects.app = { ...api.config.projects.app, eligibleSlots: ["manager-slot"] };
+  assert.equal((await api.call(operation, request, "manager")).status, 403);
+  api.config.projects.app.eligibleSlots = ["slot"];
+  const submitted = await api.call(operation, request, "manager");
+  assert.equal(submitted.status, 200);
+  const { task } = submitted.value;
+  assert.deepEqual(submitted.value, { task, replay: false });
+  assert.deepEqual(task.source, { project: projectId, revision: f.revisions.app, checkout: "git",
+    ...(legacy ? {} : { profile: managerProfile, repo, ownerId: 101, base: "main", pr: 17 }) });
+  assert.deepEqual(task.brief, { text: request.text, messageId: request.messageId, role: "ROLE_USER", createdAt: 100 });
+  assert.deepEqual(task.display, request.display);
+  assert.deepEqual((await api.call(operation, request, "manager")).value, { task, replay: true });
+  const { id: taskId } = task;
+  const scope = { rootId: projectId, taskId };
+  const attempt = { taskId, attemptId: randomUUID() };
+  const invocation = { launch: "session", admissionId: randomUUID(), sessionId: randomUUID(), profile: managerProfile };
+  const { hostId, slotId } = api.config.users.runner;
+  // Synthetic observation from the already enrolled slot. The service still owns claims and settlement.
+  api.db.docs.set(`factorySlots/${slotId}`, { hostId, available: true, capacity: 1, observedAt: 100,
+    quota: { provider: "claude", observedAt: 100, status: "available", models: { "claude-sonnet-4-6": { status: "available" } } } });
+  const row = api.db.docs.get(`factoryTasks/${taskId}`);
+  row.state = "TASK_STATE_WORKING";
+  row.attempt = { id: attempt.attemptId, hostId, slotId, leaseUntil: 10000 };
+  const pending = await api.call("get", scope, "manager");
+  assert.equal(pending.value.task.state, "TASK_STATE_WORKING");
+  assert.equal(pending.value.receipt, undefined);
+  api.db.docs.set(`factoryWorkspaces/${project.workspaceKey}`, { taskId, attemptId: attempt.attemptId, hostId, slotId });
+  api.db.docs.get(`factorySlots/${slotId}`).attemptId = attempt.attemptId;
+  const file = { name: "decision.json", type: "application/json", bytes: "e30=" };
+  const artifact = await api.call("upload", { ...attempt, ...file }, "runner");
+  assert.equal(artifact.status, 200);
+  const finish = { ...attempt, outcome: "TASK_STATE_COMPLETED", cleanupVerified: true, admissionId: invocation.admissionId,
+    result: { summary: "fixture decision", artifacts: [file.name] } };
+  assert.equal((await api.call("finish", { ...finish, invocation: { ...invocation, profile: undefined } }, "runner")).status, 400);
+  assert.equal((await api.call("finish", { ...finish, invocation, result: { summary: "fixture without artifact" } }, "runner")).status, 400);
+  assert.deepEqual(await api.call("finish", { ...finish, invocation }, "runner"), { status: 200, value: { settled: true } });
+  const terminal = (await api.call("get", scope, "manager")).value;
+  assert.deepEqual(terminal.receipt, { ...invocation, ...attempt, hostId, slotId, source: task.source, selection: task.selection,
+    state: "TASK_STATE_COMPLETED", terminationVerified: true });
+  assert.deepEqual(terminal.task.result.artifacts, [artifact.value]);
+  assert.deepEqual(await api.call("download", { ...scope, name: file.name }, "manager"),
+    { status: 200, value: { artifact: artifact.value, bytes: file.bytes } });
+  assert.equal((await api.call("download", { ...scope, name: file.name })).status, 404);
+});
 
 test("private inputs are immutable, bound to admission, and readable only by the current worker", async t => {
   const f = await fixture(t), objects = privateInputStore(), api = await service(t, f, objects, true);
@@ -778,21 +1245,279 @@ exec /usr/bin/git "$@"
   assert.deepEqual(await readdir(join(f.state, "unattended", ambiguous)), []);
 });
 
-async function exchange(f, job, protectedConfig = true, environment = {}) {
+async function exchangeOutput(f, job, protectedConfig = true, environment = {}, afterSend) {
   const child = spawn(process.execPath, [...(protectedConfig ? ["--import", f.preload] : []), executorScript, f.configPath, "app"], {
     env: { ...process.env, PATH: `${f.bin}:${process.env.PATH}`, FACTORY_HOME: f.state, FIXTURE_GATEWAY_KEY: "synthetic-key", ...environment }, stdio: ["pipe", "pipe", "inherit"],
   });
   child.stdin.write(JSON.stringify(job) + "\n");
   let stdout = ""; child.stdout.on("data", chunk => { stdout += chunk; });
-  assert.equal((await once(child, "close"))[0], 0);
-  return JSON.parse(stdout).outcome;
+  const finished = once(child, "close");
+  try { await afterSend?.(child); }
+  catch (error) { child.stdin.end(); await finished; throw error; }
+  assert.equal((await finished)[0], 0);
+  return stdout.trim().split("\n").map(line => JSON.parse(line));
 }
+
+const exchange = async (...args) => (await exchangeOutput(...args)).at(-1).outcome;
+
+async function emptyRepairFixture(t) {
+  const f = await fixture(t, { repairProtection: true });
+  const mirror = f.mirrors.app, repo = "example/application";
+  const target = { repo, ownerId: 42, pr: 17, base: "main",
+    baseSha: f.policy.repositories[0].comparisonRevision, headRef: "fix/widget", head: f.revisions.app };
+  git(mirror, "fetch", "--unshallow", "origin");
+  git(mirror, "remote", "set-url", "origin", `https://github.com/${repo}.git`);
+  const claudeBinary = join(f.bin, "claude");
+  await writeFile(claudeBinary, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const worker = { uid: "implementer", hostId: "host", slotId: "implementation-slot" };
+  const approval = { target, allowedPaths: ["source.txt"] };
+  const enrollment = { worker, project: "app", provider: "claude", profile: implementationProfile, sourceMirror: mirror, approval };
+  const request = { runId: "42", scheduledAt: "2026-12-03T06:17:29Z", ...approval };
+  const gateway = { ...f.config.gateway, provider: "claude" }, model = "claude-sonnet-4-6";
+  const { fleetWorkspace, ...config } = f.config;
+  await writeFile(f.configPath, JSON.stringify({ ...config, sandbox: "read-only", fleetClaude: { gateway, model },
+    fleetManagerRepair: { claudeBinary, enrollment } }));
+  const admissionId = randomUUID(), attemptId = randomUUID(), sessionId = randomUUID();
+  const source = repairSource("app", implementationProfile, approval, request);
+  const text = JSON.stringify({ profile: implementationProfile, request });
+  const repairTask = { source, selection: { provider: "claude", gateway: gateway.name, model }, repairWorker: worker,
+    brief: { text, role: "ROLE_USER", messageId: repairDigest(text) } };
+  const task = { ...repairTask, id: randomUUID(), attempt: { id: attemptId } };
+  const checkout = { mirror, attemptId, comparisonRef: "refs/remotes/origin/main", comparisonRevision: target.baseSha };
+  assert.deepEqual(await exchange(f, { op: "prepare", source, checkout, task: repairTask }), { prepared: true });
+  const cwd = join(f.cwd, attemptId);
+  const dir = join(f.state, "unattended", admissionId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "admission.json"), JSON.stringify({ admissionId, sessionId: null,
+    binding: { cwd, profile: implementationProfile, gateway, fleet: { taskId: task.id, attemptId, source, repairTask } } }));
+  await writeFile(join(dir, "process.json"), JSON.stringify({ runId: admissionId, state: "exited", cleanupVerified: true, exitCode: 0 }));
+  const events = [
+    { type: "system", subtype: "init", session_id: sessionId, tools: [], mcp_servers: [] },
+    { type: "result", subtype: "success", is_error: false, session_id: sessionId, num_turns: 1,
+      result: JSON.stringify({ pr: target.pr, head: target.head, patch: "" }) },
+  ];
+  await writeFile(join(dir, "events.jsonl"), events.map(event => JSON.stringify(event)).join("\n"));
+  return { f, gateway, enrollment, task, cwd, admissionId, sessionId };
+}
+
+test("the supervisor reports an empty Manager patch without publishing artifacts or changing the head",
+  { skip: process.platform !== "darwin" || process.getuid() === 0 }, async t => {
+    const { f, gateway, enrollment, task, cwd, admissionId, sessionId } = await emptyRepairFixture(t);
+    const { spawn: transport } = childProcess;
+    t.mock.method(childProcess, "spawn", (command, args) => {
+      assert.equal(command, "/usr/bin/sudo");
+      assert.deepEqual(args.slice(-3), [executorScript, f.configPath, "app"]);
+      return transport(process.execPath, ["--import", f.preload, ...args.slice(-3)], {
+        env: { ...process.env, FACTORY_HOME: f.state }, stdio: ["pipe", "pipe", "inherit"],
+      });
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    const calls = [];
+    const executor = createStudioExecutor({ account: "fixture", node: process.execPath, script: executorScript,
+      workerConfig: f.configPath, project: "app", sourceMirror: enrollment.sourceMirror,
+      claudeGatewayBaseUrl: gateway.baseUrl, fleetManagerRepair: enrollment }, async (...args) => { calls.push(args); });
+    assert.equal(await executor.qualifyRepair(enrollment.worker.uid), implementationProfile);
+    const result = await executor.recover(admissionId, task, { signal: new AbortController().signal, canPublish: () => true });
+    assert.deepEqual(result, { admissionId, sessionId, terminationVerified: true,
+      invocation: { launch: "session", admissionId, sessionId, profile: implementationProfile },
+      result: { outcome: "failed", summary: "Manager repair found no supported repair." } });
+    assert.deepEqual(calls, []);
+    assert.equal(git(cwd, "rev-parse", "HEAD"), task.source.revision);
+    assert.equal(git(cwd, "status", "--porcelain"), "");
+  });
 
 function invocation(f, source, attemptId, extra = {}) {
   return { task: { source, selection: { provider: "codex", gateway: "fixture", model: f.config.model } },
     binding: { taskId: randomUUID(), attemptId, workspace: source.workspace }, checkout: { attemptId },
     gatewayBaseUrl: f.config.gateway.baseUrl, admissionId: randomUUID(), prompt: "Synthetic qualification", ...extra };
 }
+
+test("the enrolled executor only republishes a recovery decision under its current protected binding", async t => {
+  const f = await fixture(t);
+  const mirror = f.mirrors.app;
+  const repository = "example/morpheus";
+  git(mirror, "fetch", "--unshallow", "origin");
+  git(mirror, "remote", "set-url", "origin", `https://github.com/${repository}.git`);
+  const binary = join(dirname(f.configPath), "cbm");
+  await writeFile(binary, "unused fixture executable", { mode: 0o700 });
+  const enrollment = { project: "app", repo: repository, ownerId: 101, base: "main", sourceMirror: mirror };
+  const config = { ...f.config, sandbox: "read-only", fleetClaude: {
+    gateway: { ...f.config.gateway, provider: "claude" }, model: "claude-sonnet-4-6",
+  }, fleetManagerTriage: { claudeBinary: binary, enrollment } };
+  delete config.fleetWorkspace;
+  const setEnrollment = async current => writeFile(f.configPath, JSON.stringify({ ...config,
+    fleetManagerTriage: current && { claudeBinary: binary, enrollment: current } }));
+  await setEnrollment(enrollment);
+
+  const source = { project: "app", repo: repository, ownerId: 101, base: "main", pr: 17, revision: f.revisions.app, checkout: "git", profile: managerProfile };
+  const attemptId = randomUUID(), admissionId = randomUUID(), sessionId = randomUUID();
+  const checkout = { ...f.policy.repositories[0], mirror, attemptId };
+  assert.deepEqual(await exchange(f, { op: "prepare", source, checkout }), { prepared: true });
+  const binding = { taskId: randomUUID(), attemptId };
+  const dir = join(f.state, "unattended", admissionId);
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "admission.json"), JSON.stringify({ admissionId, sessionId: null,
+    binding: { profile: managerProfile, managerPr: source.pr, gateway: { provider: "claude" }, fleet: { ...binding, source } } }));
+  await writeFile(join(dir, "process.json"), JSON.stringify({ runId: admissionId, state: "exited", cleanupVerified: true, exitCode: 0 }));
+  const decision = { version: 1, pr: source.pr, head: source.revision, action: "wait",
+    summary: "Insufficient evidence to classify.", reasoning: "The exact diff does not establish the acceptance criteria." };
+  const events = pr => [
+    { type: "system", subtype: "init", session_id: sessionId, tools: [], mcp_servers: [] },
+    { type: "result", subtype: "success", session_id: sessionId, is_error: false, num_turns: 1, result: JSON.stringify({ ...decision, pr }) },
+  ].map(event => JSON.stringify(event)).join("\n");
+  await writeFile(join(dir, "events.jsonl"), events(17));
+  const request = { op: "recover", admissionId, binding, recovery: { source, checkout } };
+  const [artifact, response] = await exchangeOutput(f, request);
+  assert.deepEqual(artifact.artifact, { name: "decision.json", type: "application/json",
+    bytes: Buffer.from(JSON.stringify(decision)).toString("base64") });
+  assert.equal(response.outcome.result.outcome, "completed");
+
+  const refuses = async (input = request, protectedConfig = true) => {
+    const rows = await exchangeOutput(f, input, protectedConfig);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].outcome.terminationVerified, true);
+    assert.notEqual(rows[0].outcome.result?.outcome, "completed");
+  };
+  await refuses(request, false);
+  await refuses({ ...request, recovery: { source: { ...source, profile: undefined }, checkout } });
+  await setEnrollment(undefined);
+  await refuses();
+  for (const fields of [{ repo: "another/morpheus" }, { ownerId: 102 }, { project: "other" }]) {
+    await setEnrollment({ ...enrollment, ...fields });
+    await refuses();
+  }
+  await setEnrollment(enrollment);
+  git(mirror, "remote", "set-url", "origin", "https://github.com/another/morpheus.git");
+  await refuses();
+  git(mirror, "remote", "set-url", "origin", `https://github.com/${repository}.git`);
+  await writeFile(join(dir, "events.jsonl"), events(18));
+  await refuses();
+});
+
+test("protected Fleet inspection runs Codex in scratch and reaps the runtime on failure or verified exit",
+  { skip: process.platform !== "darwin" || process.getuid() === 0 }, async t => {
+    const f = await fixture(t, { contextManifest: true });
+    const binary = join(dirname(f.configPath), "cbm");
+    const home = join(f.root, "isolated-home");
+    await mkdir(home, { mode: 0o700 });
+    const config = { ...f.config, sandbox: "read-only", fleetInspection: { project: "app", binary } };
+    delete config.fleetWorkspace;
+    await writeFile(f.configPath, JSON.stringify(config));
+    const source = { project: "app", checkout: "git", revision: f.revisions.app, profile: inspectionProfile };
+    const mirror = f.mirrors.app;
+    const comparison = await fetchStudioRevision(mirror, source.revision);
+    const attemptId = randomUUID();
+    const checkout = { attemptId, mirror, ...comparison };
+    assert.deepEqual(await exchange(f, { op: "prepare", source, checkout }), { prepared: true });
+    const request = invocation(f, source, attemptId, { checkout });
+    const run = (job, env, afterSend) => exchange(f, job, true, { HOME: home, ...env }, afterSend);
+    const missing = await run(request);
+    assert.equal(missing.terminationVerified, true);
+    assert.equal(missing.invocation.launch, "never-launched");
+    assert.match(missing.result.summary, /0\.10\.8 is missing/);
+    const runtimeFile = join(f.root, "inspection-runtime");
+    const indexingFile = join(f.root, "inspection-indexing");
+    const runtimePath = () => readFile(runtimeFile, "utf8");
+    await writeFile(binary, `#!${process.execPath}
+const args = process.argv.slice(2).join(" ");
+const fs = require("node:fs");
+const pidFile = process.env.CBM_RUNTIME_DIR + "/pid";
+if (process.env.OPENAI_API_KEY || process.env.FIXTURE_GATEWAY_KEY || process.env.CBM_ALLOWED_ROOT !== process.cwd()) process.exit(9);
+if (args === "--version") {
+  fs.writeFileSync(${JSON.stringify(runtimeFile)}, process.env.CBM_RUNTIME_DIR);
+  console.log("codebase-memory-mcp 0.10.8");
+}
+if (args === "--cbm-daemon-internal --cbm-daemon-permanent") {
+  fs.writeFileSync(pidFile + ".tmp", String(process.pid));
+  fs.renameSync(pidFile + ".tmp", pidFile);
+  setInterval(() => {}, 1000);
+}
+if (args === "daemon status") {
+  if (!fs.existsSync(pidFile)) process.exit(1);
+  console.log("  pid: " + fs.readFileSync(pidFile, "utf8"));
+}
+if (args.startsWith("cli --json list_projects")) console.log(JSON.stringify({structuredContent: {projects: [{name: "fixture", root_path: process.cwd()}]}}));
+if (args.startsWith("cli --json index_status")) console.log(JSON.stringify({structuredContent: {status: "ready", git: {head_sha: "${source.revision}"}}}));
+if (args.startsWith("cli --json index_repository") && !fs.existsSync(${JSON.stringify(indexingFile)})) {
+  process.on("SIGTERM", () => {});
+  const cache = process.env.CBM_CACHE_DIR;
+  fs.writeFileSync(cache + "/active", "synthetic cache");
+  fs.writeFileSync(${JSON.stringify(indexingFile)}, JSON.stringify({ cache, pids: [process.pid, Number(fs.readFileSync(pidFile))] }));
+  setInterval(() => {}, 1000);
+}
+`, { mode: 0o700 });
+    let indexing;
+    let cancelStarted, watchdog;
+    let watchdogFired = false;
+    const cancelRequest = { ...request, admissionId: randomUUID() };
+    const canceled = await run(cancelRequest, {}, async child => {
+      for (let i = 0; i < 250; i++) {
+        const pending = await readFile(indexingFile, "utf8").catch(() => "");
+        if (pending.endsWith("}")) { indexing = JSON.parse(pending); break; }
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.equal(indexing?.pids.length, 2);
+      // Bound a regression without letting the synthetic indexer exit on its own.
+      watchdog = setTimeout(() => {
+        watchdogFired = true;
+        try { process.kill(indexing.pids[0], "SIGKILL"); }
+        catch (error) { if (error.code !== "ESRCH") throw error; }
+      }, 8000);
+      cancelStarted = performance.now();
+      child.stdin.end();
+    }).finally(() => clearTimeout(watchdog));
+    const cancelMs = performance.now() - cancelStarted;
+    t.diagnostic(`Canceled inspection returned in ${Math.round(cancelMs)} ms`);
+    assert.equal(watchdogFired, false);
+    assert.ok(cancelMs < 10_000, `Cancellation took ${cancelMs} ms`);
+    assert.equal(canceled.terminationVerified, true);
+    assert.equal(canceled.invocation.launch, "never-launched");
+    assert.equal(canceled.result.summary, "Worker canceled before guardian launch.");
+    for (const pid of indexing.pids) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    const canceledRuntime = await runtimePath();
+    assert.equal(indexing.cache, join(canceledRuntime, "graph"));
+    await assert.rejects(readdir(indexing.cache), { code: "ENOENT" });
+    await assert.rejects(readdir(canceledRuntime), { code: "ENOENT" });
+    await assert.rejects(readFile(join(f.state, "unattended", cancelRequest.admissionId, "job.json")), { code: "ENOENT" });
+    const prelaunch = await run({ ...request, admissionId: randomUUID() }, { FIXTURE_GATEWAY_KEY: "" });
+    assert.equal(prelaunch.invocation.launch, "never-launched");
+    assert.match(prelaunch.result.summary, /Gateway credential resolution failed/);
+    const failedRuntime = await runtimePath();
+    assert.match(failedRuntime, /^\/private\/tmp\/fleet-cbm-/);
+    await assert.rejects(readdir(failedRuntime), { code: "ENOENT" });
+    const root = join(f.cwd, attemptId);
+    await writeFile(join(f.bin, "codex"), `#!${process.execPath}
+const assert = require("node:assert/strict");
+const argv = process.argv.slice(2);
+assert.match(process.cwd(), /\\/inspection$/);
+assert.ok(argv.includes('sandbox_mode="read-only"'));
+assert.ok(argv.includes(${JSON.stringify(`mcp_servers.codebase_memory.cwd=${JSON.stringify(root)}`)}));
+assert.ok(argv.includes(${JSON.stringify(`mcp_servers.morpheus_context.cwd=${JSON.stringify(root)}`)}));
+assert.ok(argv.includes('mcp_servers.morpheus_context.required=true'));
+const fs = require("node:fs");
+const runtime = fs.readFileSync(${JSON.stringify(runtimeFile)}, "utf8");
+assert.equal(fs.statSync(runtime).mode & 0o777, 0o700);
+assert.ok(argv.some(arg => arg.startsWith("mcp_servers.codebase_memory.args=") && arg.includes("CBM_RUNTIME_DIR=" + runtime)));
+process.stdin.resume();
+process.stdin.on("end", () => {
+  console.log(JSON.stringify({type: "thread.started", thread_id: "${f.session}"}));
+  console.log(JSON.stringify({type: "item.completed", item: {type: "agent_message", text: JSON.stringify({outcome: "completed", summary: "fixture graph", evidence: ["artifact:ignored"], question: ""})}}));
+  console.log(JSON.stringify({type: "turn.completed"}));
+});
+`, { mode: 0o700 });
+    const retry = { ...request, admissionId: randomUUID() };
+    const complete = await run(retry);
+    assert.equal(complete.invocation?.profile, inspectionProfile, JSON.stringify(complete));
+    assert.deepEqual(complete.result, { outcome: "completed", summary: "fixture graph", evidence: [], question: "" });
+    const completedRuntime = await runtimePath();
+    assert.notEqual(completedRuntime, failedRuntime);
+    await assert.rejects(readdir(completedRuntime), { code: "ENOENT" });
+    const replay = await run({ op: "recover", admissionId: retry.admissionId, binding: retry.binding, recovery: { source, checkout } });
+    assert.deepEqual(replay.result, complete.result);
+    assert.equal(replay.invocation.sessionId, f.session);
+    assert.deepEqual(git(root, "status", "--porcelain"), "");
+  });
 
 async function singleProjectFixture(t) {
   const f = await fixture(t);
@@ -818,7 +1543,6 @@ async function singleProjectFixture(t) {
 
 async function installFixtureProvider(f, provider, enrolled) {
   const claude = provider === "claude";
-  const credentialsModule = new URL("../../../dist/credentials/index.js", import.meta.url).href;
   const result = { outcome: "completed", summary: "fixture provider checked credential scope", evidence: [], question: "" };
   const codexEvents = [{ type: "thread.started", thread_id: f.session }, { type: "item.completed", item: { type: "agent_message", text: JSON.stringify(result) } }, { type: "turn.completed" }];
   const claudeEvents = [{ type: "system", subtype: "init", session_id: f.session }, { type: "result", subtype: "success", is_error: false, structured_output: result, session_id: f.session }];
@@ -833,7 +1557,8 @@ assert.equal(prompt.includes('Never read secret files'), ${enrolled});
 assert.equal(process.env.SYNTHETIC_ACCESS, undefined);
 assert.equal(process.env.MORPHEUS_CREDENTIALS_REPO, undefined);
 if (${enrolled}) {
-  const cli = (action, ...args) => execFileSync(process.execPath, ['--input-type=module', '-e', 'import { credentials } from ' + JSON.stringify(${JSON.stringify(credentialsModule)}) + '; process.exitCode = credentials(process.argv.slice(1));', '--', action, ...args], { encoding: 'utf8' }).trim();
+  const wrapper = ${JSON.stringify(join(f.link, "bin", "credentials"))};
+  const cli = (action, ...args) => execFileSync(wrapper, [action, ...args], { encoding: 'utf8' }).trim();
   assert.equal(cli('list'), 'SYNTHETIC_ACCESS');
   assert.equal(cli('doctor'), 'ready');
   assert.equal(cli('run', '--', process.execPath, '-e', 'process.exit(process.env.SYNTHETIC_ACCESS === "approved" ? 0 : 4)'), '');

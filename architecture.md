@@ -282,7 +282,7 @@ set `enabled: false`, but must carry a substantive `reason` beside the opt-out.
 | Security posture | `qa/security.md` | Markdown |
 | Cloud infra | `infra/` | Config + IaC |
 | SEO | `hq/marketing/seo/` | Docs + OpenSEO |
-| ASO | `hq/marketing/aso/` | Docs + Appeeky + ASC integration |
+| ASO | `hq/marketing/aso/` | Docs + AppTweak MCP + connected console data when available |
 | Marketing content | `hq/marketing/content/` | Markdown |
 | Organic social channels | `hq/marketing/{instagram,linkedin,x,reddit}/` | Account record + platform guidance + drafts/scripts |
 | Virtual AI CMO | `hq/marketing/README.md` | Cross-channel evidence, prioritization and learning loop |
@@ -319,7 +319,7 @@ set `enabled: false`, but must carry a substantive `reason` beside the opt-out.
 | Customer email | **Resend** | Anything a customer receives — auth mail, receipts, product email. See below |
 | Admin & internal email | **Cloudflare Email Sending** | Operator and agent notifications — see below |
 | SEO research | **OpenSEO** | Data moat — see §6.2 |
-| ASO research | **Appeeky** | App Store data moat, plus ASC/ASA writes — see §6.2 |
+| ASO research | **AppTweak** | App-store keyword, competitor, review and connected-console research — see §6.2 |
 | Agents | **Claude + Codex** | |
 | Error tracking | **Sentry** | |
 | Web hosting | **Vercel** | §10.2 — every web surface, every size. Not Cloudflare Pages |
@@ -401,31 +401,37 @@ remove a
 parking record, from its UI. That is not a knock on Porkbun as a registrar — it is why DNS does not
 live there.
 
-### 6.2 Search: SEO is OpenSEO, ASO is Appeeky
+### 6.2 Search: SEO is OpenSEO, ASO is AppTweak
 
 Two separate disciplines, two separate tools, and agents must not substitute one for the other.
 
 | Discipline | Tool | Scope |
 |---|---|---|
 | **Website SEO** | **OpenSEO** | Keywords, SERPs, backlinks, rank tracking, site audits, Search Console, AI-visibility |
-| **App store ASO** | **Appeeky** | App keywords, store metadata, competitor and chart intelligence, plus ASC / Apple Search Ads / Play writes |
+| **App store ASO** | **AppTweak MCP** | Store keywords, organic results, ranks, metadata, competitors, reviews, charts and connected-console performance where available |
 
 **Any request about ranking a *website* goes to OpenSEO. Any request about ranking an *app* goes
-to Appeeky.** The two vocabularies overlap enough — "keywords", "rank", "competitors",
+to AppTweak.** The two vocabularies overlap enough — "keywords", "rank", "competitors",
 "visibility" — that an agent reaching for the wrong one will return plausible, wrong numbers:
 app-store search volume and Google search volume are different quantities that look identical in
 a table.
 
-**These replace Semrush and AppTweak**, which earlier drafts named. Semrush was chosen for the
-data moat and priced as a seat subscription; OpenSEO reaches comparable data billed by usage, is
-open-source and self-hostable, and — the reason that decides it here — ships an MCP server as a
-first-class surface rather than an afterthought. Appeeky replaces AppTweak on the same logic, and
-additionally writes: it reaches App Store Connect and Apple Search Ads, so an agent can act on
-what it finds instead of only reporting it.
+OpenSEO supersedes Semrush for website research. Chris corrected the earlier Appeeky policy:
+**AppTweak supersedes Appeeky as the primary ASO research source.** AppTweak MCP can examine
+public store data, followed workspaces and competitors, and connected App Store Connect or Play
+Console performance when the integration and plan expose it. Its Volume Estimate, difficulty,
+Chance, reach, and market measures are estimates; connected-console acquisition is first-party
+measurement and may lag while syncing. Every audit records store, country, language, device,
+metric definition and observation date. Use the [AppTweak ASO skill](.agents/skills/apptweak-aso/SKILL.md)
+for the research workflow and current [Apple metadata limits](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information)
+for iOS copy. AppTweak MCP is included in ASO Intelligence plans; a separate API plan is not
+required for this MCP workflow. Access and personal-credit limits still apply.
 
-Both authenticate as remote MCP through claude.ai (§13.4), so neither puts a key in a repo.
-Credentials for the *downstream* accounts Appeeky writes to — App Store Connect, Apple Search Ads,
-Play Console — are a separate authorisation, granted once inside Appeeky.
+The `morpheus product-research aso` CLI described in §12 remains a **legacy Appeeky REST fetcher**
+using `APPEEKY_API_KEY`; it has not been migrated to AppTweak and is not evidence for current
+AppTweak policy. Earlier Appeeky studies and decisions remain historical records. Neither
+research access nor a connected console grants permission to change store metadata, ads or
+review responses.
 
 **Search Console setup is part of website SEO setup, not a later human errand.** The agent first
 tries to create or open the domain property in the authenticated browser, complete verification,
@@ -452,7 +458,7 @@ unknown state stays unknown.
 `hq/marketing/launch-plan.md` connects that strategy to a staged website launch: readiness gates,
 assets, channels, exact approvals, placements, measurement and stop conditions. Its app section is
 deliberately a placeholder until a real build, store identity, listing, privacy disclosures,
-screenshots, analytics and release candidate exist. At that point Appeeky supplies ASO evidence;
+screenshots, analytics and release candidate exist. At that point AppTweak supplies ASO evidence;
 OpenSEO website data is not reused as app-store demand data. A launch plan prepares external
 actions but never authorizes publishing, posting, outreach, account creation, spending or store
 submission.
@@ -464,7 +470,7 @@ scripts. The empty account fields are a deliberate setup reminder. Credentials, 
 session material, and private tokens never belong there.
 
 Together these records form the operating surface for a virtual AI CMO. Its continuing loop reads
-product analytics, Search Console, OpenSEO or Appeeky evidence, channel analytics, customer
+product analytics, Search Console, OpenSEO or AppTweak evidence, channel analytics, customer
 language, market movement, and competitors; distinguishes attention from qualified traffic and
 product outcomes; proposes a small cross-channel portfolio; adapts truthful work to each platform;
 and records results back into research, experiments, content, and the roadmap. GEO and AI-answer
@@ -549,6 +555,21 @@ needed.
   files. A test compares the registry with both canonical skill directories, so adding a canonical
   skill without declaring it project-facing or Morpheus-only fails CI instead of disappearing from
   older projects.
+- **`browser-automation`** directs agents to finish authorized website and console work before
+  asking for a human-only step, starting with available integrations in the intended Brave profile
+  when a browser is needed. `scripts/sync-skill-guides.mjs` generates the Claude mirror and bundled
+  text from the canonical `.agents/skills/browser-automation/SKILL.md`. `morpheus init` installs
+  full copies for both providers in every project kind, so either loader can read the skill offline.
+  After release, update the standalone CLI on rollout devices through the existing
+  [device update paths](docs/runbooks/device-bootstrap.md). In each existing project's claimed
+  checkout, run `morpheus skills sync` and `morpheus skills sync --check`, inspect both copies,
+  and deliver them through that project's normal review path. Other devices receive the committed
+  skill files on pull. Later revisions to full copies travel through reviewed project edits because
+  sync preserves existing files.
+- The shared Sentry bug-triage skill is a pointer for both providers and every project kind. Its
+  canonical guide directs app bug investigations to relevant Sentry events and requires nonfatal
+  capture for important handled iOS errors. Missing Sentry MCP access or iOS SDK integration is
+  surfaced to the human rather than treated as an empty error feed.
 - **`agentic-cto`** is how an agent runs an outcome delegated with authority and a budget: a
   written mandate, design before building, parallel delegation, a reserved spend ledger, evidence
   before claims, and the gates a mandate never opens. Its canonical files live only in Morpheus's
@@ -808,7 +829,7 @@ Scheduled agent runs (GitHub Actions cron) that read the world and propose chang
 | Organic growth review | Weekly | Search Console, PostHog, channel analytics, approved live data | Marketing experiments, drafts, roadmap proposals |
 | Support sweep | Daily | Chatwoot API | Draft replies queued for approval |
 | Finance sync | Weekly | Stripe, Mercury | `/hq/finance` update |
-| Market research | Monthly | OpenSEO, Appeeky, web | `hq/marketing/research/` |
+| Market research | Monthly | OpenSEO, AppTweak, web | `hq/marketing/research/` |
 | Roadmap proposal | Weekly | All of the above | **A PR against `hq/product/roadmap/`** |
 
 **Agent proposals arrive as pull requests.** Review is a diff, and the human edits the proposal in
@@ -1179,6 +1200,13 @@ into code:
   a visible warning, and the receipt records `asserted`. `MORPHEUS_READ_EVIDENCE=off` is the
   declared escape for a hook that runs and cannot see a read.
 
+For a Claude Bash task-context lookup, a literal absolute cd followed by one
+context search or task-read command selects the checkout whose citations are
+verified. This supports cross-repository subagents without broadening MCP scope.
+Ambiguous shell forms, non-project directories and targets outside a Factory pin
+earn no task-context credit. The command selects a source; only its visible current
+text earns evidence.
+
 What the hook still cannot prove is that the model *attended* to text it was shown, and a
 subagent's reads share its parent's session id. It closes the gap that was measured — receipts
 taken with nothing shown — not the one that cannot be.
@@ -1217,7 +1245,8 @@ same-branch resets cannot reuse certification. Startup itself never issues a rec
 
 **One worktree per implementation task, not per conversation.** Startup without a task performs
 no worktree allocation. `pm claim` from a shared or unrelated checkout prepares a detached worktree
-under the operating system's temporary directory at freshly fetched trunk, moving only a newly filed untracked roadmap item. The agent must read the
+under durable per-user `~/.morpheus/worktrees/` storage (or the absolute device-local
+`MORPHEUS_WORKTREE_ROOT` override) at freshly fetched trunk, moving only a newly filed untracked roadmap item. The agent must read the
 worktree's records, refresh there, and repeat the claim to create and push its derived branch.
 An already isolated detached worktree can claim directly. Read-only investigation needs no worktree.
 Existing task worktrees are identified by their claimed roadmap branch. `pm resume <ID>` resolves
@@ -1648,6 +1677,37 @@ It follows the Morpheus Security shape (§18): a public reviewed engine in this 
 private operations repository holding the App key, the subscription token and the schedule, and a
 target that opts in with a committed policy file. Its review is a narrower record than the
 author's, bounded by path checks and refused outright for normative policy.
+The private scheduled caller can opt one PR per enrolled repository into Fleet triage.
+The isolated controller uses the ordinary sweep's eligibility and checks the target repository,
+dedicated Fleet project, numeric GitHub owner and selected PR against caller inputs. The service
+requires an explicit protected enrollment for a new packet route. The supervisor checks the
+upstream of its canonical Git mirror before fetch and the worker verifies its own protected
+enrollment and exact source. Protected apply checks the receipt against the caller configuration
+and live PR. Unavailable results and other owner session work wait. The schedule, collaborator
+session path and original Morpheus submission identity carry forward.
+The scheduled repair candidate tooling is an opt-in integration point for that protected caller.
+It derives a reproducible child commit and tree from a private patch in temporary Git storage
+and checks the Manager's path and visual evidence rules against the exact base and PR changes.
+The separately enrolled Factory review worker uses the same builder from a pinned operator
+installation. It independently verifies both Git identities from a sealed implementation patch
+before sending a bounded repair diff to one tool-free Standard Claude turn. Trusted code emits a
+clear artifact only for the verified session and a live attempt with verified termination.
+Before apply it reconstructs the same candidate and checks an independent clear review from
+authenticated Factory task, termination and artifact reads. Both results bind to the scheduled
+admission, target, original head, base, patch digest and candidate. The guarded writer retains
+the verified Git object and rereads live eligibility, base and policy before targeting one
+same-repository feature ref. Git checks the lease for the exact original head atomically.
+One read of that ref after the push attempt establishes the observed head. The base and policy
+checks are snapshots and the protected GitHub path retains normal exact-head review and required
+CI. The protected controller uses the same Manager sweep and fresh PR reads to
+admit one exact owner PR from protected configuration. It binds canonical briefs to
+an authenticated GitHub schedule run and verifies both Factory acknowledgements,
+the enrolled roles and the sealed patch manifest before returning verified evidence.
+The reusable workflow defaults to disabled for repair. An opted-in sweep reserves the exact PR
+from the native sessions. Its read-only controller publishes bounded private proof. The separate
+protected writer consumes the same-run controller's exact artifact ID and digest, and rechecks
+both receipts, the sealed input and live policy before using the original head lease. Activation
+and a genuine scheduled outcome require separate private caller and host qualification.
 The separate Morpheus-only Security import review workflow reuses the Manager's private caller
 and model credential, but gives its reviewer a read-only repository token. It accepts only a
 Security App-attested import candidate, records a separate App-owned result for the exact head,
@@ -1907,15 +1967,15 @@ subagent/session without author chat, responds once, and resumes the reviewer
 if substantive findings were raised. Minor-only findings need no second pass. A reviewer blocks
 only on substantive problems (correctness, missing or wrong tests for changed behaviour, security or
 data loss, a broken contract, documentation made untrue); wording, style, naming and optional
-refactors are non-blocking notes the author may decline in one line. A review has five ordinary
-turns without anyone's approval, counting the initial review and incomplete turns; a follow-up
+refactors are non-blocking notes the author may decline in one line. A review has eight ordinary
+turns without anyone's approval, counting the initial review and incomplete turns. A follow-up
 resolves a blocked turn, continues after an incomplete one, or spends a remaining turn on a late
 correction after clearance, named by its scope reason. Any follow-up may be taken by a fresh
 reviewer when the earlier session timed out or cannot be resumed; its `handoff` names every earlier
 finding it was given, and a handed-over blocked turn names its findings in `blockedOn`, so
 replacement cannot drop what an earlier reviewer found. Unresolved substantive disagreements,
 incomplete review, exhausted budgets and a correction needed after the last turn leave the PR
-open and flagged, with auto-merge disabled. Each ordinary turn after the fifth needs an explicit
+open and flagged, with auto-merge disabled. Each ordinary turn after the eighth needs an explicit
 human exception, recorded as `humanAuthorization` (approver, ISO timestamp and reason),
 preserving the full history and all other checks; one authorization never permits subsequent
 turns. One automatic
@@ -3070,7 +3130,8 @@ inventory names. Morpheus owns the contract and the surfaces around that boundar
 - `morpheus product-research validate <dir>` proves a directory is importable offline — schema,
   unique ids, resolving references, confined relative paths, no symlinks, no unlisted or missing
   files, and every byte count and SHA-256.
-- `morpheus product-research aso` writes a compact Appeeky snapshot read-only. It spends only
+- `morpheus product-research aso` remains a legacy Appeeky REST snapshot command, not an AppTweak
+  MCP client. It writes a compact snapshot read-only. It spends only
   included plan credits (never the wallet), keeps the previous file on any failure, and records
   whether a term was ranked, verified unranked, or not checked.
 - The root entry parses both shapes and throws a typed validation error; `/server` holds the Node
@@ -3233,7 +3294,7 @@ Lakina resources in it.
 | **0** | `gh auth login`; install `gcloud`, `wrangler`, `firebase-tools`, `op`; run `morpheus codebase-memory install` | Once per device, then idempotent repair | You or the local agent |
 | **1** | `gcloud auth login` + named configuration per Google identity | Once per Google account | You |
 | **2** | Cloudflare API token (broad), Vercel token | Once per account | You — paste into wizard |
-| **3** | OpenSEO, Appeeky, Stripe, Slack, PostHog | Optional, skippable | You — or skip |
+| **3** | OpenSEO, AppTweak, Stripe, Slack, PostHog | Optional, skippable | You — or skip |
 | **4** | GCP projects, service accounts, Firebase projects, PostHog projects, R2 buckets, DNS records, Vercel projects, GitHub repos, Chatwoot inboxes | Continuously | **Agent** |
 
 **Google Cloud and Firebase need no separate token.** `gcloud auth login` as an Owner is
@@ -3280,8 +3341,8 @@ flowchart TB
 
 The consumer is **the agent**, not the application — a third population. Three cases:
 
-**Remote MCP authenticated through claude.ai.** OpenSEO, Appeeky, Linear, Asana, Figma, Slack, Sentry: you
-authorise once and the credential lives in Claude's store, never in the repo. The catch is that
+**Remote MCP authenticated by the active client.** OpenSEO, AppTweak, Linear, Asana, Figma, Slack, Sentry: you
+authorise once and the credential lives with that client, never in the repo. The catch is that
 these are **account-scoped, not project-scoped**.
 
 **MCP servers needing an API key.** `.mcp.json` at the project root **is designed to be committed**
@@ -3464,10 +3525,22 @@ settings and session records stay outside the repository. The release status (`e
 default `off`) is repository-owned; the only per-machine switch is the private settings
 file's `mode`, which reinstalling never overwrites. `manual` and the legacy `automatic` value both
 mean model-directed delegation: hooks never dispatch a user prompt. Both roots see the same
-provider-neutral `factory_*` tools, with root identity injected by the MCP host; the root
-decides when to delegate (an explicit user request to use or avoid the Factory binds), remains
-manager and verifier, and the first successful primary launch pins provider and gateway for that
-root session. Agent discovery uses gateway workers only; Paperclip pool tools are not exposed.
+provider-neutral `factory_*` tools, with root identity injected by the MCP host. The controller
+owns the outcome and decides whether and how much to delegate. Use the [delegation
+guidance](plugins/factory/README.md#model-directed-delegation) to weigh worker benefits against
+handoff costs. Honor explicit routing requests and existing workflow rules. The first successful
+primary launch pins provider and gateway for that root session. Agent discovery uses gateway
+workers only; Paperclip pool tools are not exposed.
+One worker owns a cohesive implementation through focused tests and rendered evidence of the
+exact candidate. The controller arranges independent review through an eligible fresh reviewer
+where the project requires it, owns publishing, and returns concrete
+corrections to the same worker where the route permits. When choosing a provider for new work,
+coordinators softly prefer Codex for frontend and visual work and Claude for unusually complex
+backend work. Existing ownership, scope, capacity, enrollment and explicit user choice come
+first. This preference is skill guidance, not routing code. Ordinary local, standalone and Fleet
+workers share one handoff template. Only the question channel and report wording vary: live
+AskUserQuestion for a local Claude worker and the structured `needs_input` report otherwise.
+Each brief states the run limit given to its guardian and invents no other budget.
 
 The bridge works in both directions. Whichever agent holds the conversation is the
 coordinator, on this host's native login; it keeps explicit task/operation overrides and starts
@@ -3529,12 +3602,40 @@ the executor materialize an attempt-owned checkout. Upstream credentials
 stay with the supervisor. The controller owns PR review, CI and merge after
 the worker returns its artifacts. The direct `factory_remote` tool also
 supports the original pinned checkout and artifact retrieval.
+A Codex-only collaborator can configure these tools with the operator's nonsecret profile
+and their own Firebase sign-in. The controller CLI matches canonical local Git roots to
+the profile's GitHub origins and checks Codex readiness for each project before creating
+an owner-only local configuration. Factory activation remains a separate device choice.
 A Firebase-authenticated HTTPS service verifies enrollment and owns the
 Firestore task, message, and lease transactions. Native listeners watch
 per-client wake documents. Workstations fetch the authoritative snapshot from
-the service after a wake or a timed reconciliation. Each supervisor
-journals admissions before launching the enrolled gateway worker as a
+the service after a wake or a timed reconciliation. A Codex controller MCP process
+shares one in-memory Firebase session for its current authentication configuration.
+Each operation rereads private enrollment and carries its own Codex root and authority
+checks. The Firebase SDK refreshes ID tokens and active calls drain when a session retires.
+Each supervisor journals admissions before launching the enrolled gateway worker as a
 separate OS user. The slot and checkout remain held until cleanup is verified.
+
+Live QA source inspection can use a separate HTTPS route on the mirror host.
+A dedicated Firebase identity can inspect only its enrolled repositories and
+the exact revision approved by the caller. The service verifies the signed
+token for the configured project, then checks the enrolled account and token
+revocation through Identity Platform with that project's Web API key. Commits
+reachable from the warm main ref are read from Git objects. The same scoped operation serves
+bounded regular-file listings and inclusive line ranges. An enrolled off-main revision uses
+private detached worktree metadata over the same read-only objects. Supervisors refresh
+refs independently, so inspection does not acquire a development slot or start
+a model. The voice relay can start while the source provider is preparing.
+
+The same source-reader route can opt enrolled projects into Context record and
+Codebase Memory queries. After the existing revision check, the service
+materializes a separate detached snapshot and verifies the source blobs before
+querying the installed read-only MCP tools. Operators can raise the per-blob and
+per-snapshot byte budgets within fixed ceilings. Replies carry project, exact
+revision and repository-relative source lines. Preparation and expiry run
+outside the request handler. Cached results still require the current mirror ref grant.
+See the [deep source contract](plugins/factory/README.md#pinned-context-and-graph).
+
 Operator-enrolled related workspaces extend the same launch binding. Both interactive
 and service controllers supply an exact source revision for every declared repository;
 the service fixes the complete set, profile, comparison refs and credential-companion
@@ -3667,6 +3768,17 @@ that depend on host services unavailable inside the Codex sandbox. The worker st
 runs as its dedicated non-root OS account with a private home. Fleet accepts this
 mode only from a root-managed config that the worker cannot replace or edit.
 Its working checkout, resource admission and downstream review stay separate.
+Fleet also offers a dedicated, operator-enrolled read-only Codex inspection
+profile for one Git repository per task. Its exclusive controller and slot
+admit text-only findings, and its protected worker pins Codebase Memory to the
+exact canonical checkout and verified Git revision in a private admission cache.
+Codex requires the native scout tool profile and pinned Morpheus Context from a
+private scratch directory. The admitted root provides a regular `morpheus.json`,
+and staging qualifies the installed Tantivy search runtime separately. The worker
+passes cancellation through graph preparation and reaps its private daemon.
+The inspection enrollment cannot attach project
+credentials or substitute for a write-enabled implementation route.
+See the [inspection enrollment contract](plugins/factory/README.md#enroll-a-read-only-graph-inspection-route).
 Source/fake-provider qualification is distinct from runtime adoption and live gateway proof.
 The guardian retains UTC invocation bounds and monotonic duration through owned cleanup.
 Verified terminal results with a native session expose that optional runner timing through

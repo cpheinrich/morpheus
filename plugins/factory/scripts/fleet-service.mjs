@@ -10,6 +10,8 @@ import { githubRepository } from "../src/fleet-display.mjs";
 import { fleetObjects } from "../src/fleet-objects.mjs";
 
 import { workspacePolicy } from "../src/fleet-workspace.mjs";
+import { managerEnrollment } from "../src/fleet-manager-triage.mjs";
+import { managerRepairEnrollment, repairProfile, validRepairEnrollment } from "../src/fleet-manager-repair.mjs";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const schema = z.strictObject({
@@ -19,7 +21,7 @@ const schema = z.strictObject({
   users: z.record(id, z.discriminatedUnion("role", [
     z.strictObject({ role: z.literal("controller"), projects: z.array(id).min(1) }),
     z.strictObject({ role: z.literal("viewer"), project: id, repository: z.string().max(150).regex(githubRepository) }),
-    z.strictObject({ role: z.literal("worker"), hostId: id, slotId: id }),
+    z.strictObject({ role: z.literal("worker"), hostId: id, slotId: id, repairProfile: repairProfile.optional() }),
   ])),
   workspaces: z.record(id, workspacePolicy).optional(),
   claudeSelection: z.strictObject({ provider: z.literal("claude"), gateway: id, model: fleetModel }).optional(),
@@ -30,10 +32,14 @@ const schema = z.strictObject({
     workspaceKey: id,
     workspaceLease: z.literal("task").optional(),
     workspace: id.optional(),
+    inspectionController: id.optional(),
+    managerTriage: managerEnrollment.extend({ controllerUid: id }).optional(),
+    managerRepair: managerRepairEnrollment.optional(),
     eligibleSlots: z.array(id).min(1).max(16),
     selection: z.strictObject({ provider: z.literal("codex"), gateway: id, model: fleetModel }),
   }).refine(validTaskWorkspaceLease, taskWorkspaceLeaseError)),
-});
+}).refine(config => Object.entries(config.projects).every(([name, project]) => validRepairEnrollment(config, name, project)),
+  "Manager repair requires an exact approval and dedicated controller and worker profiles");
 
 const config = schema.parse(JSON.parse(process.env.FACTORY_ENROLLMENT ?? "{}"));
 const credential = applicationDefault();

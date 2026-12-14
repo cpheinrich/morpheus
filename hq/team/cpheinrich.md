@@ -1,21 +1,20 @@
 ---
 owner: cpheinrich
-date: 2026-11-23
+date: 2026-12-07
 agents:
   - codex
-previous: .agent/inbox-archive/2026-11-23-2013-cpheinrich.md
+previous: .agent/inbox-archive/2026-12-07-2015-cpheinrich.md
 ---
-# Inbox — 2026-11-23
+# Inbox — 2026-12-07
 
-The issue automation verified and closed [#693](https://github.com/cpheinrich/morpheus/issues/693)
-against merged [PR #736](https://github.com/cpheinrich/morpheus/pull/736) and 63 passing current-main
-regressions. [PR #764](https://github.com/cpheinrich/morpheus/pull/764) adds validated sibling-worktree
-context reads for #691 and merged after independent review with no findings and passing required checks.
-[PR #767](https://github.com/cpheinrich/morpheus/pull/767) preserves branded ASO terms through
-deduplication and closed #765 after independent review and passing required checks.
-The ledger records 94 of 102 tracked issues closed. Three intervening closures (#335, #723, #759)
-were reconciled with owner or merged evidence. The prior inbox is
-[archived](../../.agent/inbox-archive/2026-11-23-2013-cpheinrich.md); both unanswered items remain.
+The issue automation reconciled all open issues, comments and linked PRs with GitHub.
+[PR #829](https://github.com/cpheinrich/morpheus/pull/829) merged and closed #423. New task worktrees now use
+durable per-user storage, preserving existing worktrees in place.
+Independent review caught a cross-filesystem transfer gap; the correction passes 57 focused tests.
+Follow-up independent review cleared the correction and required CI passed on final head
+`795d605e2f03`. The earlier full suite passed 4,933 tests and hosted Node checks passed.
+The ledger records 98 of 107 tracked issues closed. Both unanswered items below
+remain unchanged; the prior inbox is [archived](../../.agent/inbox-archive/2026-12-07-2015-cpheinrich.md).
 
 ## ❗ 1. Kairos certificate-chain evidence · `codex`
 
@@ -36,9 +35,15 @@ were reconciled with owner or merged evidence. The prior inbox is
 
 ## ✅ 3. Remaining work is tracked · `codex`
 
-Queued source work: cross-repository evidence attribution (#687), durable worktree storage (#423),
-active Factory cache preservation (#481), and legacy review provenance (#628).
-#600 needs consumer HQ authorization acceptance; #707 needs live Fleet host qualification.
-These deployment/credential steps were not activated. #451 remains the intentional Manager log;
-its older predecessor #335 was archived by the owner. Unrelated audit PRs and claims remain intact.
-Detailed next actions and evidence are in `local/issue-triage/progress.md` and its atomic JSON ledger.
+Source work remains for active Factory cache preservation (#481), legacy review provenance (#628),
+keyboard/touch section links (#771), shared physical-phone leases across Fleet slots (#808), and
+exact-worktree graph bootstrap diagnostics (#809). #707 still needs separately authorized live
+Fleet host qualification. #451 is the intentional Manager audit log.
+
+For new #791, the current waiter returns green for the exact reported Evo head and REST confirms
+both reported job completion times. No historical stale response was available; the issue remains
+open for a reproducible rollup/REST discrepancy. [Fresh evidence](https://github.com/cpheinrich/morpheus/issues/791#issuecomment-7494738900)
+was added without claiming the old timeout is fixed.
+
+Unrelated PRs and claims remain intact. No production settings, credentials, enrollment or schedule
+were changed. Detailed evidence and next actions remain in local/issue-triage/progress.json and progress.md.

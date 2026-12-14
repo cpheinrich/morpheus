@@ -21,7 +21,7 @@ This README is the canonical reference; the `delegate` (Codex) and `delegate-to-
   with default mode `off`. The plugin manifests say so, and `bridge.mjs doctor` reports
   `factory: { status, mode, enabled }` for this machine.
 - **Personal installs only.** `node scripts/install.mjs` is the only installer. On the machine
-  it runs on, it registers `factory@personal` in your own Codex personal marketplace and
+  it runs on, it registers `factory` in your own Codex personal marketplace and
   `factory@factory-local` at Claude Code user scope. Nothing distributes it: `morpheus init`,
   the device bootstrap, `self install`/`self update`/`self ensure`, session start and cloning
   a repository never install, register or enable it (Morpheus's
@@ -66,7 +66,9 @@ This README is the canonical reference; the `delegate` (Codex) and `delegate-to-
 
 ## Install on each execution host
 
-Prerequisites: macOS, Node 22+, Python 3, pnpm 11 and both CLIs on PATH. Include
+Prerequisites: macOS, Node 22+, Python 3, pnpm 11, and Codex CLI with
+`codex plugin add` (verified with 0.172.0). The dual-provider install also needs Claude
+Code on PATH. Include
 `~/.local/bin` and `/opt/homebrew/bin` in the host's environment when needed. The coordinator
 uses its own sign-in as usual. What a worker needs depends on its route:
 
@@ -83,16 +85,15 @@ From this package directory, explicitly run:
 node scripts/install.mjs
 ```
 
+For a Codex-only Fleet controller, run `node scripts/install.mjs --codex-only`.
+
 The installer copies the package, installs its locked dependencies, tests it, verifies the
 installed MCP servers against their exact tool-name contracts and identical provider-neutral
-Factory schemas, checks that neither hook manifest dispatches prompts, and uses Codex's
-bundled plugin-creator helper to register it in the personal marketplace. A contract error
-lists the missing, unexpected, and observed tool names. It
-preserves other marketplace entries. The helper is looked for under
-`~/.codex/.tmp/plugins/.agents/skills/plugin-creator/` and the older
-`~/.codex/skills/.system/plugin-creator/`; if it is elsewhere, set `CODEX_PLUGIN_CREATOR`
-to its `create_basic_plugin.py` path. Installation does not choose manual or automatic
-mode.
+Factory schemas, and checks that neither hook manifest dispatches prompts. It adds the reviewed
+local package to `~/.agents/plugins/marketplace.json`, preserving the existing catalog name
+and other entries, then runs `codex plugin add factory@<catalog-name> --json`.
+A first install uses `personal` when no catalog exists. A contract error lists the
+missing, unexpected, and observed tool names. The saved Factory mode survives installation.
 
 **Updating.** Re-run the installer from an updated source; nothing else updates an install. It
 keeps `config.json`, so the saved `mode`, gateways, `keyRef`s and admin references survive. Finish
@@ -180,10 +181,12 @@ desktop MCP connections may be shared or outlive the chat that launched them. A 
 malformed identity still refuses delegation. Every run-control operation
 also verifies that the run belongs to that root session.
 
-- **Judgment and user precedence.** An explicit request to use the Factory requires delegation;
-  an explicit request to keep work local prohibits it. Otherwise the root uses its normal
-  sub-agent judgment: quick interactive work stays local, while a bounded larger chunk may be
-  delegated. There is no separate classifier.
+- **Decide whether to delegate.** The controller can do the work directly or use the Factory
+  when independent parallel work, better tools or expertise, or available subscription headroom
+  justify the queue time, briefing, integration, verification and likely rework. Keep tightly
+  coupled work and rapid feedback with the current owner. Honor explicit requests to use or
+  avoid the Factory and any routing required by an existing workflow. When independent review
+  is required, use an eligible fresh reviewer. Factory is one option.
 - **Sticky primary worker.** The route is pinned as described above. The primary conversation
   keeps the working directory of its first launch (Claude resumes a session only from that
   directory) and spans every repository its task maps; see
@@ -200,6 +203,32 @@ also verifies that the run belongs to that root session.
   reversible clarification itself, sends authorization/spending/publishing/material decisions to
   the user, and independently verifies the result. Codex `needs_input` resumes through
   `factory_delegate` with the originating `runId`; a live Claude question uses `factory_answer`.
+- **One implementation owner.** Give one worker a cohesive change, such as a whole screen or
+  feature rather than slices of it, through focused tests and rendered evidence of the exact
+  candidate commit. The controller arranges required independent review with a separate reviewer
+  and owns publishing. Send concrete corrections to the same worker conversation when the
+  route permits. That private reply states the review outcome, its rationale, the applicable
+  acceptance criteria, the exact evidence and the correction. It adds no verification beyond
+  what the repository already requires.
+- **Soft provider preference.** When choosing the provider for a new route or Fleet task,
+  prefer Codex for frontend, UI/UX and visual work and Claude for unusually complex backend
+  work. An existing worker owner, a sound scope, availability, quota, enrollment and an
+  explicit user choice come first. This is coordinator guidance only: no classifier, gate,
+  override or routing code applies it.
+- **Verified-screen checklist.** For visible changes, before review:
+  1. Carry the requested visual outcomes into the review packet. Run the focused UI tests that
+     exercise the changed flow, including existing cases that navigate through the screen.
+  2. Capture the materially changed states from a build of the exact candidate commit.
+  3. Open the images and inspect the pixels; a link alone is not a check.
+  4. Replace the captures after any visual fix.
+- **Worker brief.** Every ordinary local, standalone and Fleet worker receives the common
+  [`prompts/worker-handoff.md`](prompts/worker-handoff.md). Only the question channel differs
+  by provider: a local Claude worker can ask through AskUserQuestion, while Codex and Fleet
+  Claude workers return the structured `needs_input` report. The brief states the run limit
+  handed to that invocation's guardian, including on a same-session continuation, and no other
+  time or token budget. Send actionable environment blockers through the existing private
+  question channel. Fleet forwards the question field of `needs_input`; a terminal `failed`
+  result carries a bounded service diagnostic.
 - **Edit guard and recursion.** While an owned worker is active, `PreToolUse` refuses the root's
   native edit tools in that checkout (Claude Code `Edit`, `Write`, `MultiEdit`, `NotebookEdit`;
   Codex `apply_patch`). Shell commands are not inspected, so this is an accidental-race guard,
@@ -668,7 +697,8 @@ Saved chats are disk records, not idle model processes. A run has one guardian a
 Claude process group. Polling `wait` renews the owner lease; status/viewer reads do not.
 After 60 seconds without an owner by default, the guardian interrupts Claude, escalates to
 terminate/kill if needed, and removes descendants remaining in its owned process group.
-A hard two-hour run limit and 16 MiB combined output cap apply by default. Output parsing
+A hard two-hour run limit and 16 MiB combined output cap apply by default; each worker brief
+states the configured `maxRunSeconds` its guardian enforces. Output parsing
 and displayed progress are bounded. Completed runs leave the in-memory map; the shared
 bridge exits after five idle minutes.
 
@@ -794,8 +824,9 @@ claim lifecycle and independent review are the consumer's responsibility. Indepe
 review jobs need a distinct `jobId`, isolated checkout and native session. Sandbox is
 exactly `read-only`, `workspace-write` or explicitly authorized `danger-full-access`.
 Only `never` approval is supported; other modes refuse rather than widen. Prompts arrive
-on stdin (up to 1 MiB), and the existing noninteractive handoff preserves repository
-requirements, review gates and the prohibition on recursive Factory delegation.
+on stdin (up to 1 MiB), and the common noninteractive handoff preserves repository
+requirements, review gates and the prohibition on recursive Factory delegation. It also
+states the job's `maxRunSeconds`.
 
 The key resolver supports the existing `env:`, `secret:` and `exec:` references. The
 key is passed only in the provider environment, never argv or the job record. A minimal
@@ -1011,6 +1042,216 @@ commands; `setup` and `sync` belong to the operator, not to an admitted worker. 
 not change controller project grants, sandbox permissions, or approvals for external actions.
 The OS account remains the read-access boundary; do not share it with unauthorized workloads.
 
+### Enroll a read-only graph inspection route
+
+Use a dedicated project enrollment for each repository to inspect. On the service,
+set the project to `revision: "git"`, give it a unique workspace key and one
+exclusive Codex slot, and set `inspectionController` to the Firebase UID of the
+dedicated controller. Grant that UID only inspection projects. Assign one worker
+identity to each slot. Keep databases, provider deployments and GitHub publishing
+credentials outside the inspection identity's authority. Keep ordinary project
+enrollments and workers for implementation.
+
+On the Mac, use a dedicated unprivileged execution account with a private home
+and a separate attempt root and mirror binding for the project. Install the
+verified **native** Codebase Memory 0.10.8 executable from the reviewed Morpheus
+pin to a canonical absolute path owned by the operator. All ancestors must be
+operator-controlled and unwritable by the execution account. Do not use an npm
+shim or let the worker install or update the executable. Use the normal protected
+worker configuration outside the checkout with:
+
+```json
+{
+  "sandbox": "read-only",
+  "approvalPolicy": "never",
+  "fleetInspection": {
+    "project": "example-inspection",
+    "binary": "/opt/factory/tools/codebase-memory-0.10.8/codebase-memory-mcp"
+  }
+}
+```
+
+These are additive fields on an otherwise complete worker configuration. Omit
+`fleetCredentials`, `fleetWorkspace`, `fleetClaude` and `fleetManagerTriage` on this
+route. Each enrolled revision must contain a regular `morpheus.json` at its root.
+Install the Morpheus CLI and its pinned Tantivy runtime for the same execution
+account. Qualify them on the staging executor through a pinned MCP search that
+returns a Tantivy citation, a cited read, and a Context coverage check for each
+Evo and Morpheus checkout. The worker verifies the admitted Git root and head, rejects
+out-of-tree tracked symlinks and local extras, builds a private per-admission
+graph, and verifies its indexed SHA before starting the model. The graph commands
+and native `scout` MCP share an owner-only `CBM_RUNTIME_DIR` under `/private/tmp`
+with a path short enough for macOS Unix sockets. During preparation, Fleet owns
+the foreground Codebase Memory daemon. Cancellation stops the active preparation
+command, reaps that daemon, and removes the private runtime before the executor
+returns a prelaunch failure. Codex starts in scratch with
+shell, external apps, plugins, hooks and web search disabled. Both MCP servers
+are required and pinned to the admitted checkout. The seven enabled, read-only
+Codebase Memory scout tools each have an explicit Codex approval. The worker's
+global approval policy is `never`. A missing or failed MCP server blocks the
+inspection turn.
+
+Before enabling a user-facing service, send a synthetic Git fixture through
+each project and check the exact revision, a positive graph finding, pinned
+Context coverage and a terminal `codebase-memory-scout-v1` receipt. Probe a wrong
+controller, an unavailable executable and a mismatched revision. Verify no
+artifact upload, native fallback or alternate slot. To withdraw the route,
+stop new submissions, drain the exclusive slot and remove only its inspection
+enrollment and worker configuration. Fleet removes the runtime directory after a
+prelaunch failure or verified worker termination. If a crash interrupts cleanup,
+reap the owner-only `/private/tmp/fleet-cbm-<first 13 characters of admission ID>-*`
+directory after verifying termination, along with the retained attempt data.
+
+Each invocation inspects one committed repository and returns a text summary.
+For separate Evo and Morpheus enrollments, submit each exact revision to its
+inspection enrollment and combine the two findings at the controller. The
+scout profile provides structural discovery and coverage signals. Private
+inputs, artifact publication, continuation, related workspaces, shell-based
+tests, and file edits are outside this route.
+
+### Serve source from a warm mirror
+
+Run `node scripts/fleet-source-service.mjs SOURCE_CONFIG` on the mirror host under
+a dedicated, unprivileged reader account. Run the service behind the operator's
+HTTPS ingress and forward exactly `POST /v1` to its loopback port. The ingress
+passes the Firebase bearer token, disables response caching and body logging,
+and limits request size to 4 KiB. Use a dedicated, non-anonymous controller UID
+in the Firebase project's default tenant. The host verifies the token against
+the configured project, then uses the same token and that project's Firebase
+Web API key to check the enrolled account with Identity Platform. Ensure the
+key allows `identitytoolkit.googleapis.com` requests from the mirror host.
+Keep the launch configuration, executable and their parent paths under operator
+control. This service requires no service account, user ADC, Firestore or Storage IAM.
+
+Put the following settings in an owner-only regular JSON file outside any checkout.
+
+```json
+{
+  "firebaseProjectId": "pilot-project",
+  "firebaseApiKey": "<pilot-project Firebase Web API key>",
+  "port": 8081,
+  "grants": { "source-controller-uid": ["fixture"] },
+  "projects": {
+    "fixture": {
+      "mirror": "/opt/factory/mirrors/fixture.git",
+      "mainRef": "refs/heads/main",
+      "scratch": "/opt/factory/source-scratch/fixture",
+      "branches": {
+        "0123456789abcdef0123456789abcdef01234567": "refs/heads/approved-preview"
+      }
+    }
+  }
+}
+```
+
+Grant read/traverse access only to the declared canonical bare mirrors. The
+reader's scratch directory is canonical, owned by that account, and mode
+`0700`. Omit `scratch` and `branches` for main-only access. A pin reachable
+from the direct main ref is read from its Git objects. Each exact off-main pin
+must be explicitly enrolled and reachable from its named direct ref. Reads,
+searches, and listings of that pin use a short-lived, metadata-only detached worktree in
+private scratch. Git reads the shared mirror's objects through an alternate.
+The worktree leaves candidate files unmaterialized, and the reader removes its
+private Git metadata after use. After an abrupt process kill, remove any remaining
+`inspect-*` directories in the dedicated scratch only after the process has exited.
+
+Keep the configured refs current with the mirror supervisor's existing read-only
+upstream credential and refresh schedule. Run this fetch under the mirror
+supervisor's identity to qualify a protected `refs/heads/main` binding.
+
+```sh
+/usr/bin/git --git-dir="$MIRROR" fetch --atomic --no-tags --no-recurse-submodules \
+  --no-auto-maintenance --refmap= origin refs/heads/main:refs/heads/main
+```
+
+Use an explicit upstream-to-mirror refspec for each approved preview ref. Run
+refresh independently of voice startup. Inspection requests perform local reads
+and never initiate refresh, acquire a Fleet lease, or start a model. The reader
+checks the current main ref and the exact requested commit on every request.
+
+Send `{ "op": "inspect_source", "project": "fixture", "revision": "<40-character SHA>",
+"request": { "action": "status" } }` to `POST /v1`. `search` requires a literal
+`query`. `read` requires a repository-relative `path`, including README and other
+Markdown paths. It accepts a one-based `line` for a short window around that line or
+an inclusive one-based `from` and `to` spanning at most 20 lines.
+`{ "action": "list", "prefix": "docs/" }` returns up to 100 regular-file `paths`
+in Git tree order. The optional prefix is literal, case-sensitive, and relative
+to the repository. It can end in a slash for a directory or include a partial filename.
+Use narrower directory prefixes to inspect large trees within the service's output limits.
+Every response echoes `project` and `revision` and has `status` of `available`,
+`preparing`, or `unavailable`. The other actions return up to 20 `findings` with
+`path`, `line`, and `text`. An empty set can mean zero matches or a file outside
+the read limits. A busy mirror or a pending
+enrolled ref can return `preparing` and the caller can check again while voice is
+active. Scope refusals return HTTP 403. Before enabling a consumer, qualify both
+main and an approved preview SHA through the configured HTTPS ingress and verify
+that an unrelated UID, ungranted project, and unapproved revision cannot read source.
+
+#### Pinned Context and Graph
+
+The same `POST /v1` envelope accepts four optional actions for an existing
+`source_reader` identity. Keep the approved project and 40-character revision
+on every request and retry the same request when it returns `preparing`.
+
+| `request` | Available response |
+| --- | --- |
+| `{"action":"context_search","query":"fixture workflow"}` | `excerpt` and `findings` with `path`, `from` and `to` |
+| `{"action":"context_read","path":"AGENTS.md","from":1,"to":3}` | Cited `excerpt` with inclusive, one-based lines. A truncated read can include `next`. |
+| `{"action":"graph_search","query":"route"}` | Up to ten definitions with `path`, `from`, `to`, `symbol` and `label` |
+| `{"action":"graph_trace","symbol":"sample.route","direction":"outbound","depth":2}` | Cited `anchor` and up to ten definitions with `direction` and `hop` added |
+
+The graph trace takes a `symbol` from graph search for the same pin, an
+inbound/outbound/both direction and a depth from one to three. Pass the symbol
+verbatim, including the leading slash on protobuf routes. Graph search omits
+synthetic HTTP routes without source lines. Graph queries can include
+`truncated`. Context uses the pinned manifest's corpus rules and a
+1,000-token excerpt budget. Query strings and trace symbols are limited to
+256 characters. Context read accepts up to 100 lines. These actions echo
+`project`, `revision`, `action`, `status` and `findings`. Use the echoed
+revision for all citations. An available result can have zero findings.
+
+`preparing` can mean the local ref is pending, the snapshot or query is
+running, or the service is at capacity. `unavailable` can mean the pin is
+outside the current ref grant, the snapshot failed verification, or the
+requested tool or record is unavailable. Deep queries have no effect on
+the warm status, literal search or source read responses. A client can keep
+voice running and poll deep queries separately with backoff.
+
+In the private service config, add an optional `deepSource` object with
+`projects` drawn from the existing enrollment and an absolute `scratch`
+directory owned by the dedicated non-root source service with mode `0700`.
+Configure `contextBinary` and `tantivyPython` for Context and/or
+`graphBinary` for Codebase Memory. Each configured executable must be an
+absolute, canonical, operator-protected regular file. Use a trusted launcher
+with an absolute interpreter if it needs a non-system Node or Python. Context
+requires the reviewed Morpheus CLI and its Tantivy 0.27.0 runtime. The graph
+requires the native Codebase Memory 0.10.8 executable. The service uses the
+existing mirror and Firebase enrollment. The MCP subprocesses get private
+homes, scratch directories and a minimal environment.
+
+The service keeps two detached snapshots, up to one background query per
+snapshot, and up to 16 results for each snapshot. An idle snapshot expires
+after five minutes. Failed queries can be retried after 30 seconds. Each snapshot
+allows up to 20,000 tracked files and a 4 MiB Git tree listing. The private `deepSource` settings
+`snapshotBlobMiB` and `snapshotTotalMiB` default to 8 and 128, respectively.
+Operators can set whole MiB values from 1 through 64 per blob and 1 through 512
+per snapshot. The total counts a blob once for each tracked path that uses it.
+For larger enrolled repositories, size scratch for both snapshots and their
+tool runtimes when raising these limits.
+Submodules, noncanonical paths, dangling or external links and checkout
+transformations that change a blob make deep inspection unavailable. Source
+file contents come from the mirror with hooks and remote access disabled.
+Use a dedicated service identity with read access to the mirror. Supervisors
+continue to refresh the approved refs independently and retain the referenced
+objects. After an abrupt exit, a supervisor can remove abandoned
+`source-context-*` directories from the dedicated scratch and that service's
+`fleet-cbm-live-qa-*` runtimes after verifying their processes have exited.
+
+Before consumer rollout, qualify reachable main and enrolled preview pins
+through the existing authenticated HTTPS route. Check the actual symbols,
+record citations and SHA, then repeat with a revoked preview ref, unauthorized
+project and unrelated identity. Record cold and warm timing on that host.
+
 ### Controller private task inputs
 
 Use the existing authenticated `POST /v1` endpoint. The upload and submission must use
@@ -1161,12 +1402,8 @@ required CI and protected delivery. Keep source capture, transport and delivery 
 
 ### Enroll the Macs
 
-- On the Pro, place `fleet-controller.json` in the owner-only Factory home.
-  It contains `endpoint` (Cloud Run HTTPS URL), `databaseId`, `firebase`
-  (the Firebase web app's public SDK configuration), and the separate
-  controller `email` and `password`. Set `projects` to a map of enrolled
-  project IDs to absolute local repository paths. Use mode `0600`. Install
-  and enable the updated plugin for `factory_remote`. Submissions and answers
+- Use [Codex collaborator setup](#codex-collaborator-setup) to enroll a controller.
+  Existing hand-managed controllers keep their configuration. Submissions and answers
   require a currently authorized root and an enabled target repository.
 - On Studio, use separate unprivileged supervisor and execution accounts.
   Install Node, this plugin with `pnpm install --frozen-lockfile`, and all
@@ -1288,6 +1525,22 @@ the admitted speed; it cannot change the speed. To reset the controller default,
 run the same command with `local`. This preference affects the normal Codex
 Factory tools; Claude tools and the explicit unattended runner are unchanged.
 The Fleet route supports one checkout or the exact operator-declared workspace described below.
+
+The controller's Codex MCP process shares one in-memory Firebase sign-in across Fleet
+operations. The Firebase SDK refreshes its ID token. Each call rereads the owner-only
+controller enrollment and uses the calling Codex root. A missing or unreadable enrollment
+refuses the request. An endpoint, Firebase configuration, database, email or password change
+retires the previous session after its active calls finish. A confirmed authentication rejection
+is returned to the caller and retires the session so a later request can sign in again.
+Scope refusals, temporary transport errors and HTTP 503 from an unavailable Firebase verifier
+keep the current session.
+
+Deploy and verify the reviewed API image on the existing Fleet service first. Follow
+[Provision the service](#provision-the-service) for the pinned image and service probe. The
+updated API returns HTTP 503 when Firebase cannot verify an identity, which keeps the session warm.
+Then rerun the Factory installer from the reviewed source on the controller
+(`node scripts/install.mjs --codex-only` for a Codex-only install) and restart Codex to load
+the updated Factory MCP process. Verify status, wait and artifact download from that process.
 
 To admit new commits without changing the service for each ticket, enroll the
 project with `revision: "git"` and configure its supervisor `execution.sourceMirror`
@@ -1519,6 +1772,100 @@ waives independent review, required CI, branch protection or the release identit
 The controller applies the verified patch to its claimed worktree and owns the
 implementation ticket through independent review, CI, and merge.
 
+
+### Codex collaborator setup
+
+The Fleet operator verifies the collaborator already has access to each private GitHub
+repository, then enrolls their own Firebase email/password UID as a `controller` in the
+existing service. Grant the exact project IDs the collaborator needs. Enroll each project
+for Git source checkout and Codex execution on the appropriate slots. When an existing project
+route attaches the operator's project credentials or carries other authority the collaborator
+should not have, do not grant that route. Enroll a dedicated project alias instead, routed to
+separate workspace-write execution accounts with no attached credential companion. Their GitHub
+login controls access to local clones and PRs. The supervisor's Git access, runtime IAM and
+gateway credentials stay on the service side.
+
+Create the Firebase account with a random initial password and discard it without sharing it.
+Then request a reset so the collaborator sets their own password. Either the operator or the
+collaborator can run this with the profile below; it sends one Firebase reset email and prints
+no secret:
+
+```sh
+node "$HOME/plugins/factory/scripts/fleet-controller.mjs" reset-password \
+  "$HOME/Downloads/fleet-profile.json" "you@example.invalid"
+```
+
+The operator shares a nonsecret JSON profile through a trusted channel. Use the deployed
+service's HTTPS origin and public Firebase Web SDK values. Keep profiles for private repositories
+in the operator's approved channel. Use GitHub `owner/repository` identities for projects the
+collaborator is enrolling as individual targets. For an existing multi-repository workspace
+binding, follow the [workspace enrollment contract](#enroll-a-related-repository-workspace).
+
+```json
+{
+  "endpoint": "https://fleet.example.invalid",
+  "databaseId": "factory-pilot",
+  "firebase": {
+    "apiKey": "<public Firebase Web SDK apiKey>",
+    "projectId": "<Firebase project ID>",
+    "appId": "<Web SDK appId>"
+  },
+  "repositories": [
+    { "project": "app", "repository": "example/private-app" },
+    { "project": "library", "repository": "example/private-library" }
+  ]
+}
+```
+
+After `node scripts/install.mjs --codex-only`, run this from your own interactive macOS
+Terminal in zsh. Substitute the profile path, your Fleet email and the root of each local
+clone. Checkout paths may contain spaces. Fleet accepts credential-free
+`https://github.com/owner/repo.git` and `git@github.com:owner/repo.git` origins.
+
+```zsh
+(
+  unsetopt XTRACE VERBOSE ALLEXPORT
+  unset fleet_password
+  printf 'Fleet password: ' >&2
+  IFS= read -rs fleet_password </dev/tty || exit 1
+  printf '\n' >&2
+  printf '%s\n' "$fleet_password" |
+    node "$HOME/plugins/factory/scripts/fleet-controller.mjs" configure \
+      "$HOME/Downloads/fleet-profile.json" "you@example.invalid" \
+      --checkout app "$HOME/Projects/Private App" \
+      --checkout library "$HOME/Projects/Private Library"
+)
+```
+
+The hidden prompt passes the password over stdin. The CLI checks Git origins, signs in and
+checks Codex readiness for every project before creating `fleet-controller.json` in your
+Factory home. The existing Fleet client uses the saved password for later sign-ins, so keep the
+file private. Its mode is `0600`. An existing file is preserved. For a password or grant
+change, archive the existing file privately outside the active location, configure again, then
+remove the stale copy once the new setup passes. Server-side revocation should remove the relevant
+project grants or the controller UID from the deployed enrollment. Disable the Firebase account
+and revoke its refresh tokens for full offboarding. Revocation of access and cancellation of
+already-admitted work are separate operator actions.
+
+```sh
+node "$HOME/plugins/factory/scripts/fleet-controller.mjs" verify --deny "$UNGRANTED_FLEET_PROJECT"
+```
+
+Set `UNGRANTED_FLEET_PROJECT` to an existing project on the same service, confirmed by the
+operator. For a positive-only check, omit `--deny` and its argument. Verify reports whether each
+enrolled project currently has a placement candidate. A project can authenticate successfully
+while its slots are busy, stale or out of quota. The negative check expects HTTP 403.
+
+Run the first live task yourself in a new Codex task with verified Full Access. Review and
+trust the installed hooks, then run `node "$HOME/plugins/factory/scripts/bridge.mjs" enable manual`
+when you want to activate Factory. Keep local placement as the default and choose
+`placement: "fleet"` for the first explicit delegation. Target a clean, claimed linked
+checkout at a published commit under one enrolled project. Start with a bounded read-only
+request and ask for a short private artifact recording the source revision. Confirm the
+returned terminal receipt binds the intended project, revision, provider and worker session.
+Repeat for the other project as needed. Keep receipts private. Capacity and quota are checked
+again at admission. Any implementation still requires distinct independent review,
+required CI and the ordinary PR process.
 
 ### Read slot readiness and a terminal receipt
 

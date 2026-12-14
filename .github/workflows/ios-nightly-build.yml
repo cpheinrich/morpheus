@@ -726,11 +726,20 @@ jobs:
           fi
           printf '%s  %s\n' "$asccli_sha256" "$asccli_path" | shasum -a 256 --check
           chmod 755 "$asccli_path"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           "$asccli_path" --version
           if [ "$INSTALL_SENTRY_CLI" = "true" ] && ! command -v sentry-cli >/dev/null 2>&1; then
-            brew install getsentry/tools/sentry-cli
+            sentry_cli_path="$RUNNER_TEMP/sentry-cli"
+            sentry_cli_download="$(mktemp "$RUNNER_TEMP/sentry-cli.XXXXXX")"
+            sentry_cli_sha256=2d1b118fa46960ba5e8e0cca9a6e197366905776a0ddc5a89c7d05a3908b77db
+            curl --fail --location --retry 3 --silent --show-error \
+              "https://downloads.sentry-cdn.com/sentry-cli/3.8.2/sentry-cli-Darwin-universal" \
+              --output "$sentry_cli_download"
+            printf '%s  %s\n' "$sentry_cli_sha256" "$sentry_cli_download" | shasum -a 256 --check
+            chmod 755 "$sentry_cli_download"
+            mv -f "$sentry_cli_download" "$sentry_cli_path"
+            "$sentry_cli_path" --version
           fi
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           echo "OPENSSL_BINARY=$(brew --prefix openssl@3)/bin/openssl" >> "$GITHUB_ENV"
 
       # The protected environment's secrets first enter the process here,

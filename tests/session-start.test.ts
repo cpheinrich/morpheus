@@ -1,14 +1,15 @@
+import * as fs from "node:fs/promises";
 import * as leaseStore from "../src/session/store.js";
 import * as sessionTrunk from "../src/session/git.js";
 import { execFile, execFileSync } from "node:child_process";
 import * as swiftPin from "../src/ios/swift-pin.js";
 import { mkdir, mkdtemp, readFile, realpath, rm, rmdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prepareRepository, parseSessionInput, assertCurrentSource } from "../src/session/start.js";
-import { prepareTask, resumeTask, bindTask, boundTask } from "../src/session/tasks.js";
+import { prepareTask, resumeTask, bindTask, boundTask, taskWorktreeRoot } from "../src/session/tasks.js";
 import { startSession } from "../src/cli/session-start.js";
 import { refresh, check } from "../src/session/context.js";
 import { claim, unbind } from "../src/cli/pm.js";
@@ -28,6 +29,7 @@ const rel = `hq/product/roadmap/${id}-task.md`;
 const body = `---\nid: ${id}\ntitle: A task\nstatus: backlog\npriority: P1\nowner: agent\nprs: []\ncreated: 2026-09-13\nupdated: 2026-09-13\n---\n\nDo the task.\n`;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "session-start-"));
+  vi.stubEnv("MORPHEUS_WORKTREE_ROOT", join(dir, "task-roots"));
   remote = join(dir, "remote.git"); source = join(dir, "author"); local = join(dir, "project");
   await git(dir, "init", "--bare", remote);
   await git(dir, "init", "-b", "main", source);
@@ -49,6 +51,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   const listing = await git(local, "worktree", "list", "--porcelain");
   for (const path of listing.split("\n").filter(line => line.startsWith("worktree ")).map(line => line.slice(9))) {
     if (path === await realpath(local)) continue;
@@ -194,11 +197,32 @@ describe("startup source freshness", () => {
 });
 
 describe("one worktree per implementation task", () => {
+  it("defaults to durable user storage and rejects ambiguous overrides", () => {
+    vi.stubEnv("MORPHEUS_WORKTREE_ROOT", undefined);
+    expect(taskWorktreeRoot()).toBe(join(homedir(), ".morpheus", "worktrees"));
+    for (const invalid of ["", "relative/worktrees", "~/worktrees"]) {
+      vi.stubEnv("MORPHEUS_WORKTREE_ROOT", invalid);
+      expect(() => taskWorktreeRoot()).toThrow("must be an absolute directory path");
+    }
+  });
+
+  it("resumes an existing legacy temp checkout with uncommitted data after the root changes", async () => {
+    const branch = `${id.toLowerCase()}-legacy`;
+    const legacy = join(dir, "legacy-temp");
+    await git(local, "worktree", "add", "-b", branch, legacy);
+    await git(legacy, "push", "origin", branch);
+    await writeFile(join(legacy, "uncommitted.txt"), "keep my work\n");
+    vi.stubEnv("MORPHEUS_WORKTREE_ROOT", join(dir, "new-root"));
+    expect(await resumeTask(local, id, "legacy-session")).toBe(await realpath(legacy));
+    expect(await readFile(join(legacy, "uncommitted.txt"), "utf8")).toBe("keep my work\n");
+    expect((await boundTask(local, "legacy-session"))?.root).toBe(await realpath(legacy));
+  });
+
   it("prepares current trunk without transferring unrelated edits, and a second claim stays in that worktree", async () => {
     await writeFile(join(local, "code.txt"), "unrelated\n");
     const latest = await advance();
     const target = (await prepareTask(local, join(local, "hq/product"), id))!;
-    expect(target.startsWith(join(await realpath(tmpdir()), "morpheus-worktrees"))).toBe(true);
+    expect(dirname(dirname(target))).toBe(join(await realpath(dir), "task-roots"));
     expect(await git(target, "rev-parse", "HEAD")).toBe(latest);
     expect(await git(target, "status", "--porcelain")).toBe("");
     expect(await prepareTask(target, join(target, "hq/product"), id)).toBeNull();
@@ -215,17 +239,34 @@ describe("one worktree per implementation task", () => {
     expect(await readFile(join(target, "code.txt"), "utf8")).toBe("task edits\n");
     expect((await boundTask(local, "session-b"))?.root).toBe(target);
   });
-  it("moves only a newly filed untracked roadmap item", async () => {
+  it.each([false, true])("moves only a newly filed untracked roadmap item (crossVolume=%s)", async (crossVolume) => {
     const newId = "MO-26-09-13-17.08.16";
     const newRel = rel.replace(id, newId);
     await writeFile(join(local, newRel), body.replace(id, newId));
     await writeFile(join(local, "unrelated.txt"), "stay here");
+    const rename = fs.rename;
+    if (crossVolume) vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (from === join(local, newRel)) throw Object.assign(new Error("cross device"), { code: "EXDEV" });
+      return rename(from, to);
+    });
     const target = (await prepareTask(local, join(local, "hq/product"), newId))!;
     expect(await readFile(join(target, newRel), "utf8")).toBe(body.replace(id, newId));
     expect(await git(target, "status", "--porcelain")).toBe(`?? ${newRel}`);
     await expect(readFile(join(local, newRel))).rejects.toThrow();
     expect(await readFile(join(local, "unrelated.txt"), "utf8")).toBe("stay here");
   });
+  it.each(["EXDEV", "EACCES"])("retains original intake when transfer fails with %s", async (code) => {
+    const newId = "MO-26-09-13-17.08.16";
+    const newRel = rel.replace(id, newId);
+    const intake = body.replace(id, newId);
+    await writeFile(join(local, newRel), intake);
+    vi.spyOn(fs, "rename").mockRejectedValue(Object.assign(new Error("rename refused"), { code }));
+    const copy = vi.spyOn(fs, "cp").mockRejectedValue(Object.assign(new Error("copy failed"), { code: "ENOSPC" }));
+    await expect(prepareTask(local, join(local, "hq/product"), newId)).rejects.toMatchObject({ code: code === "EXDEV" ? "ENOSPC" : "EACCES" });
+    expect(await readFile(join(local, newRel), "utf8")).toBe(intake);
+    expect(copy).toHaveBeenCalledTimes(code === "EXDEV" ? 1 : 0);
+  });
+
   it("resumes a remote-only claim and preserves its existing branch code", async () => {
     const branch = `${id.toLowerCase()}-remote-task`;
     await git(source, "checkout", "-b", branch);
@@ -233,6 +274,7 @@ describe("one worktree per implementation task", () => {
     await git(source, "commit", "-am", "task work"); await git(source, "push", "origin", branch);
     const target = await resumeTask(local, id);
     expect(await git(target, "branch", "--show-current")).toBe(branch);
+    expect(dirname(dirname(target))).toBe(join(await realpath(dir), "task-roots"));
     expect(await readFile(join(target, "code.txt"), "utf8")).toBe("task implementation\n");
     expect(await resumeTask(local, id)).toBe(target);
   });

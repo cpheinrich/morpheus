@@ -1,5 +1,44 @@
 # Decisions
 
+## Task worktrees use durable per-user storage — 2026-12-07
+
+MO-26-12-07-12.05.54, issue #423. The maintainer's follow-up asks for a durable root while
+preserving active checkouts. New claims and remote-only recovery use `~/.morpheus/worktrees/`,
+with an absolute `MORPHEUS_WORKTREE_ROOT` device override. Existing worktrees resume in place.
+The inventory warns for linked checkouts under current system temp; cleanup proofs are unchanged.
+This supersedes only the storage location in the October 13 system-temp decision. Keeping task
+checkouts outside source directories and removing them after verified merge still apply.
+Use native Node path/filesystem and the existing Git lifecycle; this small domain-specific location
+change needs no generic module or dependency. One device override suffices; no manifest setting.
+Intake and idle search-state moves share an EXDEV-only copy fallback, preserving source data until
+copy succeeds. Considered fs-extra 11.4.1 (registry modified 2026-09-22, three dependencies);
+native Node cp/rename/rm cover these two owned paths without that dependency.
+
+## Eight automatic ordinary review turns — 2026-12-07
+
+[MO-26-12-07-09.22.50](../hq/product/roadmap/MO-26-12-07-09.22.50-raise-review-limit.md)
+raises the automatic limit to eight ordinary turns, counting the initial review and all incomplete
+turns. Chris chose eight to bound review churn while giving long sessions room for genuine ongoing
+iterations. Aim for an initial review and one focused response. Fix substantive findings, avoid
+unnecessary changes, and ship promptly once the review clears and required checks pass.
+Each ordinary turn after the eighth requires its own explicit `humanAuthorization`. One bounded
+finalization-only turn stays outside the count. Historical records keep their existing compatibility.
+
+Supersedes: [Reviews never wait on approval inside five turns, and any fresh reviewer may continue](#reviews-never-wait-on-approval-inside-five-turns-and-any-fresh-reviewer-may-continue)
+only for the numerical cap. The fresh-reviewer handoff, substantive blocking, timing, clearance,
+and coverage rules still apply.
+
+## Claude CLI context credit follows a literal target checkout — 2026-11-30
+
+MO-26-11-30-12.18.18, issue #687. Recognize only a literal absolute cd plus a
+single context lookup; reuse projectRoot and observeTaskContext to validate the
+project, visible citation and current text. Preserve Factory pins for shell
+workdir overrides too. No shell is executed by the hook and MCP remains scoped
+to its launching repository. Considered shell-quote 1.12.0 (registry modified
+2026-10-02, no runtime dependencies); a general shell parser would accept more
+syntax than this deliberately bounded provenance recognizer needs. Keep the
+small recognizer in the existing read hook.
+
 ## Context MCP accepts explicit same-repository review worktrees — 2026-11-23
 
 MO-26-11-23-12.02.14, issue #691. All five context tools accept an optional absolute
@@ -380,6 +419,26 @@ boundaries, before the result limit. Keep ordinary MiniSearch/source-weight rank
 each group and preserve explicit project callbacks as a full ranking override. This is a
 small domain-specific correction using the existing MiniSearch dependency, with no second
 index, payload version, search provider or new package.
+
+**Retain MiniSearch for HQ search after the Orama comparison** — 2026-12-03.
+MO-26-12-03-01.16.33. Orama 3.1.18 with stop words and fuzzy-on-miss searched
+faster in memory, but retrieved fewer known targets in the first 12 results on
+both Darwin and Lakina catalogues and required about seven times the compressed
+index transfer. Keep the existing build-time index, lazy browser loading and
+private versioned cache. Reconsider only with better labelled retrieval quality
+and a compact browser-safe payload. The measurements and limits are in the
+[worklog](worklog/2026-12-03-evaluate-orama-hq-search.md).
+
+**Retain MiniSearch after the TinySearch WASM comparison** — 2026-12-03.
+MO-26-12-03-01.50.21. TinySearch 0.11.1 produced a smaller WASM-plus-metadata
+transfer and faster raw queries, but its exact and Xor8 indexes retrieved fewer
+known targets in the first 12 results on both Darwin and Lakina. The exact
+index missed all 22 typo targets in each corpus; the stock JavaScript loader
+also grows WASM memory for every query. Keep the existing search implementation
+and deploy nothing. The [combined comparison and limits](worklog/2026-12-03-evaluate-tinysearch-hq.md)
+extend the Orama result above.
+
+<a id="reviews-never-wait-on-approval-inside-five-turns-and-any-fresh-reviewer-may-continue"></a>
 
 **Reviews never wait on approval inside five turns, and any fresh reviewer may continue** —
 2026-10-30. MO-26-10-30-14.56.24. Evo's CD staging channel stalled from 2026-10-26 because a

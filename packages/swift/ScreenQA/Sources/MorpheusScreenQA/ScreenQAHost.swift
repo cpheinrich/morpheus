@@ -2,17 +2,28 @@ import Combine
 import SwiftUI
 import UIKit
 
+private struct ScreenQAActiveToolbarHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
 private struct ScreenQAInactiveLauncherTrailingInsetKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
 extension EnvironmentValues {
-    /// Full-screen controls that lay out against the hardware inset can add this row above themselves.
-    @Entry public var screenQAActiveToolbarHeight: CGFloat = 0
+    /// Screen QA no longer sets this, so it stays 0: the toolbar draws in its own window above the app.
+    @available(
+        *, deprecated, message: "Screen QA no longer reserves layout. Remove the reserved row; this stays 0."
+    )
+    public var screenQAActiveToolbarHeight: CGFloat {
+        get { self[ScreenQAActiveToolbarHeightKey.self] }
+        set { self[ScreenQAActiveToolbarHeightKey.self] = newValue }
+    }
 
-    /// Horizontal room for an inactive QA tile in a custom full-screen header. Consumers that
-    /// use this space can lay out against the hardware safe area rather than a modal's QA inset.
-    /// Keep the reservation during capture so hiding QA chrome does not move the underlying UI.
+    /// Screen QA no longer sets this, so it stays 0: the launcher draws in its own window above the app.
+    @available(
+        *, deprecated, message: "Screen QA no longer reserves layout. Remove the reserved inset; this stays 0."
+    )
     public var screenQAInactiveLauncherTrailingInset: CGFloat {
         get { self[ScreenQAInactiveLauncherTrailingInsetKey.self] }
         set { self[ScreenQAInactiveLauncherTrailingInsetKey.self] = newValue }
@@ -20,24 +31,18 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Reserves the launcher's row on screens whose headers cannot share its trailing slot.
-    public func screenQAReserveLauncherRow(when needed: Bool = true, background: Color = .clear) -> some View {
-        modifier(ScreenQALauncherRow(needed: needed, background: background))
-    }
-}
+    /// Compatibility for apps that anchored Screen QA to a tab row.
+    @available(
+        *, deprecated, message: "Screen QA uses the window's bottom safe area. Remove this modifier."
+    )
+    public func screenQABottomNavigation() -> some View { self }
 
-private struct ScreenQALauncherRow: ViewModifier {
-    @Environment(\.screenQAInactiveLauncherTrailingInset) private var launcherInset
-    let needed: Bool
-    let background: Color
-
-    func body(content: Content) -> some View {
-        let reservesRow = needed && launcherInset > 0
-        content
-            .padding(.top, reservesRow ? ScreenCommentLauncher.reservedRowHeight : 0)
-            .background {
-                if reservesRow { background.ignoresSafeArea(edges: .top) }
-            }
+    /// Compatibility for apps that previously reserved a separate launcher row.
+    @available(*, deprecated, message: "Screen QA never reserves app layout. Remove this modifier.")
+    public func screenQAReserveLauncherRow(when needed: Bool = true, background: Color = .clear)
+        -> some View
+    {
+        self
     }
 }
 
@@ -86,6 +91,8 @@ public struct ScreenQAPinContext {
 public struct ScreenQABatchHandoff {
     /// Whether the handoff can be offered to this account right now.
     public var isAvailable: Bool
+    /// When false, eligible hosts show the switch disabled and cannot select a new handoff.
+    public var allowsNewHandoffs: Bool
     public var title: String
     public var detail: String
     public var optionTitle: String
@@ -107,9 +114,11 @@ public struct ScreenQABatchHandoff {
         accessibilityIdentifier: String, optionAccessibilityIdentifier: String, completionMessage: String,
         maximumMessageBytes: Int, completionTitle: String = "Comments saved",
         retryMessage: String = "Comments saved. The next step still needs confirmation.",
-        retryTitle: String = "Retry handoff", queue: @escaping ScreenCommentSession.HandoffQueue
+        retryTitle: String = "Retry handoff", allowsNewHandoffs: Bool = true,
+        queue: @escaping ScreenCommentSession.HandoffQueue
     ) {
         self.isAvailable = isAvailable
+        self.allowsNewHandoffs = allowsNewHandoffs
         self.title = title
         self.detail = detail
         self.optionTitle = optionTitle
@@ -127,9 +136,12 @@ public struct ScreenQABatchHandoff {
 
 /// The host's typed adapters. Rebuilt on every render, so each value is the app's current state.
 public struct ScreenQAConfiguration {
-    /// A dictation accessory for the comment editor: the draft, a flag the accessory sets while it
-    /// is busy (Save waits for it), and a callback that ends editor focus when dictation starts.
+    /// A dictation accessory for the comment editor and review notes: the draft, a flag the
+    /// accessory sets while it is busy, and a callback that ends editor focus when dictation starts.
     public typealias Dictation = (Binding<String>, Binding<Bool>, @escaping () -> Void) -> AnyView
+    /// An opt-in editor accessory with a stable draft scope and protected artifact directory.
+    /// When set, it replaces `dictation` in the pin editor; Review notes keep `dictation`.
+    public typealias DraftAccessory = (ScreenQADraftAccessoryContext) -> AnyView
 
     /// The app's name in progress and error copy.
     public var appName: String
@@ -140,15 +152,20 @@ public struct ScreenQAConfiguration {
     public var isAvailable: Bool
     /// Whether the app is in the foreground. Pins and automatic reviews need it.
     public var isForeground: Bool
-    /// Whether the launcher shows. It may show to people who cannot comment; they get the
-    /// access explanation instead.
+    /// Whether to offer the launcher to an eligible account.
     public var showsLauncher: Bool
     /// The current screen or tab name that prefixes each pin's screen identity.
     public var screenName: String
-    /// Why the launcher does nothing for an account without access.
+    /// Kept for source compatibility with configurations that supplied access prompt text.
     public var accessExplanation: String
     /// The transport: stores one comment as a report, idempotently on its stable id.
     public var send: ScreenCommentSession.Sender
+    /// Opt in to photo picking by supplying a sender that stores context photos beside the screenshot.
+    public var sendWithPhotos: PhotoSender?
+    public typealias PhotoSender = @MainActor (
+        ScreenCommentRecord, Data, String, String?, [String: Any]?, ScreenQAAttachedPhotos,
+        @escaping @MainActor (Double) -> Void
+    ) async throws -> Void
     /// Optional app diagnostics frozen at pin time.
     public var snapshot: ((ScreenQAPinContext) -> QASnapshot?)?
     /// Optional dictation in the editor.
@@ -159,14 +176,24 @@ public struct ScreenQAConfiguration {
     public var handoff: ScreenQABatchHandoff?
     /// Whether Review offers notes for a batch. Hide the field if the host does not store batch notes.
     public var showsBatchNotes: Bool
+    /// Optional Live QA transport and capture policy for the active toolbar.
+    public var liveSession: ScreenQALiveSessionConfiguration?
+    /// Optional backend-aligned text limits; the default keeps the original limits.
+    public var textLimits: ScreenQATextLimits
+    /// Optional durable accessory for the pin editor. See `ScreenQADraftAccessoryContext`.
+    public var draftAccessory: DraftAccessory?
 
     public init(
         appName: String, theme: ScreenQATheme = .standard, accountID: String?, isAvailable: Bool,
-        isForeground: Bool, showsLauncher: Bool, screenName: String, accessExplanation: String,
+        isForeground: Bool, showsLauncher: Bool, screenName: String, accessExplanation: String = "",
         send: @escaping ScreenCommentSession.Sender, snapshot: ((ScreenQAPinContext) -> QASnapshot?)? = nil,
         dictation: Dictation? = nil, decorateSheet: @escaping (AnyView) -> AnyView = { $0 },
-        handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true
+        handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true,
+        liveSession: ScreenQALiveSessionConfiguration? = nil,
+        textLimits: ScreenQATextLimits = ScreenQATextLimits(), draftAccessory: DraftAccessory? = nil
     ) {
+        self.textLimits = textLimits
+        self.draftAccessory = draftAccessory
         self.appName = appName
         self.theme = theme
         self.accountID = accountID
@@ -181,23 +208,31 @@ public struct ScreenQAConfiguration {
         self.decorateSheet = decorateSheet
         self.handoff = handoff
         self.showsBatchNotes = showsBatchNotes
+        self.liveSession = liveSession
     }
 
     /// Whether a pin can be placed right now.
     public var canComment: Bool { isAvailable && accountID != nil && isForeground }
 
-    /// Whether Review offers the handoff for this batch now.
+    /// Whether a new handoff can be selected for this batch.
     func canHandOff(_ session: ScreenCommentSession) -> Bool {
-        guard let handoff, handoff.isAvailable else { return false }
+        guard let handoff, handoff.isAvailable, handoff.allowsNewHandoffs else { return false }
         return session.supportsHandoffBatch(maximumMessageBytes: handoff.maximumMessageBytes)
+    }
+
+    /// Whether Review shows a handoff switch, including the disabled paused state.
+    func showsHandoff(_ session: ScreenCommentSession) -> Bool {
+        guard let handoff, handoff.isAvailable else { return false }
+        return handoff.allowsNewHandoffs ? canHandOff(session) : !session.records.isEmpty
     }
 
     /// Sends the batch. A configured handoff's queue always goes with it, so a handoff chosen
     /// earlier for this draft completes even while a new one could not be offered.
     func submit(_ session: ScreenCommentSession, handoff choice: Bool? = nil) async {
         await session.submit(
-            currentUserID: accountID, isAllowed: isAvailable, handoff: choice,
-            maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue, send: send)
+            currentUserID: accountID, isAllowed: isAvailable, handoff: handoff?.allowsNewHandoffs == false ? nil : choice,
+            maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue,
+            sendWithPhotos: sendWithPhotos, send: send)
     }
 }
 
@@ -205,16 +240,18 @@ public struct ScreenQAConfiguration {
 @MainActor
 public final class ScreenQAController: ObservableObject {
     public let session: ScreenCommentSession
+    let live = ScreenQALiveSession()
     @Published public var placing = false
     @Published var candidate: ScreenCommentCandidate?
     @Published var showingReview = false
     @Published var capturing = false
     @Published var error: String?
-    @Published var showingHint = false
     @Published var showingExit = false
-    @Published var showingAccessExplanation = false
+    /// The pending pin the open editor recovered from storage, for its notice.
+    @Published var recoveredDraftID: String?
     /// The latest configuration the host rendered, read again after the capture delay.
     var configuration: ScreenQAConfiguration?
+    var liveSceneIsActive = false
 
     public init(session: ScreenCommentSession) {
         self.session = session
@@ -225,11 +262,58 @@ public final class ScreenQAController: ObservableObject {
 
     private var canComment: Bool { configuration?.canComment ?? false }
 
+    func startLive() {
+        guard let configuration, let accountID = configuration.accountID,
+            let liveConfiguration = configuration.liveSession, let window = live.window, let scene = window.windowScene
+        else { return }
+        placing = false
+        live.start(
+            accountID: accountID, configuration: liveConfiguration,
+            eligible: { [weak self, weak window, weak scene] in
+                self?.ownsLiveSession(for: accountID, in: window, scene: scene) == true
+            },
+            isActive: { [weak self, weak scene] in
+                self?.liveSceneIsActive == true && self?.configuration?.isForeground == true
+                    && scene?.activationState == .foregroundActive
+            },
+            context: { [weak self, weak window] in self?.liveCaptureContext(in: window) },
+            pinPolicy: { [weak self] name, size in
+                guard let self, !self.isLiveCapturePaused,
+                    let live = self.configuration?.liveSession, live.enablesPins else { return nil }
+                return live.capture(name, size)
+            },
+            capture: { [weak window] context in
+                guard let window else { return nil }
+                return ScreenCommentCapture.liveScreen(in: window, policy: context.policy)
+            })
+    }
+
+    private func ownsLiveSession(for accountID: String, in window: UIWindow?, scene: UIWindowScene?) -> Bool {
+        guard let window, let scene, window.windowScene === scene, live.window === window,
+            session.isActive, let configuration, configuration.isAvailable,
+            configuration.accountID == accountID, configuration.liveSession?.isAvailable == true
+        else { return false }
+        return ScreenCommentCapture.appWindow(in: scene, includingInactive: true) === window
+    }
+
+    private func liveCaptureContext(in window: UIWindow?) -> ScreenQALiveSession.CaptureContext? {
+        guard let configuration, let live = configuration.liveSession, let window,
+            !isLiveCapturePaused else { return nil }
+        let size = window.bounds.size
+        let policy = live.capture(configuration.screenName, size)
+        guard policy != .exclude else { return nil }
+        return .init(screenName: configuration.screenName, size: size, policy: policy)
+    }
+
+    private var isLiveCapturePaused: Bool {
+        placing || capturing || candidate != nil || showingReview || showingExit
+    }
+
     /// Ends QA mode and every sheet, prompt and pin it had open.
     func close() {
+        live.stop()
         session.close()
         showingExit = false
-        showingAccessExplanation = false
         placing = false
         candidate = nil
         showingReview = false
@@ -240,8 +324,6 @@ public final class ScreenQAController: ObservableObject {
             requestExit()
         } else if canComment {
             begin()
-        } else {
-            showingAccessExplanation = true
         }
     }
 
@@ -249,34 +331,53 @@ public final class ScreenQAController: ObservableObject {
         guard canComment, !session.isActive else { return }
         session.useAccount(configuration?.accountID)
         session.activate()
+        if resumePendingDraft() { return }
         placing = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     func beginPlacement() {
         guard canComment, session.isActive, !placing, !session.isUploading else { return }
+        if resumePendingDraft() { return }
         placing = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
-    func showHint() {
-        withAnimation(.easeOut(duration: 0.2)) { showingHint = true }
-        Task {
-            try? await Task.sleep(for: .seconds(2.5))
-            withAnimation(.easeOut(duration: 0.2)) { showingHint = false }
-        }
+    /// Reopens the unsaved pin with its original screenshot. One pending pin at a time.
+    @discardableResult
+    func resumePendingDraft() -> Bool {
+        guard candidate == nil, let draft = session.pendingDraft, let image = session.pendingImage(),
+            let id = UUID(uuidString: draft.id)
+        else { return false }
+        let target = session.liveTargets[draft.id] ?? ScreenCommentLiveTarget(
+            view: nil, pointInView: .zero, screenID: draft.metadata.screenID,
+            screenPoint: CGPoint(
+                x: draft.metadata.pinX * draft.metadata.screenWidth, y: draft.metadata.pinY * draft.metadata.screenHeight))
+        recoveredDraftID = draft.id
+        candidate = ScreenCommentCandidate(
+            id: id, image: image, jpeg: Data(), metadata: draft.metadata, liveTarget: target,
+            capturedAt: draft.capturedAt)
+        return true
+    }
+
+    /// Clears an editor dismissed with nothing worth keeping; any text or pending accessory
+    /// work stays as a resumable draft.
+    func editorDismissed() {
+        recoveredDraftID = nil
+        do { try session.dropPendingDraftIfUnchanged() } catch { self.error = error.localizedDescription }
     }
 
     func requestExit() {
         placing = false
-        showingHint = false
         guard !session.isUploading else {
             error = ScreenCommentSessionError.uploadInProgress(appName: session.appName).localizedDescription
             return
         }
-        if session.records.contains(where: { !$0.uploaded }) {
+        live.cancelAuthorization()
+        if session.records.contains(where: { !$0.uploaded }) || session.pendingDraft != nil {
             showingExit = true
         } else {
+            live.stop()
             session.close()
         }
     }
@@ -307,21 +408,26 @@ public final class ScreenQAController: ObservableObject {
                 return
             }
             do {
-                candidate = ScreenCommentCandidate(
+                let captured = ScreenCommentCandidate(
                     id: captureID, image: image,
                     jpeg: try ScreenCommentCapture.jpeg(from: image),
                     metadata: metadata,
                     liveTarget: liveTarget, capturedAt: capturedAt,
                     snapshot: snapshot?.recordingScreenshot(at: Date())
                 )
+                // Durable before the editor opens: screenshot, pin metadata and (empty) text.
+                try session.stage(captured)
+                candidate = captured
             } catch { self.error = error.localizedDescription }
         }
     }
 }
 
-/// Hosts QA mode around the app's content: the header's reserved row, the launcher and header
-/// windows above every sheet, the editor and Review, and the account and availability lifecycle.
+/// Hosts QA mode around the app's content: the launcher and toolbar windows above every sheet, the
+/// editor and Review, and the account and availability lifecycle. The app's content and its
+/// presentations keep their own layout and safe areas while QA opens, closes or captures.
 public struct ScreenQAHost<Content: View>: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var controller: ScreenQAController
     @ObservedObject private var session: ScreenCommentSession
     private let configuration: ScreenQAConfiguration
@@ -336,35 +442,29 @@ public struct ScreenQAHost<Content: View>: View {
         self.content = content()
     }
 
-    private var reservesToolbarRow: Bool { session.isActive && configuration.canComment }
-    private var offersLauncher: Bool { configuration.showsLauncher && !reservesToolbarRow }
+    private var isCommenting: Bool { session.isActive && configuration.canComment }
+    private var systemOverlayVisibility: Visibility {
+        configuration.isAvailable && configuration.accountID != nil ? .hidden : .automatic
+    }
+    private var offersLauncher: Bool {
+        configuration.showsLauncher && configuration.isAvailable && configuration.accountID != nil && !session.isActive
+    }
+    private var liveOwner: String? {
+        guard configuration.isAvailable, configuration.liveSession?.isAvailable == true
+        else { return nil }
+        return configuration.accountID
+    }
+
+    private var showsLive: Bool {
+        session.isActive && configuration.isForeground && scenePhase == .active && liveOwner != nil
+    }
 
     public var body: some View {
         controller.configuration = configuration
-        return VStack(spacing: 0) {
-            if reservesToolbarRow {
-                Color.clear.frame(height: ScreenCommentToolbar.rowHeight)
-            }
-            content
-        }
-        .environment(
-            \.screenQAInactiveLauncherTrailingInset,
-            offersLauncher
-                ? ScreenCommentLauncher.trailingInset + ScreenCommentLauncher.size : 0
-        )
-        .overlay(alignment: .bottom) {
-            if controller.showingHint && session.isActive {
-                Label("Tap + for another comment", systemImage: "plus.circle.fill")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 13)
-                    .foregroundStyle(.white)
-                    .background(.black.opacity(0.84), in: Capsule())
-                    .padding(.bottom, 86)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .environment(\.screenQAActiveToolbarHeight, reservesToolbarRow ? ScreenCommentToolbar.rowHeight : 0)
+        session.textLimits = configuration.textLimits
+        controller.liveSceneIsActive = scenePhase == .active
+        return content
+        .persistentSystemOverlays(systemOverlayVisibility)
         .background(gesture)
         .onAppear {
             session.useAccount(configuration.accountID)
@@ -379,12 +479,39 @@ public struct ScreenQAHost<Content: View>: View {
             }
         }
         .onChange(of: configuration.accountID) { _, uid in
+            // The previous account's editor closes; its draft stays in that account's storage.
+            controller.candidate = nil
             session.useAccount(uid)
             session.resumeAutomaticReviews(isAllowed: configuration.canComment)
         }
         .onChange(of: configuration.isAvailable) { _, available in
             if !available { controller.close() }
         }
+        .onChange(of: liveOwner) { old, _ in
+            if old != nil { controller.live.stop() }
+        }
+        .onReceive(session.$isActive) { active in
+            if !active { controller.live.stop() }
+        }
+        .onChange(of: showsLive) {
+            controller.live.captureEligibilityChanged()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { controller.live.stop() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { event in
+            handleLiveScene(event, as: .foregroundInactive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { event in
+            handleLiveScene(event, as: .foregroundActive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didEnterBackgroundNotification)) { event in
+            handleLiveScene(event, as: .background)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)) { event in
+            handleLiveScene(event, as: .unattached)
+        }
+        .onDisappear { controller.live.stop() }
         .alert(
             "Screen comments",
             isPresented: Binding(
@@ -397,17 +524,32 @@ public struct ScreenQAHost<Content: View>: View {
             Text(controller.error ?? "Please try again.")
         }
         .alert(completionTitle, isPresented: $session.didComplete) {
+            if let reference = session.completedBatchReference {
+                Button("Copy Batch ID") {
+                    guard session.completedBatchReference == reference else { return }
+                    UIPasteboard.general.string = reference
+                }
+            }
             Button("Done") {}
         } message: {
-            Text(
-                session.didQueueHandoff
-                    ? configuration.handoff?.completionMessage ?? "All screen comments and screenshots were uploaded."
-                    : "All screen comments and screenshots were uploaded.")
+            Text(completionMessage)
         }
+    }
+
+    private func handleLiveScene(_ event: Notification, as state: UIScene.ActivationState) {
+        guard let scene = event.object as? UIScene, controller.live.window?.windowScene === scene else { return }
+        controller.live.sceneActivationChanged(state)
     }
 
     private var completionTitle: String {
         session.didQueueHandoff ? configuration.handoff?.completionTitle ?? "Comments saved" : "Comments saved"
+    }
+
+    private var completionMessage: String {
+        let uploaded = "All screen comments and screenshots were uploaded."
+        let message = session.didQueueHandoff ? configuration.handoff?.completionMessage ?? uploaded : uploaded
+        guard let reference = session.completedBatchReference else { return message }
+        return "\(message)\n\nBatch ID: \(reference)"
     }
 
     private var gesture: some View {
@@ -415,29 +557,41 @@ public struct ScreenQAHost<Content: View>: View {
         let editing = controller.candidate != nil || controller.showingReview
         return ScreenCommentGesture(
             configuration: configuration,
+            live: controller.live,
+            showsLive: showsLive,
+            onStartLive: controller.startLive,
             enabled: canComment && !editing && !controller.showingExit,
-            showsHeader: canComment && session.isActive && !controller.capturing && !editing
+            showsToolbar: canComment && session.isActive && !controller.capturing && !editing
                 && !controller.showingExit,
-            // Capture hides the chrome without moving the app or its sheets beneath the pin.
-            reservesHeaderSpace: reservesToolbarRow,
+            // Keeps the editor, Review and exit prompt's window while capture hides the chrome.
+            keepsOverlay: isCommenting,
             showsLauncher: offersLauncher && !controller.capturing,
-            launcherEnabled: !editing && !session.isUploading,
+            launcherEnabled: canComment && !session.isUploading,
             showingExit: $controller.showingExit,
-            showingAccessExplanation: $controller.showingAccessExplanation,
             candidate: $controller.candidate,
             showingReview: $controller.showingReview,
             onSave: { [session] candidate, message in
-                try session.add(candidate, message: message)
+                if session.pendingDraft?.id == candidate.id.uuidString {
+                    try session.savePendingDraft(message: message, reviewAllowed: canComment)
+                } else {
+                    try session.add(candidate, message: message)
+                }
                 session.resumeAutomaticReviews(isAllowed: canComment)
             },
-            onEditorDismissed: { [controller, session] in if session.isActive { controller.showHint() } },
+            recoveredDraftID: controller.recoveredDraftID,
+            onEditorDismissed: controller.editorDismissed,
             isPlacing: controller.placing,
             session: session,
-            tab: configuration.screenName,
             onToggle: controller.toggle,
-            onKeepDrafts: { [session] in session.close() },
+            onKeepDrafts: { [controller, session] in
+                controller.live.stop()
+                session.close()
+            },
             onDiscardDrafts: { [controller, session] in
-                do { try session.discard() } catch { controller.error = error.localizedDescription }
+                do {
+                    try session.discard()
+                    controller.live.stop()
+                } catch { controller.error = error.localizedDescription }
             },
             onAdd: controller.beginPlacement,
             onPlace: { [controller] point, hitView in
@@ -456,7 +610,7 @@ public struct ScreenQAHost<Content: View>: View {
                 controller.placing = false
                 controller.showingReview = true
                 // With a handoff on offer, or one chosen, the person decides in Review first.
-                if !configuration.canHandOff(session) && session.handoffOption == nil {
+                if !configuration.showsHandoff(session) && session.handoffOption == nil {
                     Task { await configuration.submit(session) }
                 }
             },

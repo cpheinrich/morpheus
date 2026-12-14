@@ -7,6 +7,7 @@ import { codexRootId } from "./codex-root.mjs";
 import { claudeMethods, factoryMethods, factorySpecs } from "./tool-contract.mjs";
 import { registerFleetTool } from "./fleet-mcp.mjs";
 import { dispatchFleet } from "./fleet-delegate.mjs";
+import { closeFleetSession } from "./fleet-session.mjs";
 const server = new McpServer({ name: "factory", version: "0.1.0" });
 const factoryArgs = (args, extra) => ({ ...args, rootKind: "codex", rootId: codexRootId(extra) });
 const task = {
@@ -72,7 +73,7 @@ for (const method of factoryMethods) {
       if (process.env[delegatedMarker] && method === "delegate")
         throw new Error("Delegated workers cannot delegate again.");
       const scoped = factoryArgs(args, extra);
-      const result = await dispatchFleet(method, scoped) ?? await call(`factory.${method}`, scoped);
+      const result = await dispatchFleet(method, scoped, { signal: extra.signal }) ?? await call(`factory.${method}`, scoped);
       return {
         content: [
           {
@@ -119,4 +120,16 @@ for (const method of claudeMethods) {
   );
 }
 registerFleetTool(server);
+
+// The stdio transport does not report a parent closing its write pipe.
+const onInputEnd = () => void server.close();
+process.stdin.once("end", onInputEnd);
+server.server.onclose = () => {
+  process.stdin.off("end", onInputEnd);
+  const deadline = setTimeout(() => process.exit(0), 1000);
+  void closeFleetSession().then(() => {
+    clearTimeout(deadline);
+    process.exit(0);
+  });
+};
 await server.connect(new StdioServerTransport());

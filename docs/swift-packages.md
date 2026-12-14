@@ -91,9 +91,10 @@ count” reads the combined `Results/summary.json`, writes the executed, failed 
 to the job summary, and fails the job when no test ran. Record that count and the artifact's
 `tested-sha.txt` when validating a release.
 
-Rendered checks attach images to the result bundle rather than writing files: for example,
-`ScreenCommentToolbarAppearanceTests` attaches `ScreenCommentToolbar-light.png` and
-`ScreenCommentToolbar-dark.png`, which the run exports into its screenshots artifact. Locally:
+The appearance tests attach light and dark Review and Exit glyphs to the result bundle.
+The offscreen render checks the text against a known background. Capture the appearance of
+native Liquid Glass from an app-hosted iOS test, where it can sample the actual background.
+To export the test attachments locally:
 
 ```sh
 qa_results="$(mktemp -d)"
@@ -110,8 +111,257 @@ Declare `https://github.com/cpheinrich/morpheus` in the app's `Package.swift` or
 reference with a release version requirement. Link the selected library product to the app target,
 resolve dependencies with the app's toolchain, and commit the resulting `Package.resolved`.
 
+Wrap the app in `ScreenQAHost` and lay out its navigation and presentations normally.
+The host supplies the current account and eligibility through `ScreenQAConfiguration`.
+
+```swift
+ScreenQAHost(controller: screenQA, configuration: configuration) {
+    screen
+}
+```
+
+Screen QA opens from a centered glass capsule with a thin line in the bottom safe area.
+The launcher gives way to individually spaced glass controls, including a labeled Exit.
+On iOS 26 and later these surfaces use native Liquid Glass. Older hosts use system
+material. For an eligible signed-in account the host requests that iOS hide persistent system
+overlays, including the Home indicator. iOS controls when the indicator appears and retains the
+Home gesture. An ineligible host uses the default system preference.
+
+Both QA states float above app presentations and move above a docked keyboard. A wrapped
+toolbar or a window without enough bottom inset floats higher to leave room for app navigation.
+The overlay passes touches through outside the QA controls, except during pin placement or
+while a QA sheet or prompt is open. A subtle tint marks when the next tap will place a pin.
+
+Remove `screenQABottomNavigation()` and any app padding used to make room for QA. The old
+modifier remains a source-compatible no-op, like `screenQAReserveLauncherRow`.
+`screenQAActiveToolbarHeight` and `screenQAInactiveLauncherTrailingInset` stay zero.
+
 Screen QA shows a batch Notes field in Review by default. Pass `showsBatchNotes: false` to
 `ScreenQAConfiguration` when the host cannot store those notes.
+
+#### Unsaved pin recovery
+
+A placed pin is written to the account's protected draft folder before the editor opens: the
+original JPEG as `<pin id>.jpg` and a `pendingDraft` entry (pin metadata, frozen diagnostics and
+editor text) in `pending.json`. Each edit rewrites the manifest atomically with complete file
+protection, and the folder stays excluded from backup. Opening a saved, unsent comment from Review
+stores the same kind of draft, marked `editsSavedComment`, while no other draft is pending.
+There is one pending draft per account. While it exists, the pin button reopens it rather than
+placing a new pin.
+
+- Backgrounding, Cancel and swipe-down dismissal keep a new pin, including an image-only pin.
+  Dismissal clears an unchanged edit when it has no pending accessory work.
+- After a relaunch, opening QA mode reopens the draft as **Unsaved comment** or **Unsaved edit**,
+  with the original screenshot and a notice that it stays on this device until Save or Discard.
+- Save turns a new pin into a saved comment with the same ID and screenshot, or replaces the saved
+  comment's text, in one manifest write. Nothing uploads until Send. **Discard comment** removes a
+  new pin's screenshot. **Discard changes** keeps the saved comment as it was. Both remove the
+  draft's accessory files. Review opens an unsaved edit with **Discard changes** and its
+  confirmation, never the new-pin copy.
+- An unsaved edit must be saved or discarded before its existing comment can be sent. Review
+  links to the unsaved edit. A successful Send moves a separate new pin to the next batch.
+  Discarding the session or choosing Discard drafts on exit removes the local session. An
+  account switch closes the editor and loads the selected account's drafts.
+- Only a read that fails because the manifest or its folder does not exist loads as a new, empty
+  account. Every other read error, including a permission or Data Protection denial that also
+  hides the file from an existence check, means the storage is temporarily unreadable. The session
+  then sets `draftStorageUnavailable`, keeps the files, and refuses draft, Notes and comment writes.
+  The `protectedDataDidBecomeAvailable` notification, or the same account ID passed to
+  `useAccount` again, reloads the original draft before any write.
+- Older manifests without `pendingDraft` still load, as do drafts stored without the optional
+  `revision`, `editsSavedComment` and `cancelledOperationIDs` keys. Older builds ignore the key and leave the
+  draft's JPEG unused in the folder. A corrupt or truncated manifest loads as an empty draft,
+  as before.
+
+#### Draft accessory
+
+`ScreenQAConfiguration(draftAccessory:)` takes `(ScreenQADraftAccessoryContext) -> AnyView`. It
+replaces `dictation` in the comment editor for a pending draft. Review notes keep `dictation`.
+The context has the same `text`, `isBusy` and `endEditing` values as Dictation, plus:
+
+| Member | Contract |
+|---|---|
+| `scope` | `ownerID` (configured account ID), `draftID` (the comment ID), `fieldID` (`"comment"`) and `draftRevision` identify the editor draft. A new edit of the same saved comment has a new revision. `batchID` is informational because sending other comments can move a new pin to another batch. |
+| `text` | The scope's draft text. It reads and writes only this owner, draft and revision. After an account switch, Save, Discard or a reopened edit it reads `""` and ignores writes. The editor's own text binding is scoped the same way. |
+| `artifactDirectory` | `accessories/<draftID>/<draftRevision>/` in the account folder. It is protected, excluded from backup, and the same after relaunch. It belongs to the pending draft revision only, never to the saved comment. The package deletes it on Save, Discard, comment removal, session discard and exit discard. A new edit of the same saved comment starts with an empty directory. |
+| `pendingOperations` | Operation IDs begun and not yet resolved, including after relaunch |
+| `begin(operationID:)` | Persists an unresolved operation. Save fails with `accessoryPending` until it is committed or cancelled, or the tester discards the draft. Replaying `begin` for a cancelled ID throws `accessoryOperationUnknown`. |
+| `commit(text:operationID:)` | Appends text for a begun operation and records the ID in the same atomic write. It returns `.inserted`, or `.alreadyApplied` for a replay. A cancelled or unknown operation is rejected. |
+| `cancel(operationID:)` | Resolves an operation without text and records the cancellation in the draft for the life of that revision, including across relaunches. Each operation ID is single use: once cancelled, neither `begin` nor `commit` accepts it. Cancelling an applied ID changes nothing. |
+
+Host ledger protocol for a crash-safe insert:
+
+1. Begin the operation, then store the result and its operation ID in `artifactDirectory`.
+2. Call `commit`.
+3. Clear the ledger only after `commit` returns. After a relaunch, replay any remaining ledger
+   entry. `.alreadyApplied` means the text was committed before the crash.
+
+On a write failure or `storageUnavailable`, keep the ledger for a retry after access returns.
+`wrongAccount` and `draftUnavailable` end the callback's scope, and `accessoryOperationUnknown` ends
+that operation. A missing `artifactDirectory` is not proof of disposal on its own: while protected
+storage is unavailable, files can be unreadable or hidden. Decide from the callback's error.
+
+Cleanup is best effort after the manifest write that disposes a draft. If the app stops before the
+accessory files are deleted, the next load of that account removes the UUID-named accessory folders
+of any draft ID other than the pending draft, and the pending draft's UUID-named folders for other
+revisions. Saved comments and the pending draft keep their JPEGs. Entries without a UUID name
+directly in the account folder, `accessories/` or the pending draft's ID folder are left alone. The host owns recording, device failures and transcription.
+
+#### Text limits
+
+Pass `ScreenQATextLimits` to `ScreenQAConfiguration.textLimits` to match the backend. A host
+can set `commentMaximumUTF8Bytes`, `commentMaximumUnicodeScalars`, and
+`notesMaximumUTF8Bytes`. The defaults keep the original 5,000-character comment rule and the
+2,000-UTF-16-unit notes clip.
+
+The package checks each configured limit against trimmed text. On Save, an oversized comment
+stays in its editable draft with the original screenshot. On Send, the package checks saved
+comments before recording an upload attempt, so an oversized unsent comment from an earlier
+build can still be edited. Text keeps its exact Unicode representation, including when an edit
+uses a canonically equivalent form with a different scalar count. The error explains the active limit. The separate handoff uses
+`maximumMessageBytes`.
+
+For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.
+The same ID remains visible on retry and appears in the success alert, where **Copy Batch ID**
+copies it. The ID uses the first two groups of the batch UUID in uppercase, such as
+`QA-1ABC23EF-45DE`. The sender and optional handoff receive the full UUID. To look up a batch,
+match the two displayed groups against the stored session UUIDs in the relevant app, then fetch
+all reports with the matched full UUID.
+
+Host-owned review screens can use `ScreenQAReviewNotes` with their own title, prompt, accessibility
+identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfiguration.Dictation`
+accessory and a busy binding. The caller can use that binding to disable submission during dictation.
+Setting `isEditable` to false disables the field and hides the dictation accessory.
+
+### Photos attached to Screen Comments
+
+Set `ScreenQAConfiguration.sendWithPhotos` to offer the system Photos picker in the durable
+comment editor and in batch Notes. The sender receives the pinned screenshot separately.
+`ScreenQAAttachedPhotos.comment` belongs to the report. Its `batch` images travel with the
+first report in the batch, so the host can store them once. Use the stable attachment IDs on
+retry, and return success only after all images and the report have been stored.
+
+Each field accepts three photos. The picker turns them into bounded JPEGs without original
+camera metadata. The draft keeps the JPEG files in the account's protected store. Editing and
+discarding use the same commit rules as comment text. Hosts that provide only `send` keep their
+existing editor and transport.
+
+### Pausing batch handoff
+
+Set `ScreenQABatchHandoff.allowsNewHandoffs` to false to keep the switch visible but disabled
+for available hosts once there are comments to send. Ordinary sends continue and a handoff
+already saved with a draft can still be retried. Pass an empty `detail` to omit the switch’s
+description.
+
+### Live Screen QA
+
+Pass `liveSession: ScreenQALiveSessionConfiguration(...)` to `ScreenQAConfiguration` to offer a
+phone button in the active QA toolbar. `liveSession` defaults to `nil`. Set `isAvailable` on the
+live configuration from current host eligibility. Rebuild `ScreenQAConfiguration` as the account,
+route, foreground, or eligibility changes. Keep `ScreenQAHost` mounted above the navigation stack
+so the call can continue across screens. Existing pin, Review, and Send All actions remain in the
+toolbar. Screen sampling pauses while placing a pin or showing the QA editor, Review, or exit prompt.
+
+```swift
+import AVFAudio
+
+var liveQA = ScreenQALiveSessionConfiguration(
+    isAvailable: mayStartLiveQA,
+    capture: { screenName, _ in screenName == "Account" ? .exclude : .allow },
+    start: { request in
+        let call = try await service.connect(id: request.id, accountID: request.accountID, event: request.event)
+        return ScreenQALiveTransport(
+            connection: call.connectionUpdates,
+            send: { frame in try await call.send(frame) },
+            setMuted: { muted, event in try await call.setMuted(muted, event: event) },
+            end: { event in await call.end(event: event) })
+    })
+liveQA.canStart = { await AVAudioApplication.requestRecordPermission() }
+```
+
+`service` and `call` in this example belong to the host. The shared package handles the UI,
+capture, and lifecycle. The host handles authorization, permissions, audio, diagnostics, transport,
+and storage. Keep `isAvailable` tied to account eligibility and set `NSMicrophoneUsageDescription`
+in the app. Use `ScreenQAConfiguration.isForeground` for the host's foreground state. The optional
+`canStart` callback awaits permission and returns true when granted or false when denied. After
+approval, the same tap can connect once the original window and scene are active and the account
+is still eligible. Backgrounding, leaving QA mode, losing the host view, and changes to account or
+eligibility discard the pending start. Keep `canStart` limited to authorization and open the
+transport and audio in `start`. Hosts that handle authorization elsewhere can omit `canStart` and
+offer Live when ready. Scene deactivation cancels a connection attempt. An established call
+keeps its transport across temporary foreground inactivity, including system prompts and periods
+of reconnection. Screen sampling resumes with a fresh sample only when the original scene is active
+and the host reports `isForeground` again.
+
+`start` receives a package-generated UUID and the active account ID. Return a transport
+when the call is ready, initially unmuted, or throw. A throwing start cleans up any resources it
+opened. If cancellation races with a successful start, the package ends the returned transport
+without starting capture. An optional connection stream reports `.reconnecting` while the host
+reconnects, `.live` on recovery, and `.failed` for a terminal failure. An absent stream or a stream
+that simply finishes leaves the last connection state in effect.
+
+`setMuted` returns when the microphone is in the requested state. An error ends the call and offers
+retry. `end` is called once per returned transport on user stop, QA mode exit, account change,
+loss of eligibility or the original window, scene backgrounding or disconnect, removal of the host,
+or terminal failure. The host should
+stop audio and fence late sends or mute completions at the start of `end`. These operations can
+overlap during cancellation, and an account switch can happen before cleanup completes.
+
+The capture policy runs on the main actor with the current `screenName` and window size in points.
+`.exclude` skips capture for that route, `.mask([CGRect])` fills those top-left-origin window
+rectangles with opaque black before comparison or encoding, and `.allow` captures the window.
+Invalid masks skip the frame. Include every sensitive region or exclude the route. The source is
+the foreground host window, with QA chrome housed in a separate window. It samples at 2 Hz and
+offers the first successful render immediately. Subsequent material changes begin uploads at least
+one second apart. One in-flight upload and one latest pending frame bound backpressure. When screen
+sampling pauses for scene inactivity, the package clears the pending frame and cancels the in-flight
+upload task. The host's `send` implementation should honor task cancellation before committing a
+frame. Throw from
+`send` when the receiver has not accepted the frame. The next eligible sample compares against the
+last successful frame, and a later successful send restores the Live status.
+
+`ScreenQALiveFrame` contains JPEG bytes, pixel width and height, and a `ScreenQALiveEvent`. The JPEG
+has a 1,024-pixel longest-edge limit and a 350,000-byte limit. Start, frames, mute, and end carry
+the same event fields. Serialize `capturedAt` (`Date`) as a UTC instant, for example ISO 8601 with
+`Z`. `elapsedMilliseconds` is monotonic from the start request. `sequence` starts at 1 and records
+event creation order per session. Suppressed or replaced captures can leave gaps, and async mute
+and frame delivery can arrive out of sequence. Use the session UUID and sequence as the event key.
+
+#### Numbered live pins
+
+Set `enablesPins: true` in `ScreenQALiveSessionConfiguration` before starting the call. While
+Live is connected, a 0.55-second press on the foreground app window captures the screen at that
+point. On a button, an eligible stationary hold places a pin and consumes that press. A short
+tap still activates the button. An accepted press plays one light haptic and briefly shows the
+numbered QA badge. The badge scales up around the pressed point and shrinks around that same
+point after 20 seconds. It disappears immediately when the original screen, target, capture
+eligibility, or call goes away. Reduce Motion disables scaling. The badge uses the accessibility
+identifier `screenQALivePin-<number>`. The manual QA editor still opens from the toolbar's pin action.
+
+`ScreenQALiveFrame.pin` is `ScreenQALivePin?`. Its `number` is an `Int` starting at 1 per call
+and capped at 9,999. `pinX` and `pinY` are `Double` values in `[0, 1]`, measured from the
+top-left of the uploaded JPEG. `screenID` is a `String` from the configured `screenName`.
+Use stable non-personal route identifiers and update them as navigation changes, including
+routes that reuse the same UIKit view. `elementClass` is a `String?` with a UIKit target class.
+Strings are trimmed and bounded to 120 UTF-16 units. Unicode control, format, surrogate,
+private-use and unassigned characters invalidate the field. Empty or invalid screen names
+decline placement. Target identifiers, view labels and values, and view hierarchy data are
+omitted. The original `frame.event` carries the instant and sequence of the press.
+
+The masked JPEG and annotation travel in the same frame through `send`. A pin over a mask
+or an excluded route is declined. The class is omitted if its target intersects a mask.
+For queued pins, the capture policy is rechecked using the original screen name and window
+size. Navigation can dismiss the badge while the allowed frame is still queued. Manual
+placement, QA sheets, a foreground interruption, or loss of ownership cancels applicable pin
+work. Honor task cancellation in `send` before committing the frame.
+
+Up to eight annotated frames can wait or upload at once. They retain press order and bypass
+ordinary duplicate detection and pacing. During an active call, a busy ordinary send keeps its
+slot, then queued pins take priority. The phone button stops new captures and gives accepted pins
+up to one second to upload before ending a normal hang-up. Eligibility loss still ends the call
+immediately. A full queue, reconnection, or unavailable capture declines new presses without
+a badge, haptic, or number. A failed encode or throwing send drops that frame and its number
+remains used. The session does not replay sends the host already attempted.
 
 A behavior change that more than one app would share is made here, not in the app: claim a
 Morpheus roadmap item and open a pull request, or, without write access, file a sanitized issue and

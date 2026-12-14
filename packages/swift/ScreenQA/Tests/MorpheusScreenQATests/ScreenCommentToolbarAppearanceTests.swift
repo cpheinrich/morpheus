@@ -7,18 +7,6 @@ import UIKit
 
 // Renders the toolbar with a synthetic session; no app or user data is involved.
 
-/// WCAG relative-luminance contrast ratio of two opaque colors.
-private func contrast(_ a: UIColor, _ b: UIColor) -> CGFloat {
-    func luminance(_ color: UIColor) -> CGFloat {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
-        color.getRed(&r, green: &g, blue: &b, alpha: &alpha)
-        func linear(_ c: CGFloat) -> CGFloat { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-    }
-    let (high, low) = (max(luminance(a), luminance(b)), min(luminance(a), luminance(b)))
-    return (high + 0.05) / (low + 0.05)
-}
-
 private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFloat] {
     let crop = try #require(image.cropping(to: rect))
     var pixels = [UInt8](repeating: 0, count: 4 * crop.width * crop.height)
@@ -41,52 +29,64 @@ private func renderedLuminance(in rect: CGRect, image: CGImage) throws -> [CGFlo
 
 @MainActor
 @Suite struct ScreenCommentToolbarAppearanceTests {
-    @Test(arguments: [UIUserInterfaceStyle.light, .dark])
-    func reviewAndExitPillsKeepTextContrast(style: UIUserInterfaceStyle) {
-        let traits = UITraitCollection(userInterfaceStyle: style)
-        let foreground = ScreenCommentToolbar.pillForeground.resolvedColor(with: traits)
-        let background = ScreenCommentToolbar.pillBackground.resolvedColor(with: traits)
-        var alpha: CGFloat = 0
-        background.getWhite(nil, alpha: &alpha)
-        #expect(alpha == 1, "an opaque pill does not take its contrast from what is behind it")
-        // WCAG AA for normal-size text; the former white pill in dark appearance scores about 1.
-        #expect(contrast(foreground, background) >= 4.5)
+    @Test(arguments: [ColorScheme.light, .dark])
+    func pinPlacementTintsTheAppOnlyWhileArmed(scheme: ColorScheme) throws {
+        let resting = try placementLuminance(isPlacing: false, scheme: scheme)
+        let armed = try placementLuminance(isPlacing: true, scheme: scheme)
+
+        #expect(abs(resting - 0.214) < 0.01)
+        #expect(abs(armed - (scheme == .light ? 0.171 : 0.263)) < 0.02)
     }
 
-    private func renderToolbar(theme: ScreenQATheme, scheme: ColorScheme) throws -> UIImage {
-        let session = makeSession()
-        let toolbar = ScreenCommentToolbar(
-            theme: theme, session: session, topInset: 0, isPlacing: false,
-            onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {}
-        )
-        .frame(width: 390)
-        .environment(\.colorScheme, scheme)
-        let renderer = ImageRenderer(content: toolbar)
-        renderer.scale = 2
-        return try #require(renderer.uiImage)
+    private func placementLuminance(isPlacing: Bool, scheme: ColorScheme) throws -> CGFloat {
+        let configuration = ScreenQAConfiguration(
+            appName: "Fixture", accountID: "fixture", isAvailable: true,
+            isForeground: true, showsLauncher: false, screenName: "Log", send: { _, _, _, _, _, _ in })
+        let overlay = ScreenCommentOverlay(
+            configuration: configuration, session: makeSession(), frame: .zero,
+            wraps: false, showsToolbar: false,
+            showingExit: .constant(false), candidate: .constant(nil), showingReview: .constant(false),
+            onSave: { _, _ in }, onEditorDismissed: {}, isPlacing: isPlacing,
+            onKeepDrafts: {}, onDiscardDrafts: {}, onAdd: {}, onPlace: { _ in },
+            onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {})
+            .frame(width: 100, height: 100)
+            .background(Color(white: 0.5))
+            .environment(\.colorScheme, scheme)
+        let image = try #require(ImageRenderer(content: overlay).cgImage)
+        return try #require(renderedLuminance(in: CGRect(x: 50, y: 50, width: 1, height: 1), image: image).first)
     }
 
     @Test(arguments: [ColorScheme.light, .dark])
-    func rendersToolbarInEachAppearance(scheme: ColorScheme) throws {
-        let image = try renderToolbar(theme: .standard, scheme: scheme)
-        let name = "ScreenCommentToolbar-\(scheme == .dark ? "dark" : "light").png"
-        Attachment.record(try #require(image.pngData()), named: name)
+    func reviewAndExitKeepContrastWithALightHostAccent(scheme: ColorScheme) throws {
+        var theme = ScreenQATheme.standard
+        theme.primary = Color(white: 0.8)
+        let toolbar = ScreenCommentToolbar(
+            theme: theme, session: makeSession(), isPlacing: false,
+            onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {}, wraps: false
+        )
+        .frame(width: 280, height: 46)
+        .background(scheme == .light ? .white : .black)
+        .environment(\.colorScheme, scheme)
+        .tint(Color(white: 0.8))
+        .environment(\.screenQAUsesNativeGlass, false)
 
-        // A light host accent makes inherited tint hard to read on a light capsule.
-        var lightAccent = ScreenQATheme.standard
-        lightAccent.primary = Color(white: 0.8)
-        let rendered = try #require(renderToolbar(theme: lightAccent, scheme: scheme).cgImage)
-        let pills = [
-            ("Review", CGRect(x: 40, y: 38, width: 1, height: 1), CGRect(x: 66, y: 24, width: 120, height: 31)),
-            ("Exit", CGRect(x: 492, y: 38, width: 1, height: 1), CGRect(x: 532, y: 25, width: 72, height: 29)),
+        // Native Liquid Glass is composited in the host window. Check the rendered glyphs
+        // separately so a light inherited tint cannot wash them out in the light appearance.
+        let renderer = ImageRenderer(content: toolbar)
+        renderer.scale = 2
+        let image = try #require(renderer.uiImage)
+        Attachment.record(try #require(image.pngData()), named: "ScreenCommentToolbar-\(scheme == .light ? "light" : "dark").png")
+
+        let rendered = try #require(image.cgImage)
+        let controls = [
+            ("Review", CGRect(x: 45, y: 32, width: 85, height: 28)),
+            ("Exit", CGRect(x: 376, y: 31, width: 58, height: 30)),
         ]
-        for (label, fillRect, textRect) in pills {
-            let fill = try #require(renderedLuminance(in: fillRect, image: rendered).first)
-            let text = try renderedLuminance(in: textRect, image: rendered)
-            let glyph = try #require(scheme == .dark ? text.max() : text.min())
-            let ratio = (max(fill, glyph) + 0.05) / (min(fill, glyph) + 0.05)
-            #expect(scheme == .dark ? fill < 0.25 : fill > 0.85, "\(label) uses the appearance's capsule fill")
-            #expect(ratio >= 4.5, "\(label) text meets 4.5:1 against its rendered capsule")
+        for (label, region) in controls {
+            let pixels = try renderedLuminance(in: region, image: rendered)
+            let lightest = try #require(pixels.max())
+            let darkest = try #require(pixels.min())
+            #expect((lightest + 0.05) / (darkest + 0.05) >= 4.5, "\(label) is legible against its own surface")
         }
     }
 }

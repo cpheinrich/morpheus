@@ -284,12 +284,33 @@ function serializedExcerpt(shown) {
 }
 async function recordTaskResult(payload, root, session, text) {
     const input = isObject(payload["tool_input"]) ? payload["tool_input"] : {};
-    const workdir = input["workdir"] ?? input["cwd"];
-    const source = typeof workdir === "string" && isAbsolute(workdir) ? await projectRoot(workdir) : root;
+    const command = payload["tool_name"] === "Bash" ? input["command"] : undefined;
+    const directory = contextCommandDirectory(command);
+    const workdir = directory === undefined ? input["workdir"] ?? input["cwd"] : directory;
+    const source = workdir === undefined ? root
+        : typeof workdir === "string" && isAbsolute(workdir) ? await projectRoot(workdir) : null;
     if (!source)
+        return;
+    if (process.env.MORPHEUS_CONTEXT_WORKTREE_PIN === "1" && source !== root)
         return;
     const { observeTaskContext } = await import("../context-search/task-start.js");
     await observeTaskContext(source, session, text);
+}
+/**
+ * Recognize only a literal directory followed by one context lookup. This selects
+ * the source to verify; the command alone never earns read credit. Expansions,
+ * redirects and further shell commands have ambiguous provenance and earn none.
+ */
+function contextCommandDirectory(command) {
+    if (typeof command !== "string" || !/^\s*cd(?:\s|$)/.test(command))
+        return undefined;
+    const word = String.raw `(?:'[^'\r\n]*'|"[^"\x24\x60\\\r\n]*"|[A-Za-z0-9_./:@%+=,-]+)`;
+    const pattern = new RegExp(String.raw `^cd[ \t]+(?:--[ \t]+)?(${word})[ \t]*&&[ \t]*(?:pnpm[ \t]+)?morpheus[ \t]+context[ \t]+(?:search|task-read)(?:[ \t]+${word})+[ \t]*$`);
+    const match = pattern.exec(command.trim());
+    if (!match)
+        return null;
+    const directory = match[1];
+    return directory.startsWith("'") || directory.startsWith('"') ? directory.slice(1, -1) : directory;
 }
 /** The payload with its session tag, provider and working directory, or null when it names no session. */
 function hookPayload(raw) {

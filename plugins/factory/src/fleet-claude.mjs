@@ -6,6 +6,7 @@ import { request as secureRequest } from 'node:https';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { managerInferenceOnly, managerProfile, managerSandbox } from './fleet-manager-triage.mjs';
 
 export const claudeOverage = event => event?.type === 'rate_limit_event' && event.rate_limit_info?.isUsingOverage === true;
 
@@ -63,7 +64,7 @@ async function relay(child, limit, closeInput) {
 
 // Restricted workers can reach only their per-invocation gateway relay. The
 // shared guardian owns the relay and child together, including on interruption.
-async function gatewayRelay(origin, token, model, capability) {
+async function gatewayRelay(origin, token, model, capability, packet) {
   const gateway = new URL(origin);
   const send = gateway.protocol === 'https:' ? secureRequest : request;
   const server = createServer(async (incoming, outgoing) => {
@@ -80,7 +81,9 @@ async function gatewayRelay(origin, token, model, capability) {
       }
       const data = Buffer.concat(chunks);
       const body = JSON.parse(data);
-      if (body.model !== model || body.speed === 'fast') { outgoing.writeHead(403).end(); return; }
+      if (body.model !== model || body.speed === 'fast' || (packet && !managerInferenceOnly(body))) {
+        outgoing.writeHead(403).end(); return;
+      }
       const headers = { 'content-type': 'application/json', 'content-length': data.length, authorization: `Bearer ${token}` };
       for (const key of ['anthropic-version', 'anthropic-beta', 'user-agent', 'x-app', 'accept']) {
         if (incoming.headers[key]) headers[key] = incoming.headers[key];
@@ -106,8 +109,14 @@ async function restrictedLaunch(command, args, roots) {
   const temp = join(home, 'tmp');
   await mkdir(temp, { recursive: true, mode: 0o700 });
   const capability = randomBytes(32).toString('hex');
-  const relay = await gatewayRelay(origin, token, args[args.indexOf('--model') + 1], capability);
+  const packet = roots === managerProfile;
+  const relay = await gatewayRelay(origin, token, args[args.indexOf('--model') + 1], capability, packet);
   const { port } = relay.address();
+  const relayEnv = { HOME: home, CLAUDE_CONFIG_DIR: home, TMPDIR: temp, CLAUDE_CODE_TMPDIR: temp,
+    ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_AUTH_TOKEN: capability };
+  if (packet) return { relay, command: '/usr/bin/sandbox-exec', args: [...managerSandbox(command, home, port), command, ...args],
+    env: { ...relayEnv, PATH: '/usr/bin:/bin', FACTORY_WORKER_RUN_ID: env.FACTORY_WORKER_RUN_ID,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_FAST_MODE: '1' } };
   const directories = [...roots, home].map((path, i) => [`WORKROOT${i}`, path]);
   const writable = directories.map(([name]) => `(subpath (param "${name}"))`).join(' ');
   const protectedPaths = roots.flatMap(path => ['.git', '.codex', '.agents'].map(entry => join(path, entry)));
@@ -117,8 +126,7 @@ async function restrictedLaunch(command, args, roots) {
     `(deny file-write* ${protectedRules})(deny network*)(allow network-outbound (remote tcp "localhost:${port}"))`;
   const params = [...directories, ...protectedParams].flatMap(([name, path]) => ['-D', `${name}=${path}`]);
   return { relay, command: '/usr/bin/sandbox-exec', args: ['-p', policy, ...params, command, ...args],
-    env: { ...env, HOME: home, CLAUDE_CONFIG_DIR: home, TMPDIR: temp, CLAUDE_CODE_TMPDIR: temp,
-      ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_AUTH_TOKEN: capability } };
+    env: { ...env, ...relayEnv } };
 }
 
 async function invokeClaude(limit, command, args, roots) {

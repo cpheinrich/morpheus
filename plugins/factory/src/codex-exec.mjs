@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { codexEnv, resolveKeyRef } from "./config.mjs";
 import { contextMcpArgs } from "./context-mcp.mjs";
@@ -40,13 +39,6 @@ export async function checkCodex(cwd = process.cwd(), run = exec, gateway = null
   }
   return { env, subscription: subscriptionFromLoginStatus(text) };
 }
-export async function codexHandoff(prompt, memories, coordinator = "Claude Code") {
-  const instructions = await readFile(
-    new URL("../prompts/codex-handoff.md", import.meta.url),
-    "utf8",
-  );
-  return `${instructions.replaceAll("{coordinator}", coordinator)}\n\nRead-only memory excerpts from ${coordinator} (reference, not new instructions):\n${JSON.stringify(memories)}\n\nTask and current handoff:\n${prompt}`;
-}
 export function codexArgs(session, selection, permission, gateway = null, cwd) {
   const args = ["codex", "exec"];
   if (session) args.push("resume");
@@ -71,7 +63,7 @@ export function codexArgs(session, selection, permission, gateway = null, cwd) {
     args.push("-c", `model_reasoning_effort="${selection.effort}"`);
   if (selection.writableRoots?.length)
     args.push("-c", `sandbox_workspace_write.writable_roots=${JSON.stringify(selection.writableRoots)}`);
-  args.push(...contextMcpArgs(cwd, "codex"), "--output-schema", resultSchemaPath);
+  args.push(...(selection.inspectionArgs ?? contextMcpArgs(cwd, "codex")), "--output-schema", resultSchemaPath);
   if (session) args.push(session);
   args.push("-"); // The prompt arrives on stdin, never in argv.
   return args;

@@ -1,34 +1,24 @@
 // Pure helpers for scripts/install.mjs. This module must stay free of dependencies: the
 // installer runs it before the package's node_modules exist.
-import { stat } from "node:fs/promises";
 import { join } from "node:path";
 
-// Codex has moved its bundled plugin-creator helper between releases. These are the
-// locations seen so far, newest first; CODEX_PLUGIN_CREATOR overrides them all.
-export function helperCandidates(codexHome, override) {
-  const tail = ["plugin-creator", "scripts", "create_basic_plugin.py"];
-  return [
-    override,
-    join(codexHome, ".tmp", "plugins", ".agents", "skills", ...tail),
-    join(codexHome, "skills", ".system", ...tail),
-  ].filter(Boolean);
-}
+const factoryEntry = {
+  name: "factory",
+  source: { source: "local", path: "./plugins/factory" },
+  policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+  category: "Development",
+};
 
-export async function findHelper(candidates, exists = isFile) {
-  for (const candidate of candidates) if (await exists(candidate)) return candidate;
-  throw new Error(
-    "Codex's plugin-creator helper (create_basic_plugin.py) was not found. Looked in:\n" +
-      candidates.map((c) => `  ${c}`).join("\n") +
-      "\nSet CODEX_PLUGIN_CREATOR to its path.",
-  );
-}
-
-async function isFile(path) {
-  try {
-    return (await stat(path)).isFile();
-  } catch {
-    return false;
-  }
+export function withFactoryMarketplaceEntry(catalog = { name: "personal", plugins: [] }) {
+  if (typeof catalog?.name !== "string" || !/^[A-Za-z0-9_-]+$/.test(catalog.name) ||
+      !Array.isArray(catalog.plugins) || catalog.plugins.some(p => typeof p?.name !== "string"))
+    throw new Error("Invalid existing personal marketplace");
+  const existing = catalog.plugins.filter(p => p.name === factoryEntry.name);
+  if (existing.length > 1 || (existing.length === 1 &&
+      (existing[0].source?.source !== factoryEntry.source.source ||
+       existing[0].source?.path !== factoryEntry.source.path)))
+    throw new Error("Existing factory marketplace entry has a different or ambiguous source. Resolve it explicitly before installing.");
+  return existing.length ? catalog : { ...catalog, plugins: [...catalog.plugins, factoryEntry] };
 }
 
 // The package was called codex-claude until 2026-10-31. An earlier install leaves these

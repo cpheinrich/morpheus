@@ -2512,7 +2512,7 @@ describe("ios-testflight-upload action", () => {
     expect(tooling?.run).toContain("shasum -a 256 --check");
     expect(tooling?.run).not.toContain("brew install asccli");
     expect(tooling?.run).not.toContain("--build-from-source");
-    expect(tooling?.run).toContain("brew install getsentry/tools/sentry-cli");
+    expect(tooling?.run).not.toContain("brew install getsentry/tools/sentry-cli");
   });
 
   it("archives unsigned, and can never mint an Apple certificate", async () => {
@@ -2558,8 +2558,10 @@ describe("ios-testflight-upload action", () => {
     expect(raw).toContain('--file "$IPA_PATH"');
     expect(raw).toContain("builds next-number");
     const distribution = await readFile(join(ACTION_DIR, "distribute-testflight.sh"), "utf8");
-    expect(distribution).toContain("builds add-beta-group");
+    expect(distribution).toContain("distribute-groups.py");
     expect(distribution).toContain("processingState");
+    expect(distribution).toContain('ASC_DISTRIBUTION_DEADLINE="$processing_deadline"');
+    expect(distribution).toContain('PROCESSING_POLL_SECONDS="$PROCESSING_POLL_SECONDS"');
   });
 
   it("seeds declared entitlements before export and rejects their loss before upload", async () => {
@@ -3629,23 +3631,11 @@ describe("beta app review submission", () => {
    * into an error code, and only fails when no submission exists at all.
    */
   it("treats a pending review as success and a genuine error as failure", async () => {
-    const script = await readFile(join(actionDir, "distribute-testflight.sh"), "utf8");
+    const script = await readFile(join(actionDir, "distribute-groups.py"), "utf8");
     expect(script).toMatch(/pending:sibling-build-in-review/);
     expect(script).toMatch(/pending:this-build-/);
     expect(script).toMatch(/betaAppReviewSubmission"/);
     expect(script).toMatch(/sys\.exit\(1\)/);
-  });
-
-  /**
-   * bash misparses an apostrophe inside a heredoc nested in a command
-   * substitution, and the failure is an unhelpful "unexpected EOF" pointing at
-   * the wrong line. This cost a debugging round; the guard is one line.
-   */
-  it("keeps apostrophes out of the embedded python heredoc", async () => {
-    const script = await readFile(join(actionDir, "distribute-testflight.sh"), "utf8");
-    const body = script.split("<<'PYTHON'\n")[1]?.split("\nPYTHON")[0] ?? "";
-    expect(body.length).toBeGreaterThan(0);
-    expect(body).not.toMatch(/'/);
   });
 });
 
@@ -4212,9 +4202,12 @@ describe("gh-manager.yml", () => {
   it("is reusable, pins its tooling to an exact commit, and takes every credential as a secret", async () => {
     const wf = (await read("gh-manager.yml")) as Manager;
     expect(wf.on?.workflow_call?.inputs?.["morpheus-sha"]?.required).toBe(true);
-    expect(Object.keys(wf.on?.workflow_call?.secrets ?? {}).sort()).toEqual(["app_id", "app_private_key", "claude_code_oauth_token"]);
+    expect(Object.keys(wf.on?.workflow_call?.secrets ?? {}).sort()).toEqual([
+      "app_id", "app_private_key", "claude_code_oauth_token", "fleet_controller_json", "fleet_repair_actions_read_token",
+      "fleet_repair_approval_json", "fleet_repair_controller_json",
+    ]);
     expect(wf.permissions).toEqual({ contents: "read" });
-    for (const job of ["sweep", "session", "apply"]) {
+    for (const job of ["sweep", "session", "fleet", "fleet-repair", "fleet-repair-apply", "apply"]) {
       const checkout = wf.jobs?.[job]?.steps?.find(step => step.with?.repository === "cpheinrich/morpheus");
       expect(checkout?.with?.ref, `${job} tooling ref`).toBe("${{ inputs.morpheus-sha }}");
       expect(checkout?.with?.["persist-credentials"], `${job} tooling credentials`).toBe(false);
@@ -4282,14 +4275,84 @@ describe("gh-manager.yml", () => {
     expect(String(upload?.with?.path)).toContain("${{ runner.temp }}/manager/evidence-${{ matrix.pr }}/");
   });
 
+  it("submits to Fleet only from a scheduled opt-in with bounded inputs and an isolated controller secret", async () => {
+    const wf = (await read("gh-manager.yml")) as Manager;
+    const call = wf.on?.workflow_call;
+    expect(call?.inputs?.["fleet-pilot"]?.default).toBe(false);
+    expect(call?.inputs?.["fleet-project"]?.default).toBe("");
+    expect(call?.secrets?.fleet_controller_json?.required).toBe(false);
+    expect(wf.jobs?.fleet?.if).toBe("github.event_name == 'schedule' && !inputs.dry-run && needs.sweep.outputs.fleet-request != ''");
+    expect(tokenStep(wf, "fleet")).toBeUndefined();
+    const fleet = wf.jobs?.fleet?.steps ?? [];
+    const triage = fleet.find(step => step.id === "triage");
+    const binding = {
+      TARGET: "${{ inputs.target-repository }}",
+      GH_MANAGER_FLEET_PILOT: "${{ inputs.fleet-pilot }}",
+      GH_MANAGER_FLEET_PROJECT: "${{ inputs.fleet-project }}",
+      GH_MANAGER_FLEET_OWNER_ID: "${{ inputs.fleet-owner-id }}",
+      GH_MANAGER_FLEET_PR: "${{ inputs.fleet-pilot-pr }}",
+    };
+    expect(triage?.env).toEqual({
+      ...binding,
+      GH_MANAGER_FLEET_REQUEST: "${{ needs.sweep.outputs.fleet-request }}",
+      FLEET_CONTROLLER_JSON: "${{ secrets.fleet_controller_json }}",
+    });
+    expect(triage?.run).toContain('mktemp "$RUNNER_TEMP/manager-fleet-controller.XXXXXXXX"');
+    expect(triage?.run).toContain("unset FLEET_CONTROLLER_JSON");
+    expect(triage?.run).toContain("timeout --kill-after=5s 840s node tooling/.github/actions/gh-manager/fleet-controller.mjs");
+    for (const job of ["sweep", "session", "apply"]) expect(JSON.stringify(wf.jobs?.[job])).not.toContain("fleet_controller_json");
+    const apply = wf.jobs?.apply?.steps?.find(step => step.id === "decisions");
+    expect(wf.jobs?.sweep?.steps?.find(step => step.id === "sweep")?.env).toMatchObject(binding);
+    expect(apply?.env).toMatchObject(binding);
+    expect(apply?.env?.SESSIONS).toBe("${{ needs.sweep.outputs.apply-sessions }}");
+    expect(apply?.env?.GH_MANAGER_FLEET_RESULT).toBe("${{ github.workspace }}/manager/fleet/manager-fleet-result.json");
+    expect(fleet.find(step => step.id === "upload")?.with?.name).toBe("fleet-triage-${{ needs.sweep.outputs.artifact-target }}");
+    expect(wf.jobs?.apply?.steps?.find(step => step.name === "Read the verified Fleet result")?.with?.name)
+      .toBe("fleet-triage-${{ needs.sweep.outputs.artifact-target }}");
+  });
+
   it("applies on a separate runner, after the sessions, even when one failed", async () => {
     const wf = (await read("gh-manager.yml")) as Manager;
-    expect(wf.jobs?.apply?.needs).toEqual(["sweep", "session"]);
+    expect(wf.jobs?.apply?.needs).toEqual(["sweep", "session", "fleet"]);
     expect(wf.jobs?.apply?.if).toContain("always()");
     expect(wf.jobs?.session?.strategy).toMatchObject({ "fail-fast": false, "max-parallel": 2 });
     const session = wf.jobs?.session?.steps?.find(step => step.id === "session");
     expect(session?.run).toContain("--print");
     expect(session?.run).not.toContain("gh-manager apply");
+  });
+
+  it("reserves repair through sweep and hands apply the trusted controller's exact proof", async () => {
+    const wf = (await read("gh-manager.yml")) as Manager;
+    expect(wf.on?.workflow_call?.inputs?.["fleet-repair"]?.default).toBe(false);
+    const controller = wf.jobs?.["fleet-repair"];
+    const writer = wf.jobs?.["fleet-repair-apply"];
+    expect(controller?.needs).toBe("sweep");
+    expect(controller?.if).toBe("github.event_name == 'schedule' && inputs.fleet-repair && !inputs.dry-run && needs.sweep.outputs.fleet-repair-reserved == 'true'");
+    expect(writer?.needs).toEqual(["sweep", "fleet-repair"]);
+    expect(writer?.if).toBe("github.event_name == 'schedule' && inputs.fleet-repair && !inputs.dry-run && github.run_attempt == '1' && needs.fleet-repair.result == 'success' && needs.fleet-repair.outputs.proof-id != '' && needs.fleet-repair.outputs.proof-digest != ''");
+    expect(Object.values(grants(tokenStep(wf, "fleet-repair")))).toEqual(["read", "read", "read", "read", "read"]);
+    expect(JSON.stringify(controller)).not.toContain("REPAIR_WRITE_TOKEN");
+    expect(grants(writer?.steps?.find(step => step.id === "write-token"))).toEqual({
+      "permission-contents": "write", "permission-pull-requests": "read", "permission-issues": "read",
+      "permission-checks": "read", "permission-statuses": "read",
+    });
+    expect(controller?.steps?.find(step => step.id === "request")?.env).toMatchObject({
+      REPAIR_ARTIFACT_ID: "${{ needs.sweep.outputs.sweep-id }}",
+      REPAIR_ARTIFACT_DIGEST: "${{ needs.sweep.outputs.sweep-digest }}",
+    });
+    const proofName = "${{ format('fleet-repair-{0}-{1}-{2}', github.run_id, github.run_attempt, needs.sweep.outputs.artifact-target) }}";
+    expect(controller?.steps?.find(step => step.id === "upload")?.with).toMatchObject({
+      name: proofName, path: "${{ runner.temp }}/proof.json", "retention-days": 3,
+    });
+    expect(writer?.steps?.find(step => step.id === "apply")?.env).toMatchObject({
+      REPAIR_ARTIFACT_ID: "${{ needs.fleet-repair.outputs.proof-id }}",
+      REPAIR_ARTIFACT_DIGEST: "${{ needs.fleet-repair.outputs.proof-digest }}",
+      REPAIR_ARTIFACT_NAME: proofName,
+      REPAIR_WRITE_TOKEN: "${{ steps.write-token.outputs.token }}",
+    });
+    for (const job of ["sweep", "session", "fleet", "apply"]) {
+      expect(JSON.stringify(wf.jobs?.[job])).not.toMatch(/fleet_repair_(actions_read_token|controller_json)/);
+    }
   });
 
   it("never interpolates an expression into a shell script", async () => {

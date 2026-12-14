@@ -54,9 +54,9 @@ export const INSTRUCTION_ANCHORS: readonly InstructionAnchor[] = [
   {
     // 2026-10-30: consumer AGENTS.md files still told agents the three-turn cap and the
     // same-reviewer rule, which is what left Evo's CD repair waiting on an approval.
-    name: "five review turns",
-    pattern: /five turns run without anyone's approval/i,
-    add: "\"Five turns run without anyone's approval … A reviewer blocks only on substantive problems … When a reviewer times out or cannot be resumed, start a fresh one with the earlier findings\" in the review loop, replacing any three-turn or same-reviewer wording",
+    name: "eight review turns",
+    pattern: /eight (?:ordinary )?turns run without anyone's approval/i,
+    add: "\"Eight ordinary turns run without anyone's approval … A reviewer blocks only on substantive problems … Resume the reviewer when possible. If the session cannot resume, start a fresh one with the earlier findings\" in the review loop, replacing the earlier cap or same-reviewer wording",
   },
   {
     name: "early visual planning",

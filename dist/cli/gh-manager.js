@@ -1,13 +1,15 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Decision, planDecision, planNoDecision, planRoute, planTriage, planTriageNoDecision } from "../gh-manager/decision.js";
 import { renderDigest } from "../gh-manager/digest.js";
 import { applyEvidence, evidenceUrl } from "../gh-manager/evidence.js";
-import { assertRepository, execute, publishEvidence, fetchLiveState, fetchPreviewSources, fetchOpenPullRequests, fetchPolicy, postDigest } from "../gh-manager/github.js";
+import { configuredFleetPilot, configuredFleetTarget, fleetArtifactTarget, matchesFleetTarget, readFleetDecision, routeFleetPilot } from "../gh-manager/fleet-pilot.js";
+import { scheduledRepairTarget } from "../gh-manager/fleet-repair-controller.js";
+import { assertRepository, execute, publishEvidence, fetchLiveState, fetchMarker, fetchPreviewSources, fetchOpenPullRequests, fetchPolicy, postDigest } from "../gh-manager/github.js";
 import { GH_MANAGER_POLICY_PATH, GhManagerPolicy } from "../gh-manager/policy.js";
 import { resolvePreview } from "../gh-manager/preview.js";
 import { OVERLAY_PATH, sessionPrompt } from "../gh-manager/prompt.js";
-import { isWorkInProgress, SAFE_REF, sweep, TRIAGE_REASON } from "../gh-manager/sweep.js";
+import { isWorkInProgress, routePullRequest, SAFE_REF, sweep, TRIAGE_REASON } from "../gh-manager/sweep.js";
 import { authorRecordProblem, managerRecordProblem, sessionPushed } from "../gh-manager/verify.js";
 import { execFileSync } from "node:child_process";
 import { git } from "../review/local.js";
@@ -79,6 +81,7 @@ function carryOut(repo, number, plan, dryRun) {
 }
 export function ghManagerSweep(repoArg, out) {
     const repo = assertRepository(repoArg ?? "");
+    const pilot = configuredFleetPilot(repo, process.env);
     const policy = fetchPolicy(repo);
     if (!policy || !policy.enabled) {
         // Not opted in is an answer, and a different one from "nothing to do".
@@ -88,15 +91,42 @@ export function ghManagerSweep(repoArg, out) {
         return 0;
     }
     const at = new Date();
-    const routed = sweep(fetchOpenPullRequests(repo), policy, at);
-    const file = { repo, at: at.toISOString(), policy, routed };
+    const prs = fetchOpenPullRequests(repo);
+    const routes = sweep(prs, policy, at);
+    const reserved = reservedRepair(repo, prs, routes);
+    const { routed, target: fleetTarget } = routeFleetPilot(prs, routes, pilot, reserved);
+    const file = { repo, at: at.toISOString(), policy, routed, fleetTarget, fleetRepair: reserved };
     write(out, JSON.stringify(file, null, 2));
     for (const r of routed)
         console.error(`#${r.number} ${r.route}: ${r.reason} — ${r.detail}`);
     output("enabled", "true");
-    output("sessions", JSON.stringify(routed.filter(r => r.route === "session").map(r => r.number)));
+    output("artifact-target", fleetArtifactTarget(repo));
+    const sessions = routed.filter(r => r.route === "session" && r.number !== reserved);
+    output("sessions", JSON.stringify(sessions.filter(r => !r.fleet).map(r => r.number)));
+    output("apply-sessions", JSON.stringify(sessions.map(r => r.number)));
+    if (fleetTarget)
+        output("fleet-request", JSON.stringify(fleetTarget));
+    if (reserved !== undefined)
+        output("fleet-repair-reserved", "true");
     output("model", policy.model);
     return 0;
+}
+function reservedRepair(repo, prs, routes) {
+    let target;
+    try {
+        target = scheduledRepairTarget(process.env);
+    }
+    catch {
+        throw new Error("Manager Fleet repair approval is unavailable or invalid");
+    }
+    if (target?.repo !== repo || target.headRef.toLowerCase() === target.base)
+        return undefined;
+    const pr = prs.find(row => row.number === target.pr);
+    const route = routes.find(row => row.number === target.pr);
+    if (pr?.authorId === target.ownerId && pr.isCrossRepository === false && pr.headRepository === repo &&
+        pr.baseRepository === repo && pr.baseRef === target.base && pr.headRefName === target.headRef &&
+        route?.headSha === target.head && route.route === "session" && route.reason === "needs-judgment")
+        return target.pr;
 }
 export function ghManagerRoutes(repoArg, sweepPath, outDir, dryRun) {
     const repo = assertRepository(repoArg ?? "");
@@ -131,7 +161,7 @@ export function ghManagerPrompt(repoArg, prArg, sweepPath, out) {
     const repo = assertRepository(repoArg ?? "");
     const number = Number(prArg);
     const file = readSweep(sweepPath);
-    const routed = file.routed.find(r => r.number === number && r.route === "session");
+    const routed = file.routed.find(r => r.number === number && r.route === "session" && !r.fleet && r.number !== file.fleetRepair);
     if (!routed)
         throw new Error(`#${prArg} was not routed to a session by this sweep`);
     const live = fetchLiveState(repo, number);
@@ -172,27 +202,27 @@ export function ghManagerApply(repoArg, prArg, sweepPath, decisionPath, out, dry
     const repo = assertRepository(repoArg ?? "");
     const number = Number(prArg);
     const file = readSweep(sweepPath);
+    if (file.repo !== repo)
+        throw new Error("the sweep names a different repository");
     const routed = file.routed.find(r => r.number === number);
     if (!routed)
         throw new Error(`#${prArg} is not in this sweep`);
+    if (number === file.fleetRepair)
+        return reportApply(repo, number, fleetWait("reserved for scheduled Fleet repair"), out, dryRun);
     const ctx = { policy: file.policy, attempts: routed.attempts, now: new Date(), runUrl: runUrl() };
-    let decision;
-    let problem = "";
-    if (!decisionPath || !existsSync(decisionPath))
-        problem = "no decision file was written";
-    else {
-        try {
-            decision = Decision.parse(JSON.parse(readFileSync(decisionPath, "utf8")));
-            if (decision.pr !== number) {
-                problem = `the decision is for #${decision.pr}`;
-                decision = undefined;
-            }
-        }
-        catch (error) {
-            problem = `the decision file is invalid (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`;
-        }
+    const pilot = configuredFleetPilot(repo, process.env);
+    if (routed.fleet) {
+        const target = configuredFleetTarget(file.fleetTarget, pilot);
+        const plan = dryRun || process.env["GITHUB_EVENT_NAME"] !== "schedule"
+            ? fleetWait("Fleet triage requires a live scheduled run") : fleetApplyPlan(repo, routed, target, ctx);
+        return reportApply(repo, number, plan, out, dryRun);
     }
+    const { decision: initialDecision, problem } = sessionDecision(decisionPath, number);
+    let decision = initialDecision;
     const live = fetchLiveState(repo, number, decision?.supersededBy);
+    if (pilot && (!live.facts.authorId || live.facts.authorId === pilot.ownerId)) {
+        return reportApply(repo, number, fleetWait("the live author is outside the native session route"), out, dryRun);
+    }
     const plan = !live.open
         ? { verdict: "wait", overridden: "the pull request closed or merged during the session", operations: [] }
         : routed.reason === TRIAGE_REASON
@@ -233,10 +263,63 @@ export function ghManagerApply(repoArg, prArg, sweepPath, decisionPath, out, dry
                     return { verdict: "wait", overridden: "no session ran for this pull request", operations: [] };
                 return decision ? planDecision(decision, live, ctx) : planNoDecision(problem, live, ctx);
             });
+    return reportApply(repo, number, plan, out, dryRun);
+}
+function sessionDecision(path, number) {
+    if (!path || !existsSync(path))
+        return { problem: "no decision file was written" };
+    try {
+        const decision = Decision.parse(JSON.parse(readFileSync(path, "utf8")));
+        return decision.pr === number ? { decision, problem: "" } : { problem: `the decision is for #${decision.pr}` };
+    }
+    catch (error) {
+        return { problem: `the decision file is invalid (${error instanceof Error ? error.message.split("\n")[0] : String(error)})` };
+    }
+}
+function reportApply(repo, number, plan, out, dryRun) {
     const outcome = carryOut(repo, number, plan, dryRun);
     console.error(`#${number} ${outcome.verdict}: ${outcome.did.join(", ") || "nothing to do"}${outcome.overridden ? ` (overridden: ${outcome.overridden})` : ""}${outcome.error ? ` — FAILED ${outcome.error}` : ""}`);
     write(out, JSON.stringify(outcome, null, 2));
     return outcome.error ? 1 : 0;
+}
+function fleetWait(why) {
+    return { verdict: "wait", overridden: why, operations: [] };
+}
+function fleetApplyPlan(repo, route, target, ctx) {
+    if (!target || !matchesFleetRoute(repo, route, target)) {
+        return fleetWait("this owner session is outside the Fleet triage pilot");
+    }
+    const decision = loadFleetDecision(target, process.env["GH_MANAGER_FLEET_RESULT"]);
+    if (!decision)
+        return fleetWait("Fleet has no verified triage result");
+    if (decision.action === "wait")
+        return fleetWait("Fleet triage returned wait");
+    const policy = fetchPolicy(repo);
+    if (!policy?.enabled)
+        return fleetWait("the live Manager policy is disabled or absent");
+    const live = fetchLiveState(repo, route.number);
+    if (!live.open || !matchesFleetTarget(target, live.facts, routePullRequest(live.facts, policy, ctx.now))) {
+        return fleetWait("the live pull request no longer matches the Fleet triage admission");
+    }
+    if (fetchMarker(repo, target.pr, target.head))
+        return fleetWait("the live head has already spent a triage attempt");
+    const checkout = process.env["GH_MANAGER_CHECKOUT"];
+    if (!checkout || sessionPushed(checkout, target.head, live.headSha, `origin/${target.base}`) !== "nothing") {
+        return fleetWait("the Fleet triage head could not be verified in the apply checkout");
+    }
+    return planTriage(decision, { ...live, sessionPushed: "nothing" }, { ...ctx, policy });
+}
+function matchesFleetRoute(repo, route, target) {
+    return route.fleet === "triage" && target.repo === repo && target.pr === route.number && target.head === route.headSha
+        && route.reason === target.route && route.route === "session" && route.attempts === 0;
+}
+function loadFleetDecision(target, path) {
+    try {
+        if (path && statSync(path).size <= 64 * 1024)
+            return readFleetDecision(JSON.parse(readFileSync(path, "utf8")), target);
+    }
+    catch { /* missing or invalid Fleet evidence holds without applying */ }
+    return undefined;
 }
 /**
  * A triage session's decision. No evidence is published and no review record is read: triage

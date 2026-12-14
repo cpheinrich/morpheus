@@ -95,8 +95,9 @@ may touch and the evidence the author must run, and the author may fix it under 
 without another turn. Only you set conditions; the author cannot add or widen one. A finding the
 author leaves deferred or open must name the roadmap item that tracks it. Return cleared, blocked
 or incomplete. A reasoned retraction may clear a disputed finding; author disagreement alone cannot.
-A review has up to five turns without anyone's approval: this initial review and up to four
-follow-ups, incomplete turns included. A follow-up resolves what the previous turn left blocked,
+A review has up to eight ordinary turns without anyone's approval, including this initial review
+and up to seven ordinary follow-ups. Incomplete turns count. Aim for an initial review and one
+focused response. A follow-up resolves what the previous turn left blocked,
 after the author has addressed the concrete concerns; continues after an incomplete turn (a
 timeout, crash, lost session or missing evidence); or is a late correction after a clearance:
 when full CI shows a fix is needed after the code was cleared, the author spends a remaining turn,
@@ -105,24 +106,25 @@ correction commit. Otherwise a cleared turn ends the review. Preserve every verd
 ones included. A cleared or blocked turn must stay within its budget; a turn that ran out of time
 is incomplete, with its real duration, and the next turn continues.
 A follow-up resumes this session when it can. When it cannot, the author starts a fresh reviewer
-instead, with no human sign-off, and gives it the packet, every earlier finding and the record so
+instead and gives it the packet, every earlier finding and the record so
 far. If you are that fresh reviewer, read the earlier findings first: you may not drop one, and a
 finding you disagree with stays in the record with its original severity and your reasoned
 response. The record names the handover (handoff: reason and the earlier finding ids), and a
 blocked turn that is handed over names its substantive findings in blockedOn. A fresh reviewer's
 turn has the initial-review ceiling, because it reads the change from scratch.
-Each ordinary turn after the fifth needs an explicit human exception: record humanAuthorization
+Each ordinary turn after the eighth needs an explicit human exception. Record humanAuthorization
 (approvedBy, approvedAt ISO timestamp, reason) on that follow-up; keep the full history and all
 other review/CI requirements. Authorization for one turn never grants another. If substantive
 concerns remain after the last turn, or a correction is needed once the turns are spent, leave the
 PR open, disable auto-merge, and flag the concrete unresolved issue for the human.
 Records from the three-turn contract may carry a verification entry on their fourth turn; it is
 still checked, but no longer needed: spend an ordinary turn instead.
-Beyond the five you may also spend ONE automatic finalization-only turn per PR, capped at five
+You may also spend ONE automatic finalization-only turn per PR, capped at five
 minutes, outside the count, whose only job is closing out work already cleared: the explanatory
 prose for it, the review record, or the completion of a condition you set. Record finalization
 ({paths, evidence, attestation}) plus a scopeReason naming what you finalized. You write it, never
-the author. An ordinary turn may follow it only as a late correction, under the same five-turn cap.
+the author. An ordinary turn may follow it only as a late correction, with humanAuthorization if
+it falls beyond the eighth ordinary turn.
 Its original scope and predecessor remain checked. It must follow a cleared turn, must itself be cleared, and cannot resolve a
 substantive finding or review new implementation: the checker compares the commits it covers against
 the worklog, the conditions the author actually satisfied, and the explanatory Markdown you

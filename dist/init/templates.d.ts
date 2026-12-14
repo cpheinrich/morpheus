@@ -180,6 +180,7 @@ export declare const iosCaptureRefreshSkill: () => string;
  * Keep this template byte-identical to the repository-level skill; init.test.ts
  * holds that distribution boundary.
  */
+export declare const appTweakAsoSkill: () => string;
 export declare const motionDesignExplorationSkill: () => string;
 /**
  * The website initializer's discovery point.
@@ -232,6 +233,8 @@ export declare const chiefProductOfficerPointerSkill: () => string;
 export declare const vpDesignPointerSkill: () => string;
 /** Early planning stays visible even before the installed canonical guide is read. */
 export declare const visualDesignPointerSkill: () => string;
+/** Morpheus owns the guide; installed pointers keep the shared trigger discoverable. */
+export declare const sentryBugTriagePointerSkill: () => string;
 /**
  * Shared Swift package changes route upstream. The pointer keeps the canonical description, so
  * both providers trigger on the same requests, and states the boundary before the guide is read.

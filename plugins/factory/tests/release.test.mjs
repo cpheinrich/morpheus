@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { configRead, configWrite } from "../src/store.mjs";
 import { activation, configSchema, defaults, release, route } from "../src/config.mjs";
@@ -31,7 +32,7 @@ function run(script, args, { home, stdin = "" }) {
   const env = { ...process.env, FACTORY_HOME: home };
   delete env.FACTORY_DELEGATED;
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [new URL(`../scripts/${script}`, import.meta.url).pathname, ...args], { env });
+    const child = spawn(process.execPath, [fileURLToPath(new URL(`../scripts/${script}`, import.meta.url)), ...args], { env });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (b) => (stdout += b));

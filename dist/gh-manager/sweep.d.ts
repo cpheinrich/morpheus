@@ -39,6 +39,10 @@ export interface PullRequestFacts {
     number: number;
     title: string;
     author: string;
+    authorId?: number;
+    headRepository?: string;
+    baseRepository?: string;
+    baseRef?: string;
     authorAssociation: string;
     /**
      * The author's permission on the repository, read only when the association alone does not
@@ -100,6 +104,7 @@ export interface Routed {
     detail: string;
     /** Sessions already spent on this pull request, carried into the next marker. */
     attempts: number;
+    fleet?: "triage" | "hold";
 }
 /** The session reason that marks a read-only triage of a draft or WIP pull request. */
 export declare const TRIAGE_REASON = "triage";

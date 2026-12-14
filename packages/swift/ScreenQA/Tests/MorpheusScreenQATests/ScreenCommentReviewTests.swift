@@ -22,13 +22,16 @@ struct ScreenCommentReviewTests {
         defer { try? session.discard() }
         try addComments(1, to: session)
 
-        var requestedNotesAccessory = false
+        session.updateNotes("Initial notes")
+        var notesBinding: Binding<String>?
+        var busyBinding: Binding<Bool>?
         let configuration = ScreenQAConfiguration(
             appName: "Sample App", accountID: account, isAvailable: true, isForeground: true,
             showsLauncher: false, screenName: "Example", accessExplanation: "",
             send: { _, _, _, _, _, _ in },
-            dictation: { _, _, _ in
-                requestedNotesAccessory = true
+            dictation: { notes, busy, _ in
+                notesBinding = notes
+                busyBinding = busy
                 return AnyView(EmptyView())
             },
             showsBatchNotes: showsBatchNotes)
@@ -46,7 +49,19 @@ struct ScreenCommentReviewTests {
         let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { context in
             controller.view.layer.render(in: context.cgContext)
         }
-        #expect(requestedNotesAccessory == showsBatchNotes)
+        if showsBatchNotes {
+            let notes = try #require(notesBinding)
+            let busy = try #require(busyBinding)
+            #expect(notes.wrappedValue == "Initial notes")
+            #expect(!busy.wrappedValue)
+            busy.wrappedValue = true
+            notes.wrappedValue = "Dictated notes"
+            #expect(session.notes == "Dictated notes")
+            #expect(busy.wrappedValue)
+        } else {
+            #expect(notesBinding == nil)
+            #expect(busyBinding == nil)
+        }
         let filename = showsBatchNotes ? "ScreenQA-Review-with-notes.png" : "ScreenQA-Review-without-notes.png"
         Attachment.record(try #require(image.pngData()), named: filename)
     }

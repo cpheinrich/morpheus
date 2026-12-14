@@ -1,0 +1,1 @@
+The scheduled Manager runs this adapter from a pinned Morpheus source checkout with the optional Factory client installed beside it. See the [Manager runbook](../../../docs/runbooks/gh-manager.md#scheduled-morpheus-fleet-pilot).

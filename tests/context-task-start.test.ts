@@ -15,8 +15,8 @@ const dirs: string[] = [];
 const decision = "The release authority is the signed deployment record.";
 const core = "Review project rules before making a change.";
 
-async function fixture() {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "morpheus-task-context-")));
+async function fixture(prefix = "morpheus-task-context-") {
+  const root = await realpath(await mkdtemp(join(tmpdir(), prefix)));
   dirs.push(root);
   await mkdir(join(root, ".agent"));
   await writeFile(join(root, ".gitignore"), "local/\n");
@@ -62,6 +62,74 @@ afterEach(async () => {
 });
 
 describe("task context on bounded startup", () => {
+  async function pending(root: string, session: string) {
+    await prompt(root, session);
+    await shown(root, session, "Do project work in an isolated checkout.\n" + core + "\n");
+    expect((await refresh(root)).lease?.status).toBe("fresh");
+    expect((await gate(root, "pm new", "local")).message).toContain("Load context for the task");
+  }
+
+  function claudeBash(root: string, session: string, command: string, output: string) {
+    return recordRead(JSON.stringify({
+      hook_event_name: "PostToolUse", session_id: session, cwd: root,
+      tool_name: "Bash", tool_input: { command }, tool_response: { stdout: output },
+    }));
+  }
+
+  it.each(["bare", "single", "double"])("credits a cross-repository %s cd lookup only to its target", async quoting => {
+    const { root, bounded } = await fixture();
+    const target = (await fixture(quoting === "bare" ? "target-" : "target with spaces-")).root;
+    vi.stubEnv("MORPHEUS_CONTEXT_SESSION_ID", bounded);
+    await pending(root, bounded);
+    await pending(target, bounded);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await runContextSearch(target, "signed deployment record", { json: false, sessionId: bounded });
+    const output = String(log.mock.calls[0]?.[0]);
+    const path = quoting === "bare" ? target : quoting === "single" ? `'${target}'` : `"${target}"`;
+    await claudeBash(root, bounded, `cd -- ${path} && pnpm morpheus context search 'signed deployment record'`, output);
+    expect(await gate(target, "pm new", "local")).toEqual({ ok: true, message: "" });
+    // Identical record text in the launching repository does not earn it credit.
+    expect((await gate(root, "pm new", "local")).message).toContain("Load context for the task");
+  });
+
+  it("refuses ambiguous commands, stale excerpts, non-project paths and pinned escapes", async () => {
+    const { root, bounded } = await fixture();
+    const target = (await fixture()).root;
+    vi.stubEnv("MORPHEUS_CONTEXT_SESSION_ID", bounded);
+    await pending(root, bounded);
+    await pending(target, bounded);
+    const output = `${CONTEXT_SEARCH_HEADER}\n.agent/decisions.md:1-1\n${decision}\n`;
+    const commands = [
+      `cd ${target}; morpheus context search release`,
+      `cd ${target} || morpheus context search release`,
+      `cd ${target} && cd ${root} && morpheus context search release`,
+      `cd ${target} && morpheus context search release | cat`,
+      `cd ${target} && morpheus context search release > output`,
+      `cd ${target} && morpheus context search release; echo done`,
+      `cd ${target}\nmorpheus context search release`,
+      'cd "$TARGET" && morpheus context search release',
+      'cd $(pwd) && morpheus context search release',
+      'cd relative && morpheus context search release',
+      'cd /missing-checkout && morpheus context search release',
+      `cd ${tmpdir()} && morpheus context search release`,
+    ];
+    for (const command of commands) {
+      await claudeBash(root, bounded, command, output);
+      expect((await gate(target, "pm new", "local")).ok, command).toBe(false);
+      expect((await gate(root, "pm new", "local")).ok, command).toBe(false);
+    }
+    const command = `cd ${target} && morpheus context task-read .agent/decisions.md`;
+    await claudeBash(root, bounded, command, output.replace("signed deployment", "unsigned deployment"));
+    expect((await gate(target, "pm new", "local")).ok).toBe(false);
+    vi.stubEnv("MORPHEUS_CONTEXT_WORKTREE_PIN", "1");
+    await claudeBash(root, bounded, command, output);
+    await shown(root, bounded, output, target);
+    expect((await gate(target, "pm new", "local")).ok).toBe(false);
+    vi.stubEnv("MORPHEUS_CONTEXT_WORKTREE_PIN", "0");
+    await claudeBash(root, bounded, command, output);
+    expect(await gate(target, "pm new", "local")).toEqual({ ok: true, message: "" });
+  });
+
   it("cues once and refuses a governed action until a real search result was shown", async () => {
     const { root, bounded } = await fixture();
     vi.stubEnv("MORPHEUS_CONTEXT_SESSION_ID", bounded);

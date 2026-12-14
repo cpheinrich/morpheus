@@ -67,6 +67,17 @@ MCP server and CLI; never submit a local task to a different machine by guessing
    excerpts; Codex receives selected Claude excerpts in its handoff. Each agent writes only its
    own memory store.
 
+**Ownership and provider preference.** Give one worker a cohesive change (a whole screen or
+feature, not slices of it) through focused tests and rendered evidence of the exact candidate
+commit. You then run the independent review with a separate reviewer and own publishing. Send
+concrete corrections to the same worker conversation when the route permits: state the review
+outcome, rationale, applicable acceptance criteria, exact evidence and correction, and add no
+verification the repository does not require. When choosing the provider for a new route or
+Fleet task, prefer Codex for frontend, UI/UX and visual work and Claude for unusually complex
+backend work. An existing owner, sound scope, availability, quota, enrollment and an explicit
+user choice come first; this is guidance, not a gate. The README's verified-screen checklist
+covers visible changes.
+
 The legacy `codex_*` tools remain only for compatibility; new coordination uses the same
 provider-neutral `factory_*` contract that a Codex root sees.
 

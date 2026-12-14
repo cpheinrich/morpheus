@@ -13,12 +13,77 @@ public enum ScreenCommentCapture {
     }
 
     @MainActor public static var appWindow: UIWindow? {
-        let windows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive }
+        appWindow(in: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene })
+    }
+
+    @MainActor static func appWindow(in scene: UIWindowScene, includingInactive: Bool = false) -> UIWindow? {
+        appWindow(in: [scene], includingInactive: includingInactive)
+    }
+
+    @MainActor private static func appWindow(in scenes: [UIWindowScene], includingInactive: Bool = false) -> UIWindow? {
+        let windows = scenes
+            .filter { $0.activationState == .foregroundActive
+                || (includingInactive && $0.activationState == .foregroundInactive) }
             .flatMap(\.windows)
-            .filter { !($0 is ScreenCommentHeaderWindow) && !$0.isHidden && $0.windowLevel == .normal }
+            .filter { !($0 is ScreenCommentOverlayWindow) && !$0.isHidden && $0.windowLevel == .normal }
         return windows.first(where: \.isKeyWindow) ?? windows.first
+    }
+
+    @MainActor static func liveScreen(in window: UIWindow, policy: ScreenQALiveCapture) -> CGImage? {
+        renderLiveScreen(size: window.bounds.size, scale: window.screen.scale, policy: policy) { canvas in
+            window.drawHierarchy(in: canvas, afterScreenUpdates: false)
+        }
+    }
+
+    @MainActor static func liveMaskCovers(_ point: CGPoint, size: CGSize, scale: CGFloat, regions: [CGRect]) -> Bool {
+        guard !regions.isEmpty else { return false }
+        let canvas = CGRect(origin: .zero, size: size)
+        guard validLiveMasks(regions, in: canvas) else { return true }
+        let scale = liveScale(size: size, scale: scale)
+        return regions.contains { pixelAlignedMask($0, scale: scale).contains(point) }
+    }
+
+    private static func validLiveMasks(_ regions: [CGRect], in canvas: CGRect) -> Bool {
+        regions.allSatisfy { !$0.isNull && !$0.isInfinite && !$0.isEmpty && canvas.contains($0) }
+    }
+
+    private static func liveScale(size: CGSize, scale: CGFloat) -> CGFloat {
+        min(scale, CGFloat(ScreenQALiveImage.maximumEdge) / max(size.width, size.height))
+    }
+
+    private static func pixelAlignedMask(_ region: CGRect, scale: CGFloat) -> CGRect {
+        region.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+            .applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+    }
+
+    @MainActor static func renderLiveScreen(
+        size: CGSize, scale: CGFloat, policy: ScreenQALiveCapture, draw: (CGRect) -> Bool
+    ) -> CGImage? {
+        let longest = max(size.width, size.height)
+        guard policy != .exclude, size.width >= 1, size.height >= 1, longest.isFinite else { return nil }
+        let canvas = CGRect(origin: .zero, size: size)
+        let masks: [CGRect]
+        if case .mask(let regions) = policy {
+            guard validLiveMasks(regions, in: canvas) else { return nil }
+            masks = regions
+        } else {
+            masks = []
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.preferredRange = .standard
+        format.scale = liveScale(size: size, scale: scale)
+        var rendered = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            rendered = draw(canvas)
+            context.cgContext.setFillColor(UIColor.black.cgColor)
+            let scale = format.scale
+            for region in masks {
+                context.cgContext.fill(pixelAlignedMask(region, scale: scale))
+            }
+        }.cgImage
+        guard rendered, let image, max(image.width, image.height) <= ScreenQALiveImage.maximumEdge else { return nil }
+        return image
     }
 
     @MainActor public static func currentScreen() -> UIImage? {
@@ -70,122 +135,183 @@ public enum ScreenCommentCapture {
     }
 }
 
+extension EnvironmentValues {
+    // Offscreen renders can use system material to measure glyph contrast without a compositor.
+    @Entry var screenQAUsesNativeGlass = true
+}
+
+extension View {
+    func screenQAGlass(interactive: Bool = false) -> some View {
+        modifier(ScreenQAGlass(interactive: interactive))
+    }
+}
+
+private struct ScreenQAGlass: ViewModifier {
+    @Environment(\.screenQAUsesNativeGlass) private var usesNativeGlass
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), usesNativeGlass {
+            content.glassEffect(.regular.interactive(interactive), in: Capsule())
+        } else {
+            content.background(.thinMaterial, in: Capsule())
+        }
+    }
+}
+
 struct ScreenCommentToolbar: View {
-    static let rowHeight: CGFloat = 45
-    /// Review and Exit pills: the system label on an opaque system background, so text keeps its
-    /// contrast in light and dark appearance whatever the app's primary color is.
-    static let pillForeground = UIColor.label
-    static let pillBackground = UIColor.systemBackground
+    private static let spacing: CGFloat = 4
+    static let buttonDiameter: CGFloat = 22
+    private static let labelColor = Color(uiColor: .label)
     let theme: ScreenQATheme
     @ObservedObject var session: ScreenCommentSession
-    let topInset: CGFloat
     let isPlacing: Bool
     let onAdd: () -> Void
     let onCancelPlacement: () -> Void
     let onReview: () -> Void
     let onSend: () -> Void
     let onExit: () -> Void
+    var live: ScreenQALiveSession? = nil
+    var onStartLive: () -> Void = {}
+    let wraps: Bool
 
-    var body: some View {
-        HStack(spacing: 7.5) {
-            Button(action: onReview) {
-                HStack(spacing: 5) {
-                    Text("Review \(session.records.count)")
-                    if session.hasUnansweredQuestion {
+    static func wraps(width: CGFloat, showsLive: Bool) -> Bool {
+        // Leave room for a 71-point Live status button and a separate 44-point mute button.
+        width < (showsLive ? 320 : 204)
+    }
+
+    static func height(wraps: Bool) -> CGFloat {
+        wraps ? 2 * ScreenCommentLauncher.size + spacing + 2 : ScreenCommentLauncher.size + 2
+    }
+
+    private var reviewButton: some View {
+        let title = Text("Review \(session.records.count)")
+        let hasQuestion = session.hasUnansweredQuestion
+        return Button(action: onReview) {
+            pill(title, symbol: "text.bubble", textInset: hasQuestion ? 12 : 6)
+                .overlay(alignment: .topTrailing) {
+                    if hasQuestion {
                         Circle().fill(Color.orange).frame(width: 7, height: 7)
+                            .padding(8).allowsHitTesting(false)
                     }
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: 31.5)
-            .foregroundStyle(Color(uiColor: Self.pillForeground))
-            .background(Color(uiColor: Self.pillBackground), in: Capsule())
-            .accessibilityIdentifier("reviewScreenComments")
-            Button("Send All", action: onSend)
-                .fontWeight(.semibold)
-                .frame(maxWidth: .infinity, minHeight: 31.5)
-                .foregroundStyle(theme.onPrimary)
-                .background(theme.primary, in: Capsule())
-                .disabled(session.records.isEmpty || session.isUploading)
-                .opacity(session.records.isEmpty ? 0.55 : 1)
-                .accessibilityIdentifier("sendScreenCommentsFromHeader")
-            Button("Exit", action: onExit)
-                .frame(maxWidth: .infinity, minHeight: 31.5)
-                .foregroundStyle(Color(uiColor: Self.pillForeground))
-                .background(Color(uiColor: Self.pillBackground), in: Capsule())
-                .disabled(session.isUploading)
-                .accessibilityIdentifier("closeScreenComments")
-            Button(action: isPlacing ? onCancelPlacement : onAdd) {
-                Image(systemName: isPlacing ? "xmark" : "plus")
-                    .font(.system(size: 16.5, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(isPlacing ? theme.danger : theme.primary, in: Circle())
-            }
-            .disabled(session.isUploading || session.handoffOption != nil)
-            .opacity(session.isUploading || session.handoffOption != nil ? 0.6 : 1)
-            .accessibilityLabel(isPlacing ? "Cancel comment placement" : "Add comment")
-            .accessibilityIdentifier(isPlacing ? "cancelScreenCommentPlacement" : "addScreenComment")
         }
+        .accessibilityLabel(title)
+        .accessibilityValue(hasQuestion ? Text("Unanswered question") : Text(""))
+        .accessibilityIdentifier("reviewScreenComments")
+    }
+
+    @ViewBuilder private var sessionButtons: some View {
+        reviewButton
+        Button(action: onSend) {
+            pill(Text("Send All"), symbol: "paperplane.fill",
+                 foreground: session.records.isEmpty || session.isUploading ? .secondary : Self.labelColor)
+        }
+        .disabled(session.records.isEmpty || session.isUploading)
+        .accessibilityLabel("Send All")
+        .accessibilityIdentifier("sendScreenCommentsFromHeader")
+        Button(action: onExit) {
+            Text("Exit")
+                .foregroundStyle(Self.labelColor)
+                .frame(width: 36, height: Self.buttonDiameter)
+                .screenQAGlass(interactive: true)
+                .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
+                .contentShape(Rectangle())
+        }
+        .disabled(session.isUploading)
+        .accessibilityLabel("Exit")
+        .accessibilityIdentifier("closeScreenComments")
+    }
+
+    private func pill(
+        _ title: Text, symbol: String, textInset: CGFloat = 6,
+        foreground: Color = Self.labelColor
+    ) -> some View {
+        ViewThatFits {
+            title.fixedSize().padding(.horizontal, textInset)
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+        }
+        .frame(minWidth: ScreenCommentLauncher.size, maxWidth: .infinity)
+        .frame(height: Self.buttonDiameter)
+        .foregroundStyle(foreground)
+        .screenQAGlass(interactive: true)
+        .frame(height: ScreenCommentLauncher.size)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var placementButtons: some View {
+        if let live {
+            ScreenQALiveControls(session: live, onStart: onStartLive)
+        }
+        Button(action: isPlacing ? onCancelPlacement : onAdd) {
+            Image(systemName: isPlacing ? "xmark" : "plus")
+                .font(.system(size: 14, weight: .heavy))
+                .foregroundStyle(isPlacing ? theme.danger : Self.labelColor)
+                .frame(width: Self.buttonDiameter, height: Self.buttonDiameter)
+                .screenQAGlass(interactive: true)
+                .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
+                .contentShape(Rectangle())
+        }
+        .disabled(session.isUploading || session.handoffOption != nil)
+        .opacity(session.isUploading || session.handoffOption != nil ? 0.6 : 1)
+        .accessibilityLabel(isPlacing ? "Cancel comment placement" : "Add comment")
+        .accessibilityIdentifier(isPlacing ? "cancelScreenCommentPlacement" : "addScreenComment")
+    }
+
+    var body: some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 0) { buttons }
+            } else {
+                buttons
+            }
+        }
+        .buttonStyle(.plain)
         .font(.caption.weight(.semibold))
-        .foregroundStyle(theme.primary)
-        .padding(.horizontal, 10.5)
-        .padding(.top, topInset)
-        .padding(.bottom, 6)
+        .lineLimit(1)
+        .minimumScaleFactor(0.65)
+        .padding(.horizontal, Self.spacing + 2)
+        .padding(.vertical, 1)
         .frame(maxWidth: .infinity)
-        .frame(height: topInset + Self.rowHeight)
-        .background {
-            Rectangle().fill(.ultraThinMaterial)
-                .overlay(theme.primary.opacity(0.14))
+        .frame(height: Self.height(wraps: wraps))
+    }
+
+    private var buttons: some View {
+        Group {
+            if wraps {
+                VStack(alignment: .trailing, spacing: Self.spacing) {
+                    HStack(spacing: Self.spacing) { sessionButtons }
+                    HStack(spacing: Self.spacing) { placementButtons }
+                }
+            } else {
+                HStack(spacing: Self.spacing) {
+                    sessionButtons
+                    placementButtons
+                }
+            }
         }
-        .overlay(alignment: .bottom) { theme.primary.opacity(0.28).frame(height: 1) }
     }
 }
 
 struct ScreenCommentLauncher: View {
-    let theme: ScreenQATheme
-    /// The tap target; the visible circle is `diameter` inside it.
     static let size: CGFloat = 44
-    static let diameter: CGFloat = 40
-    /// Keep the tap target below the system status bar's touch region.
-    static let trailingInset: CGFloat = 35
-    static let reservedRowHeight: CGFloat = 45
+    static let width: CGFloat = 164
+    static let visualHeight: CGFloat = 12
     let onToggle: () -> Void
-
-    /// Start at the safe-area boundary: the highest position with a fully tappable target.
-    /// The system status row above it retains touch ownership even over an elevated window.
-    static func frame(in bounds: CGRect, safeArea: UIEdgeInsets) -> CGRect {
-        CGRect(
-            x: bounds.maxX - safeArea.right - trailingInset - size,
-            y: bounds.minY + safeArea.top,
-            width: size, height: size)
-    }
 
     var body: some View {
         Button(action: onToggle) {
-            Image(systemName: "text.bubble")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(theme.primary)
-                .frame(width: Self.diameter, height: Self.diameter)
-                .background(theme.primary.opacity(0.06), in: Circle())
-                .modifier(LauncherGlass(shape: Circle()))
-                .overlay { Circle().strokeBorder(theme.primary.opacity(0.24), lineWidth: 1) }
-                .frame(width: Self.size, height: Self.size)
+            Capsule()
+                .fill(Color(uiColor: .label).opacity(0.64))
+                .frame(width: 80, height: 2)
+                .frame(width: Self.width, height: Self.visualHeight)
+                .screenQAGlass(interactive: true)
+                .frame(height: Self.size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Start QA mode")
         .accessibilityIdentifier("screenCommentLauncher")
-    }
-
-    private struct LauncherGlass: ViewModifier {
-        let shape: Circle
-        @ViewBuilder func body(content: Content) -> some View {
-            if #available(iOS 26.0, *) {
-                content.glassEffect(.regular, in: shape)
-            } else {
-                content.background(.thinMaterial, in: shape)
-            }
-        }
     }
 }
 
@@ -196,7 +322,7 @@ struct ScreenCommentLauncherOverlay: View {
     let onToggle: () -> Void
 
     var body: some View {
-        ScreenCommentLauncher(theme: theme, onToggle: onToggle)
+        ScreenCommentLauncher(onToggle: onToggle)
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.6)
             .position(x: frame.midX, y: frame.midY)
@@ -208,18 +334,19 @@ struct ScreenCommentLauncherOverlay: View {
 
 struct ScreenCommentOverlay: View {
     let configuration: ScreenQAConfiguration
+    var live: ScreenQALiveSession? = nil
+    var onStartLive: () -> Void = {}
     @ObservedObject var session: ScreenCommentSession
-    let tab: String
-    let topInset: CGFloat
-    let showsHeader: Bool
+    let frame: CGRect
+    let wraps: Bool
+    let showsToolbar: Bool
     @Binding var showingExit: Bool
-    @Binding var showingAccessExplanation: Bool
     @Binding var candidate: ScreenCommentCandidate?
     @Binding var showingReview: Bool
     let onSave: (ScreenCommentCandidate, String) throws -> Void
+    var recoveredDraftID: String? = nil
     let onEditorDismissed: () -> Void
     let isPlacing: Bool
-    let onToggle: () -> Void
     let onKeepDrafts: () -> Void
     let onDiscardDrafts: () -> Void
     let onAdd: () -> Void
@@ -231,17 +358,25 @@ struct ScreenCommentOverlay: View {
 
     var body: some View {
         ZStack(alignment: .top) {
+            if let live, configuration.liveSession?.enablesPins == true {
+                ScreenQALiveMarkers(live: live, theme: configuration.theme)
+                    .ignoresSafeArea()
+            }
             if isPlacing {
-                Color.black.opacity(0.4)
+                Color(uiColor: .label).opacity(0.10)
                     .contentShape(Rectangle())
                     .accessibilityIdentifier("screenCommentPlacementSurface")
                     .gesture(SpatialTapGesture().onEnded { value in onPlace(value.location) })
             }
-            if showsHeader {
+            if showsToolbar {
                 ScreenCommentToolbar(
-                    theme: configuration.theme, session: session, topInset: topInset, isPlacing: isPlacing,
+                    theme: configuration.theme, session: session, isPlacing: isPlacing,
                     onAdd: onAdd, onCancelPlacement: onCancelPlacement,
-                    onReview: onReview, onSend: onSend, onExit: onExit)
+                    onReview: onReview, onSend: onSend, onExit: onExit, live: live, onStartLive: onStartLive,
+                    wraps: wraps
+                )
+                .frame(width: frame.width, height: frame.height)
+                .position(x: frame.midX, y: frame.midY)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -250,12 +385,7 @@ struct ScreenCommentOverlay: View {
         .sheet(item: $candidate, onDismiss: onEditorDismissed) { candidate in
             configuration.decorateSheet(
                 AnyView(
-                    ScreenCommentEditor(
-                        theme: configuration.theme, dictation: configuration.dictation,
-                        image: candidate.image, metadata: candidate.metadata, number: session.records.count + 1
-                    ) { message in
-                        try onSave(candidate, message)
-                    }))
+                    pinEditor(for: candidate)))
         }
         .sheet(isPresented: $showingReview) {
             configuration.decorateSheet(
@@ -268,10 +398,29 @@ struct ScreenCommentOverlay: View {
         } message: {
             Text("Your unsent comments and screenshots are saved on this device.")
         }
-        .alert("Screen comments", isPresented: $showingAccessExplanation) {
-            Button("OK") {}
-        } message: {
-            Text(configuration.accessExplanation)
+    }
+}
+
+extension ScreenCommentOverlay {
+    /// The pin editor. A staged pin binds its text to the durable pending draft, so every edit is
+    /// on disk before Save; Discard removes it. An unstaged candidate keeps the original flow.
+    @ViewBuilder
+    func pinEditor(for candidate: ScreenCommentCandidate) -> some View {
+        let draft = session.pendingDraft?.id == candidate.id.uuidString ? session.pendingDraft : nil
+        let savedIndex = draft?.editsSavedComment == true ? session.records.firstIndex { $0.id == draft?.id } : nil
+        ScreenCommentEditor(
+            theme: configuration.theme,
+            dictation: session.editorDictation(configuration, durable: draft != nil),
+            image: draft == nil ? candidate.image : session.pendingImage() ?? candidate.image,
+            metadata: candidate.metadata, number: (savedIndex ?? session.records.count) + 1,
+            limits: configuration.textLimits,
+            draft: draft == nil ? nil : session.pendingTextBinding,
+            photos: draft == nil ? nil : session.commentPhotoAccess(configuration),
+            recovered: draft != nil && recoveredDraftID == candidate.id.uuidString,
+            editsSavedComment: savedIndex != nil,
+            onDiscard: draft == nil ? nil : { try session.discardPendingDraft() }
+        ) { message in
+            try onSave(candidate, message)
         }
     }
 }
@@ -284,6 +433,8 @@ struct ScreenCommentPinBadge: View {
         VStack(spacing: -2) {
             Text("\(number)")
                 .font(.system(size: 14, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(.white)
                 .frame(width: 30, height: 30)
                 .background(theme.danger, in: Circle())
@@ -353,30 +504,54 @@ struct ScreenCommentEditor: View {
     let number: Int
     let title: String
     let onSave: (String) throws -> Void
-    @State private var message: String
+    let limits: ScreenQATextLimits
+    /// The durable pending text, when this editor edits a staged pin.
+    let draft: Binding<String>?
+    let photos: ScreenQAPhotoAccess?
+    let recovered: Bool
+    let editsSavedComment: Bool
+    let onDiscard: (() throws -> Void)?
+    @State private var localMessage: String
     @State private var errorMessage: String?
     @State private var dictationBusy = false
+    @State private var importingPhotos = false
+    @State private var confirmingDiscard = false
     @FocusState private var messageFocused: Bool
+
+    private var message: String { draft?.wrappedValue ?? localMessage }
+    private var messageBinding: Binding<String> { draft ?? $localMessage }
 
     init(
         theme: ScreenQATheme, dictation: ScreenQAConfiguration.Dictation?,
         image: UIImage?, metadata: ScreenCommentMetadata, number: Int,
-        savedMessage: String? = nil, onSave: @escaping (String) throws -> Void
+        savedMessage: String? = nil, limits: ScreenQATextLimits = ScreenQATextLimits(),
+        draft: Binding<String>? = nil, photos: ScreenQAPhotoAccess? = nil,
+        recovered: Bool = false, editsSavedComment: Bool = false,
+        onDiscard: (() throws -> Void)? = nil,
+        onSave: @escaping (String) throws -> Void
     ) {
+        self.limits = limits
+        self.draft = draft
+        self.photos = photos
+        self.recovered = recovered
+        self.editsSavedComment = editsSavedComment
+        self.onDiscard = onDiscard
         self.theme = theme
         self.dictation = dictation
         self.image = image
         self.metadata = metadata
         self.number = number
-        title = savedMessage == nil ? "Add comment" : "Edit comment"
+        title = savedMessage != nil || editsSavedComment
+            ? (recovered ? "Unsaved edit" : "Edit comment") : (recovered ? "Unsaved comment" : "Add comment")
         self.onSave = onSave
-        _message = State(initialValue: savedMessage ?? "")
+        _localMessage = State(initialValue: savedMessage ?? "")
     }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
                 Form {
+                    recoveredNotice
                     if let image {
                         Section {
                             ScreenCommentSnapshot(
@@ -400,14 +575,19 @@ struct ScreenCommentEditor: View {
                                     .padding(.top, 8)
                                     .allowsHitTesting(false)
                                 }
-                                TextEditor(text: $message)
+                                TextEditor(text: messageBinding)
                                     .scrollContentBackground(.hidden)
                                     .frame(height: 140)
                                     .focused($messageFocused)
                                     .accessibilityIdentifier("screenCommentMessage")
                             }
-                            if let dictation {
-                                dictation($message, $dictationBusy) { messageFocused = false }
+                            if let photos {
+                                ScreenQAPhotoField(
+                                    access: photos, editable: true, pickerDisabled: dictationBusy, importing: $importingPhotos
+                                ) { dictationControl }
+                                .id(photos.scope)
+                            } else {
+                                dictationControl
                             }
                         }
                     }
@@ -415,7 +595,9 @@ struct ScreenCommentEditor: View {
                     if let errorMessage {
                         Label(errorMessage, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(theme.danger)
+                            .accessibilityIdentifier("screenCommentEditorError")
                     }
+                    discardSection
                 }
                 .scrollDismissesKeyboard(.never)
                 .onChange(of: messageFocused) { _, focused in
@@ -431,6 +613,12 @@ struct ScreenCommentEditor: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // An explicit primary-label title stays readable in both appearances, including
+                // over a light sheet in a dark-trait host where the system bar title was white.
+                ToolbarItem(placement: .principal) {
+                    Text(title).font(.headline).foregroundStyle(Color(uiColor: .label))
+                        .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
@@ -440,11 +628,60 @@ struct ScreenCommentEditor: View {
                         } catch { errorMessage = error.localizedDescription }
                     }
                     .disabled(
-                        dictationBusy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || message.count > 5000
+                        importingPhotos || dictationBusy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || !limits.allowsSaveAttempt(message)
                     )
                     .accessibilityIdentifier("saveScreenComment")
                 }
+            }
+        }
+    }
+}
+
+extension ScreenCommentEditor {
+    @ViewBuilder private var dictationControl: some View {
+        if let dictation {
+            dictation(messageBinding, $dictationBusy) { messageFocused = false }
+        }
+    }
+
+    @ViewBuilder
+    private var recoveredNotice: some View {
+        if recovered {
+            Section {
+                Label(
+                    "Recovered unsaved \(editsSavedComment ? "edit" : "comment"). It is kept on this device until you Save or Discard it.",
+                    systemImage: "clock.arrow.circlepath"
+                )
+                .font(.footnote.weight(.semibold))
+                .accessibilityIdentifier("screenCommentRecoveredNotice")
+            }
+        }
+    }
+
+    /// Explicit Discard for a durable draft, confirmed first.
+    @ViewBuilder
+    private var discardSection: some View {
+        if onDiscard != nil {
+            Section {
+                Button(editsSavedComment ? "Discard changes" : "Discard comment", role: .destructive) {
+                    confirmingDiscard = true
+                }
+                .accessibilityIdentifier("discardScreenComment")
+            }
+            .alert(editsSavedComment ? "Discard these changes?" : "Discard this comment?", isPresented: $confirmingDiscard) {
+                Button("Discard", role: .destructive) {
+                    do {
+                        try onDiscard?()
+                        dismiss()
+                    } catch { errorMessage = error.localizedDescription }
+                }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text(
+                    editsSavedComment
+                        ? "The saved comment keeps its previous text."
+                        : "Its screenshot and text are removed from this device.")
             }
         }
     }
@@ -461,14 +698,14 @@ struct ScreenCommentReview: View {
     @State private var handOff = false
     @State private var handoffOption = false
     @State private var notesDictationBusy = false
-    @FocusState private var notesFocused: Bool
+    @State private var importingBatchPhotos = false
 
     private var theme: ScreenQATheme { configuration.theme }
     private var canHandOff: Bool { configuration.canHandOff(session) }
 
     /// Review's own Send All, with the handoff choice when one is offered.
     private func send() {
-        guard !notesDictationBusy else { return }
+        guard !notesDictationBusy, !importingBatchPhotos else { return }
         let choice = canHandOff && handOff ? handoffOption : nil
         Task { await configuration.submit(session, handoff: choice) }
     }
@@ -501,25 +738,27 @@ struct ScreenCommentReview: View {
         .foregroundStyle(theme.danger)
     }
 
-    /// A reviewer conversation's Send All: sends directly, or returns here when a handoff is
-    /// offered so the person makes that choice in Review.
+    /// Return to Review for the batch's progress or to let the person choose a handoff.
     private func sendFromConversation() {
-        if canHandOff { path = NavigationPath() } else { send() }
+        guard canHandOff || !notesDictationBusy else { return }
+        path = NavigationPath()
+        if !canHandOff { send() }
     }
 
     var body: some View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
+                    pendingDraftNotice
                     batchNotes
                     if session.records.isEmpty {
                         ContentUnavailableView(
                             "No screen comments yet", systemImage: "text.bubble",
-                            description: Text("Tap + in the QA header, then tap a spot to add a comment.")
+                            description: Text("Tap + in the QA toolbar, then tap a spot to add a comment.")
                         )
                     }
                     if !session.records.isEmpty { summary }
-                    if canHandOff, let handoff = configuration.handoff { handoffOptions(handoff) }
+                    if configuration.showsHandoff(session), let handoff = configuration.handoff { handoffOptions(handoff) }
                     ForEach(Array(session.records.enumerated()), id: \.element.id) { index, record in
                         card(for: record, number: index + 1)
                     }
@@ -534,40 +773,7 @@ struct ScreenCommentReview: View {
             .navigationTitle("Screen comments")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 7) {
-                    if session.isUploading {
-                        ProgressView(
-                            value: session.uploadProgress,
-                            total: Double(max(1, session.records.count))
-                        )
-                        Text(uploadProgressTitle)
-                            .font(.caption.weight(.semibold))
-                        Text(
-                            session.isHandoffPending
-                                ? "Keep \(session.appName) open until the handoff finishes."
-                                : "Keep \(session.appName) open until every comment finishes uploading."
-                        )
-                        .font(.caption)
-                    } else if !session.records.isEmpty {
-                        if session.isHandoffPending { handoffReceipt }
-                        Button(sendTitle, action: send)
-                            .buttonStyle(.borderedProminent)
-                            .tint(theme.primary)
-                            .foregroundStyle(theme.onPrimary)
-                            .disabled(notesDictationBusy)
-                            .accessibilityIdentifier("sendScreenComments")
-                        if let reviewer = session.reviewer, !session.isHandoffPending {
-                            Text("You can send without answering \(reviewer.name)’s questions.")
-                                .font(.caption)
-                                .foregroundStyle(theme.secondaryText)
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 10)
-                .padding(.bottom, 5)
-                .frame(maxWidth: .infinity)
-                .background(theme.background)
+                sendFooter
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -579,16 +785,29 @@ struct ScreenCommentReview: View {
                     reviewer.conversation(session: session, recordID: recordID, onSend: sendFromConversation)
                 }
             }
-            .sheet(item: $editingRecord) { record in
+            .sheet(item: $editingRecord, onDismiss: dropUnchangedEdit) { record in
                 if let index = session.records.firstIndex(where: { $0.id == record.id }) {
+                    // The edit is durable while it is the pending draft; otherwise it stays local.
+                    let isDurable = session.pendingDraft?.id == record.id
                     configuration.decorateSheet(
                         AnyView(
                             ScreenCommentEditor(
-                                theme: theme, dictation: configuration.dictation, image: session.image(for: record),
-                                metadata: record.metadata, number: index + 1, savedMessage: record.message
+                                theme: theme,
+                                dictation: session.editorDictation(configuration, durable: isDurable),
+                                image: session.image(for: record),
+                                metadata: record.metadata, number: index + 1, savedMessage: record.message,
+                                limits: configuration.textLimits,
+                                draft: isDurable ? session.pendingTextBinding : nil,
+                                photos: isDurable ? session.commentPhotoAccess(configuration) : nil,
+                                editsSavedComment: session.isPendingEdit(of: record.id),
+                                onDiscard: isDurable ? { try session.discardPendingDraft() } : nil
                             ) { message in
-                                try session.updateMessage(
-                                    for: record.id, message: message, reviewAllowed: configuration.canComment)
+                                if session.pendingDraft?.id == record.id {
+                                    try session.savePendingDraft(message: message, reviewAllowed: configuration.canComment)
+                                } else {
+                                    try session.updateMessage(
+                                        for: record.id, message: message, reviewAllowed: configuration.canComment)
+                                }
                             }))
                 }
             }
@@ -610,26 +829,105 @@ struct ScreenCommentReview: View {
         }
     }
 
+    private var sendFooter: some View {
+        VStack(spacing: 7) {
+            if let reference = session.batchReference {
+                Text("Batch ID: \(reference)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(theme.secondaryText)
+                    .accessibilityIdentifier("screenCommentBatchReference")
+            }
+            if session.isUploading {
+                ProgressView(
+                    value: session.uploadProgress,
+                    total: Double(max(1, session.records.count))
+                )
+                Text(uploadProgressTitle)
+                    .font(.caption.weight(.semibold))
+                Text(
+                    session.isHandoffPending
+                        ? "Keep \(session.appName) open until the handoff finishes."
+                        : "Keep \(session.appName) open until every comment finishes uploading."
+                )
+                .font(.caption)
+            } else if !session.records.isEmpty {
+                if session.isHandoffPending { handoffReceipt }
+                Button(sendTitle, action: send)
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.primary)
+                    .foregroundStyle(theme.onPrimary)
+                    .disabled(notesDictationBusy || importingBatchPhotos)
+                    .accessibilityIdentifier("sendScreenComments")
+                if let reviewer = session.reviewer, !session.isHandoffPending {
+                    Text("You can send without answering \(reviewer.name)’s questions.")
+                        .font(.caption)
+                        .foregroundStyle(theme.secondaryText)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 5)
+        .frame(maxWidth: .infinity)
+        .background(theme.background)
+    }
+
+    /// Opens a saved comment's edit as the durable pending draft. Another pending draft is resumed
+    /// first rather than starting a second, less durable one.
+    private func openEdit(of record: ScreenCommentRecord) {
+        if let pending = session.pendingDraft, pending.id != record.id {
+            session.uploadError = pending.editsSavedComment == true
+                ? "Finish the unsaved edit first. Tap Resume unsaved edit to Save or Discard it."
+                : "Finish the unsaved comment first. Tap Done, then the pin button to Save or Discard it."
+            return
+        }
+        do {
+            try session.stageEdit(of: record.id)
+            editingRecord = record
+        } catch { session.uploadError = error.localizedDescription }
+    }
+
+    /// The resume path for the account's one pending draft.
+    @ViewBuilder
+    private var pendingDraftNotice: some View {
+        if let pending = session.pendingDraft {
+            if pending.editsSavedComment == true, let index = session.records.firstIndex(where: { $0.id == pending.id }) {
+                Button {
+                    editingRecord = session.records[index]
+                } label: {
+                    Label("Resume unsaved edit to comment \(index + 1)", systemImage: "clock.arrow.circlepath")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .accessibilityIdentifier("resumeScreenCommentDraft")
+            } else if pending.editsSavedComment != true {
+                Label(
+                    "An unsaved comment is kept on this device. Tap Done, then the pin button to Save or Discard it.",
+                    systemImage: "clock.arrow.circlepath"
+                )
+                .font(.footnote.weight(.semibold))
+                .accessibilityIdentifier("screenCommentPendingDraftNotice")
+            }
+        }
+    }
+
+    private func dropUnchangedEdit() {
+        guard session.pendingDraft?.editsSavedComment == true else { return }
+        do { try session.dropPendingDraftIfUnchanged() } catch { session.uploadError = error.localizedDescription }
+    }
+
     @ViewBuilder
     private var batchNotes: some View {
         if configuration.showsBatchNotes {
-            let draft = Binding(get: { session.notes }, set: session.updateNotes)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Notes").font(.headline)
-                VStack(alignment: .leading, spacing: 6) {
-                    TextField("Guidance for this batch…", text: draft, axis: .vertical)
-                        .lineLimit(1...5)
-                        .focused($notesFocused)
-                        .accessibilityLabel("Notes")
-                        .accessibilityIdentifier("screenCommentBatchNotes")
-                    if session.canEditNotes, let dictation = configuration.dictation {
-                        dictation(draft, $notesDictationBusy) { notesFocused = false }
-                    }
-                }
-                .padding(10)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))
-            }
-            .disabled(!session.canEditNotes)
+            ScreenQAReviewNotes(
+                title: "Notes", prompt: "Guidance for this batch…",
+                accessibilityIdentifier: "screenCommentBatchNotes", theme: theme,
+                draft: Binding(get: { session.notes }, set: session.updateNotes),
+                isEditable: session.canEditNotes, dictation: configuration.dictation,
+                isDictating: $notesDictationBusy)
+            .withPhotos(
+                configuration.sendWithPhotos != nil ? session.batchPhotoScope.map {
+                    ScreenQAPhotoAccess(session: session, scope: $0, identifier: "addScreenQABatchPhotos")
+                } : nil, importing: $importingBatchPhotos)
         }
     }
 
@@ -640,7 +938,9 @@ struct ScreenCommentReview: View {
             Toggle(isOn: $handOff) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(handoff.title)
-                    Text(handoff.detail).font(.caption).foregroundStyle(theme.secondaryText)
+                    if !handoff.detail.isEmpty {
+                        Text(handoff.detail).font(.caption).foregroundStyle(theme.secondaryText)
+                    }
                 }
             }
             .accessibilityIdentifier(handoff.accessibilityIdentifier)
@@ -654,7 +954,7 @@ struct ScreenCommentReview: View {
                 .accessibilityIdentifier(handoff.optionAccessibilityIdentifier)
             }
         }
-        .disabled(session.isUploading || session.handoffOption != nil)
+        .disabled(!handoff.allowsNewHandoffs || session.isUploading || session.handoffOption != nil)
         .onAppear {
             if let saved = session.handoffOption {
                 handOff = true
@@ -711,7 +1011,7 @@ struct ScreenCommentReview: View {
             }
             if session.canEdit(record) {
                 Button {
-                    editingRecord = record
+                    openEdit(of: record)
                 } label: {
                     HStack(spacing: 12) {
                         commentPreview(for: record, number: number)

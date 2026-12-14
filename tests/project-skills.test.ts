@@ -87,10 +87,13 @@ describe("the reusable project-skill registry", () => {
   it("derives a complete machine-readable catalog from rendered SKILL.md frontmatter", () => {
     const catalog = projectSkillCatalog();
     expect(catalog.map((skill) => skill.name)).toEqual([
+      "browser-automation",
+      "apptweak-aso",
       "visual-design",
       "motion-design-exploration",
       "comment-qa",
       "morpheus-swift-packages",
+      "sentry-bug-triage",
       "ios-capture-refresh",
       "meeting-intake",
       "agentic-cto",
@@ -125,6 +128,50 @@ describe("the reusable project-skill registry", () => {
     const path = projectSkillPath("agents", "ios-capture-refresh");
     expect(skill?.render()).toBe(await readFile(join(REPO, path), "utf8"));
   });
+
+  it("distributes the exact AppTweak ASO instructions to both providers", async () => {
+    const skill = PROJECT_SKILLS.find(({ name }) => name === "apptweak-aso");
+    for (const provider of ["agents", "claude"] as const) {
+      expect(skill?.render()).toBe(
+        await readFile(join(REPO, projectSkillPath(provider, "apptweak-aso")), "utf8"),
+      );
+    }
+  });
+
+  it.each(["company", "personal", "internal"] as const)(
+    "copies the canonical browser automation skill through scaffold and sync for a %s project",
+    async (kind) => {
+      const paths = [
+        ".agents/skills/browser-automation/SKILL.md",
+        ".claude/skills/browser-automation/SKILL.md",
+      ] as const;
+      const canonical = await readFile(join(REPO, paths[0]));
+      const mirror = await readFile(join(REPO, paths[1]));
+      expect(mirror).toEqual(canonical);
+      expect(projectSkillCatalog().find(({ name }) => name === "browser-automation")).toMatchObject({
+        providers: ["agents", "claude"],
+        projectKinds: ["company", "personal", "internal"],
+        distribution: "copy",
+      });
+
+      const root = await mkdtemp(join(tmpdir(), "morpheus-browser-skill-"));
+      try {
+        const scaffolded = join(root, "scaffold");
+        const synced = join(root, "sync");
+        await mkdir(scaffolded);
+        await scaffold(scaffolded, { ...SEED, kind });
+        const result = await syncProjectSkills(synced, kind, false);
+        expect(result.issues).toEqual([]);
+        expect(result.created).toEqual(expect.arrayContaining([...paths]));
+        for (const path of paths) {
+          expect(await readFile(join(scaffolded, path))).toEqual(canonical);
+          expect(await readFile(join(synced, path))).toEqual(canonical);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it.each(["company", "personal", "internal"] as const)(
     "drives every loader-native entrypoint in a %s scaffold",
@@ -173,8 +220,8 @@ describe("project-skill synchronization", () => {
     expect(check.issues.sort()).toEqual(sortedExpected.map((path) => `${path}: missing`));
     expect(await skillFiles(root)).toEqual([]);
 
-    const local = projectSkillPath("agents", "comment-qa");
-    const localContent = `---\nname: comment-qa\ndescription: Project-specific routing.\n---\n\nKeep me.\n`;
+    const local = projectSkillPath("agents", "browser-automation");
+    const localContent = `---\nname: browser-automation\ndescription: Project-specific routing.\n---\n\nKeep me.\n`;
     await mkdir(dirname(join(root, local)), { recursive: true });
     await writeFile(join(root, local), localContent);
 
@@ -243,7 +290,7 @@ describe("project-skill synchronization", () => {
       await writeFile(join(root, "morpheus.json"), '{"kind":"internal"}\n');
       expect(await syncProjectSkillEntrypoints(root, false)).toBe(0);
       expect(error).not.toHaveBeenCalled();
-      expect(log.mock.calls.flat().join(" ")).toContain("Created 20 Morpheus project skill");
+      expect(log.mock.calls.flat().join(" ")).toContain("Created 26 Morpheus project skill");
     } finally {
       error.mockRestore();
       log.mockRestore();
@@ -263,7 +310,7 @@ describe("morpheus skills list", () => {
 
     const defaultCommand = await cli("skills");
     expect(defaultCommand.code).toBe(0);
-    expect(defaultCommand.out).toContain("Morpheus project skills (13)");
+    expect(defaultCommand.out).toContain("Morpheus project skills (16)");
     expect(defaultCommand.out).toContain("morpheus skills sync");
   });
 

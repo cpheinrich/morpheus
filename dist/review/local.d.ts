@@ -47,16 +47,14 @@ declare const FollowUp: z.ZodObject<{
 export type ReviewFollowUp = z.infer<typeof FollowUp>;
 /**
  * Ordinary review turns a pull request gets without anyone's approval, counting the initial review
- * (Chris, 2026-10-30). Three proved too few: agents stalled waiting for a human to approve another
- * round. The cap still exists, because an author and a reviewer trading fixes and findings
- * indefinitely burns a session per turn; beyond it each ordinary turn carries `humanAuthorization`.
- * Incomplete turns count. The one automatic finalization turn does not, as before.
+ * and incomplete turns. Each ordinary turn beyond the cap carries its own `humanAuthorization`.
+ * The one automatic finalization turn is outside the count.
  */
-export declare const MAX_REVIEW_TURNS = 5;
+export declare const MAX_REVIEW_TURNS = 8;
 export declare const MAX_FOLLOW_UPS: number;
 /**
  * Where the three-turn contract put its one bounded `verification` turn: the fourth. Records that
- * used it stay valid, so it stays checked there; under five automatic turns it is no longer needed.
+ * used it stay valid, so it stays checked there. New records can use an ordinary turn instead.
  */
 export declare const VERIFICATION_TURN_INDEX = 2;
 export declare const FINAL_VERIFICATION_CEILING_MINUTES = 5;
