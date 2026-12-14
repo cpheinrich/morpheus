@@ -52,10 +52,7 @@ barrier is materially smaller and keeps its authority and bound visible, so no p
 
 ## Independent review
 
-Fresh normal-risk review conditionally cleared the exact candidate after AR-001 identified that the
-fake gh did not prove the exact catalog predicate. The conditioned test-only fix asserts the
-expanded fixture name and non-expired filter, and all 276 required focused tests pass. No other
-issue was found; hosted CI and claim reconciliation were verified, and no diagram was needed.
+Fresh normal-risk review conditionally cleared the exact candidate after AR-001 identified that the fake gh did not prove the exact catalog predicate. The conditioned test-only fix asserts the expanded fixture name and non-expired filter, and all 276 required focused tests pass. No other issue was found; hosted CI and claim reconciliation were verified, and no diagram was needed.
 
 ```morpheus-review
 {
