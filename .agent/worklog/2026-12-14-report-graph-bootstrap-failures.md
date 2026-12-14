@@ -37,8 +37,44 @@ fallback, with no graph completeness claim. Context MCP successfully searched th
   This device has 258 indexes. The synthetic repo was outside page one. The fix follows has_more
   with the returned row count; three added regressions fail before it. An empty continuing page
   and later-page failure are reported without claiming the index is absent.
-- Live smoke is being repeated against the pagination correction; final focused/typecheck/lint/compile/index checks passed.
+- Repeated live smoke passed: a fresh fixture reached a ready exact-HEAD index beyond page one;
+  the same independent stdio MCP connection answered before and after bootstrap. CLI stages
+  printed before work, with no runtime installation. Morpheus remote freshness was disabled
+  only for this synthetic fixture. Final focused/typecheck/lint/compile/index checks passed.
 
 ## Independent review
 
-Pending fresh review of the committed implementation. No clearance is asserted.
+Independent normal-risk review cleared the exact implementation head with no findings. The reviewer reran all15 focused tests, verified six generated artifacts against source, and inspected live pagination/MCP continuity evidence. Required hosted CI remains the delivery check.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "3231d8fb7c57a0100059132f26b9ca4132b4378b",
+  "reviewed": "8f8928be6a60f93a8baf80d178eb262ecb98efd7",
+  "covered": "8f8928be6a60f93a8baf80d178eb262ecb98efd7",
+  "authorSession": "01a27625-b946-7a90-946b-582c333581ba",
+  "reviewerSession": "/root/review_graph809",
+  "risk": "normal",
+  "elapsedMinutes": 2.6333333333333333,
+  "timing": {
+    "source": "clock",
+    "durationMs": 158000,
+    "evidence": "Invocation clock2026-12-14T21:30:37Z and observed reviewer completion2026-12-14T21:33:15Z for /root/review_graph809 initial turn."
+  },
+  "outcome": "complete",
+  "summary": "Independent normal-risk review cleared the exact implementation head with no findings. The reviewer reran all15 focused tests, verified six generated artifacts against source, and inspected live pagination/MCP continuity evidence. Required hosted CI remains the delivery check.",
+  "contextRead": [
+    "AGENTS.md",
+    "architecture.md",
+    ".agent/decisions.md",
+    "docs/runbooks/device-bootstrap.md",
+    "docs/runbooks/independent-review.md",
+    "docs/runbooks/test-quality.md",
+    "hq/product/roadmap/MO-26-12-14-13.23.16-report-graph-bootstrap-failures.md",
+    ".agent/worklog/2026-12-14-report-graph-bootstrap-failures.md",
+    "hq/product/roadmap/MO-26-08-22-01.03.02-install-codebase-memory.md",
+    ".agent/worklog/2026-08-22-install-codebase-memory.md"
+  ],
+  "findings": []
+}
+```
