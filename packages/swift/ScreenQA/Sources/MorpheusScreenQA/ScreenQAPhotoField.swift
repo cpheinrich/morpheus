@@ -62,7 +62,10 @@ struct ScreenQAPhotoField<Controls: View>: View {
         }
         .onChange(of: selection) { _, value in importing = !value.isEmpty }
         .task(id: selection) { await importPhotos(selection) }
-        .onDisappear { importing = false }
+        .onDisappear {
+            selection = []
+            importing = false
+        }
     }
 
     private var thumbnails: some View {

@@ -54,6 +54,48 @@ struct ScreenQAPhotoTests {
         #expect(sends == [pin.id.uuidString, pin.id.uuidString, second.id.uuidString])
     }
 
+    @Test(arguments: [true, false])
+    func aMissingPhotoCanBeRemovedBeforeTheReportOrHandoffLocks(batch: Bool) async throws {
+        let owner = "missing-photo-\(UUID().uuidString)"
+        let session = makeSession()
+        session.useAccount(owner)
+        defer { try? session.discard() }
+        let pin = try syntheticCandidate()
+        try session.stage(pin)
+        let scope: ScreenQAPhotoScope = try batch
+            ? #require(session.batchPhotoScope)
+            : .comment(#require(session.pendingDraftScope))
+        try session.addPhoto(pin.jpeg, to: scope)
+        let missing = try #require(session.photoIDs(in: scope).first)
+        try session.savePendingDraft(message: "Original pin.")
+        try FileManager.default.removeItem(at: session.folderURL(for: owner).appending(path: "photos/\(missing.uuidString).jpg"))
+        var sent: [String] = []
+        var configuration = ScreenQAConfiguration(
+            appName: "Probe", accountID: owner, isAvailable: true, isForeground: true,
+            showsLauncher: true, screenName: "Track", send: { _, _, _, _, _, _ in Issue.record("Missing photo sender.") })
+        configuration.sendWithPhotos = { record, screenshot, _, _, _, photos, _ in
+            sent.append(record.id)
+            #expect(screenshot == pin.jpeg)
+            #expect(photos.comment.isEmpty && photos.batch.isEmpty)
+        }
+
+        await configuration.submit(session, handoff: true)
+        #expect(sent.isEmpty)
+        #expect(session.handoffOption == nil)
+        #expect(session.canEditNotes)
+        #expect(session.canEdit(try #require(session.records.first)))
+        if batch {
+            try session.removePhoto(missing, from: scope)
+        } else {
+            try session.stageEdit(of: pin.id.uuidString)
+            try session.removePhoto(missing, from: .comment(try #require(session.pendingDraftScope)))
+            try session.savePendingDraft(message: "Original pin.")
+        }
+        await configuration.submit(session)
+        #expect(sent == [pin.id.uuidString])
+        #expect(session.didComplete)
+    }
+
     @Test func discardingAnEditKeepsItsSavedPhotosAndRefusesStalePickerCallbacks() throws {
         let owner = "photo-edit-\(UUID().uuidString)"
         let session = makeSession()

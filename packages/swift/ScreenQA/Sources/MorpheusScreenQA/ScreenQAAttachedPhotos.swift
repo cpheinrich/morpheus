@@ -111,6 +111,13 @@ extension ScreenCommentSession {
         }
     }
 
+    /// A local file error must remain editable. Check before selecting a handoff or locking a report.
+    func checkPendingPhotos(uid: String) throws {
+        for record in records where !record.uploaded {
+            _ = try attachedPhotos(for: record, owner: uid)
+        }
+    }
+
     func attachedPhotos(for record: ScreenCommentRecord, owner: String?) throws -> ScreenQAAttachedPhotos {
         guard let uid = userID, uid == owner else { throw ScreenCommentSessionError.wrongAccount }
         let batch = record.id == records.first?.id ? batchPhotoIDs : []

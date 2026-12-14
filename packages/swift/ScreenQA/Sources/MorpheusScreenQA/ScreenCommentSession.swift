@@ -959,7 +959,8 @@ public final class ScreenCommentSession: ObservableObject {
     /// relaunch hands off without sending any report again. `queue` performs it.
     public func submit(
         currentUserID: String?, isAllowed: Bool, handoff: Bool? = nil, maximumHandoffMessageBytes: Int = .max,
-        queue: HandoffQueue? = nil, send: @escaping Sender
+        queue: HandoffQueue? = nil, sendWithPhotos: ScreenQAConfiguration.PhotoSender? = nil,
+        send: @escaping Sender
     ) async {
         guard !isUploading else { return }
         guard let uid = userID, currentUserID == uid else {
@@ -971,9 +972,8 @@ public final class ScreenCommentSession: ObservableObject {
             return
         }
         do {
-            try refuseOrphanedEdit()
-            try textLimits.validate(notes: notes, comments: records.filter { !$0.uploaded && $0.sendStarted != true }.map(\.message))
-            try prepareHandoff(handoff, maximumMessageBytes: maximumHandoffMessageBytes)
+            try prepareSubmission(
+                uid: uid, checksPhotos: sendWithPhotos != nil, handoff: handoff, maximumBytes: maximumHandoffMessageBytes)
         } catch {
             uploadError = error.localizedDescription
             return
@@ -988,7 +988,8 @@ public final class ScreenCommentSession: ObservableObject {
         let waitingSessionID = sessionID
         let waiter = UUID()
         activeWaiter = waiter
-        let task = uploadTask ?? startUpload(uid: uid, sessionID: sessionID, queue: queue, send: send)
+        let task = uploadTask ?? startUpload(
+            uid: uid, sessionID: sessionID, queue: queue, sendWithPhotos: sendWithPhotos, send: send)
         let outcome = await wait(for: task)
         // An account change hands the screen to the next account: this wait no longer owns it,
         // and must not end another submit's upload state. (A completed send clears its session,
@@ -1006,6 +1007,13 @@ public final class ScreenCommentSession: ObservableObject {
         case .stalled:
             uploadError = ScreenCommentSessionError.uploadStalled(appName: appName).localizedDescription
         }
+    }
+
+    private func prepareSubmission(uid: String, checksPhotos: Bool, handoff: Bool?, maximumBytes: Int) throws {
+        try refuseOrphanedEdit()
+        try textLimits.validate(notes: notes, comments: records.filter { !$0.uploaded && $0.sendStarted != true }.map(\.message))
+        if checksPhotos, uploadTask == nil { try checkPendingPhotos(uid: uid) }
+        try prepareHandoff(handoff, maximumMessageBytes: maximumBytes)
     }
 
     private func prepareHandoff(_ choice: Bool?, maximumMessageBytes: Int) throws {
@@ -1026,7 +1034,8 @@ public final class ScreenCommentSession: ObservableObject {
     }
 
     private func startUpload(
-        uid: String, sessionID uploadSessionID: String, queue: HandoffQueue?, send: @escaping Sender
+        uid: String, sessionID uploadSessionID: String, queue: HandoffQueue?,
+        sendWithPhotos: ScreenQAConfiguration.PhotoSender?, send: @escaping Sender
     ) -> Task<Void, Error> {
         let token = UUID()
         let task = Task { @MainActor [weak self] in
@@ -1036,7 +1045,7 @@ public final class ScreenCommentSession: ObservableObject {
             }
             do {
                 try await self.uploadPending(
-                    uid: uid, sessionID: uploadSessionID, token: token, queue: queue, send: send)
+                    uid: uid, sessionID: uploadSessionID, token: token, queue: queue, sendWithPhotos: sendWithPhotos, send: send)
             } catch {
                 guard self.uploadToken == token else { throw error }
                 // A different message for this ID cannot be retried. Release a chosen handoff
@@ -1095,7 +1104,8 @@ public final class ScreenCommentSession: ObservableObject {
     }
 
     private func uploadPending(
-        uid: String, sessionID uploadSessionID: String, token: UUID, queue: HandoffQueue?, send: @escaping Sender
+        uid: String, sessionID uploadSessionID: String, token: UUID, queue: HandoffQueue?,
+        sendWithPhotos: ScreenQAConfiguration.PhotoSender?, send: @escaping Sender
     ) async throws {
         // UIKit's finite assertion, so locking the phone mid-send does not suspend it at once. Its
         // expiration handler ends it (exactly once, inside the handler, as UIKit requires to
@@ -1116,17 +1126,21 @@ public final class ScreenCommentSession: ObservableObject {
             guard let photo = try? Data(contentsOf: imageURL(for: record, uid: uid)) else {
                 throw ScreenCommentSessionError.noImage
             }
+            let photos = try sendWithPhotos.map { _ in try attachedPhotos(for: record, owner: uid) }
             try markSendStarted(at: index)
             sendingRecordID = record.id
             lastUploadActivity = Date()
-            try await send(
-                record, photo, uploadSessionID, batchNotes.isEmpty ? nil : batchNotes, qaReviewData(for: record)
-            ) { [weak self] fraction in
+            let progress: @MainActor (Double) -> Void = { [weak self] fraction in
                 guard let self, self.uploadToken == token else { return }
                 self.lastUploadActivity = Date()
-                self.uploadProgress = max(
-                    self.uploadProgress,
-                    completedCount + 0.9 * min(1, max(0, fraction)))
+                self.uploadProgress = max(self.uploadProgress, completedCount + 0.9 * min(1, max(0, fraction)))
+            }
+            let notes = batchNotes.isEmpty ? nil : batchNotes
+            let review = qaReviewData(for: record)
+            if let sendWithPhotos, let photos {
+                try await sendWithPhotos(record, photo, uploadSessionID, notes, review, photos, progress)
+            } else {
+                try await send(record, photo, uploadSessionID, notes, review, progress)
             }
             guard try markUploaded(record, token: token, completedCount: completedCount)
             else { return }

@@ -229,18 +229,10 @@ public struct ScreenQAConfiguration {
     /// Sends the batch. A configured handoff's queue always goes with it, so a handoff chosen
     /// earlier for this draft completes even while a new one could not be offered.
     func submit(_ session: ScreenCommentSession, handoff choice: Bool? = nil) async {
-        let sender: ScreenCommentSession.Sender = { [weak session] record, screenshot, id, notes, review, progress in
-            guard let sendWithPhotos else {
-                try await send(record, screenshot, id, notes, review, progress)
-                return
-            }
-            guard let session else { throw ScreenCommentSessionError.draftUnavailable }
-            let photos = try session.attachedPhotos(for: record, owner: accountID)
-            try await sendWithPhotos(record, screenshot, id, notes, review, photos, progress)
-        }
         await session.submit(
             currentUserID: accountID, isAllowed: isAvailable, handoff: handoff?.allowsNewHandoffs == false ? nil : choice,
-            maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue, send: sender)
+            maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue,
+            sendWithPhotos: sendWithPhotos, send: send)
     }
 }
 
