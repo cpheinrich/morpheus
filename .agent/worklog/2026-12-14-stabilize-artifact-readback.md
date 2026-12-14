@@ -52,12 +52,10 @@ barrier is materially smaller and keeps its authority and bound visible, so no p
 
 ## Independent review
 
-Fresh normal-risk review conditionally cleared the exact candidate after one substantive evidence
-gap. `AR-001` found that the fake `gh` did not validate the actual `--jq` predicate, so the test
-could not prove exact-name selection. The conditioned fix asserts the fully expanded exact fixture
-name and non-expired filter; it touches only the allowed test path, and the required 276 focused
-tests pass. The reviewer found no other issue, verified exact-head hosted CI and claim
-reconciliation, and agreed a diagram would not help this linear barrier.
+Fresh normal-risk review conditionally cleared the exact candidate after AR-001 identified that the
+fake gh did not prove the exact catalog predicate. The conditioned test-only fix asserts the
+expanded fixture name and non-expired filter, and all 276 required focused tests pass. No other
+issue was found; hosted CI and claim reconciliation were verified, and no diagram was needed.
 
 ```morpheus-review
 {
