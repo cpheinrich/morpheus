@@ -52,7 +52,7 @@ export const runCommand: CodebaseMemoryCommandRunner = async (command, args, cwd
     return {
       code: typeof failed.code === "number" ? failed.code : 1,
       stdout: failed.stdout ?? "",
-      stderr: failed.stderr ?? failed.message,
+      stderr: failed.stderr || failed.message,
     };
   }
 };
@@ -95,6 +95,20 @@ function structured<T>(stdout: string): T | null {
   } catch {
     return null;
   }
+}
+
+/** Both subprocess failures and successful CLI transports can carry a failed MCP call. */
+function commandFailure(result: CodebaseMemoryCommandResult): string | undefined {
+  let protocolError = false;
+  let detail = result.stderr || result.stdout;
+  try {
+    const response = JSON.parse(result.stdout) as { isError?: boolean; content?: Array<{ text?: string }> };
+    protocolError = response.isError === true;
+    if (protocolError) detail = response.content?.map(part => part.text ?? "").join("\n") || detail;
+  } catch { /* Ordinary commands need not produce JSON. */ }
+  if (result.code === 0 && !protocolError) return undefined;
+  return detail.trim().split("\n").slice(-8).join("\n").slice(0, 2000)
+    || `command exited ${result.code} without diagnostics`;
 }
 
 function enabled(config: string, key: string): boolean | null {
@@ -154,6 +168,7 @@ export interface CodebaseMemoryOptions {
   invocation?: Invocation;
   packageRoot?: string;
   checkMorpheusRemote?: boolean;
+  onProgress?: (message: string) => void;
 }
 
 /**
@@ -189,7 +204,10 @@ async function checkoutIndex(runner: CodebaseMemoryCommandRunner, invocation: In
     ? structured<Projects>(projectsResult.stdout)?.projects ?? []
     : [];
   const project = projects.find((candidate) => candidate.root_path === canonicalRoot);
-  if (!project) codebaseIssues.push("this exact checkout has no codebase-memory index");
+  const lookupFailure = commandFailure(projectsResult);
+  if (lookupFailure) codebaseIssues.push(`list_projects failed: ${lookupFailure}`);
+  else if (!structured<Projects>(projectsResult.stdout)) codebaseIssues.push("list_projects returned an unreadable response");
+  else if (!project) codebaseIssues.push("this exact checkout has no codebase-memory index");
 
   let projectFresh: boolean | null = null;
   if (project) {
@@ -307,33 +325,40 @@ export async function installCodebaseMemory(
 ): Promise<InstallResult> {
   const runner = opts.runner ?? runCommand;
   const cwd = resolve(root);
+  opts.onProgress?.("Checking codebase-memory device and exact checkout...");
   const before = await codebaseMemoryStatus(cwd, { ...opts, runner });
   if (before.codebaseMemoryReady) return { status: before, changed: false };
 
-  const invocation = before.available && before.version === CODEBASE_MEMORY_VERSION
-    ? nativeInvocation
-    : npmInvocation;
-  const install = await invoke(runner, invocation, ["install", "-y"], cwd);
-  const installerWarning =
-    install.code === 0
-      ? undefined
-      : (install.stderr || install.stdout).trim().split("\n").slice(-4).join("\n");
+  const pinned = before.available && before.version === CODEBASE_MEMORY_VERSION;
+  const invocation = pinned ? nativeInvocation : npmInvocation;
+  const diagnostics: string[] = [];
+  const step = async (label: string, args: string[]) => {
+    opts.onProgress?.(label);
+    const result = await invoke(runner, invocation, args, cwd);
+    const failure = commandFailure(result);
+    if (failure) diagnostics.push(`${args.join(" ")}: ${failure}`);
+  };
 
-  await invoke(runner, invocation, ["config", "set", "auto_index", "true"], cwd);
-  await invoke(runner, invocation, ["config", "set", "auto_watch", "true"], cwd);
-  await invoke(
-    runner,
-    invocation,
-    ["cli", "--json", "index_repository", "--repo-path", cwd, "--mode", "full"],
-    cwd,
-  );
+  // A new worktree needs its own index, not another device activation.
+  if (!pinned || before.configuredClients.length === 0) {
+    await step("Installing pinned runtime and agent configuration...", ["install", "-y"]);
+  }
+  if (before.autoIndex !== true) {
+    await step("Enabling automatic indexing...", ["config", "set", "auto_index", "true"]);
+  }
+  if (before.autoWatch !== true) {
+    await step("Enabling background watching...", ["config", "set", "auto_watch", "true"]);
+  }
+  await step(`Indexing exact checkout ${cwd} (up to 15 minutes)...`,
+    ["cli", "--json", "index_repository", "--repo-path", cwd, "--mode", "full"]);
 
+  opts.onProgress?.("Verifying exact checkout index at HEAD...");
   const status = await codebaseMemoryStatus(cwd, {
     ...opts,
     runner,
     invocation: opts.invocation ?? nativeInvocation,
   });
-  return { status, changed: true, installerWarning };
+  return { status, changed: true, installerWarning: diagnostics.join("\n") || undefined };
 }
 
 export function formatCodebaseMemoryStatus(
@@ -373,7 +398,7 @@ export function formatCodebaseMemoryStatus(
   if (installerWarning) {
     lines.push(
       "",
-      "\x1b[33mUpstream installer reported a configuration ownership warning.\x1b[0m",
+      "\x1b[33mBootstrap command diagnostics (functional verification below determines readiness).\x1b[0m",
       installerWarning,
     );
   }

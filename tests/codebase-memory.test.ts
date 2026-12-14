@@ -6,7 +6,9 @@ import {
   CODEBASE_MEMORY_PACKAGE,
   CODEBASE_MEMORY_VERSION,
   codebaseMemoryStatus,
+  formatCodebaseMemoryStatus,
   installCodebaseMemory,
+  runCommand,
   type CodebaseMemoryCommandResult,
   type CodebaseMemoryCommandRunner,
 } from "../src/codebase-memory.js";
@@ -236,6 +238,7 @@ describe("codebase-memory operational mode", () => {
   it("surfaces an installer ownership warning without hiding functional success", async () => {
     const state: FakeState = {
       nativeAvailable: true,
+      version: "0.9.0",
       autoIndex: false,
       autoWatch: false,
       indexed: false,
@@ -250,4 +253,68 @@ describe("codebase-memory operational mode", () => {
     expect(result.status.ready).toBe(true);
     expect(result.installerWarning).toContain("owned by a local customization");
   });
+  it("indexes a new checkout without reinstalling or rewriting healthy device settings", async () => {
+    const calls: string[] = [];
+    const state: FakeState = { nativeAvailable: true, autoIndex: true, autoWatch: true,
+      indexed: false, indexedHead: "" };
+    const result = await installCodebaseMemory(root, { home, runner: fakeRunner(root, state, calls) });
+    expect(result.status.ready).toBe(true);
+    expect(calls.filter(call => call.includes(" install ") || call.includes("config set"))).toEqual([]);
+    expect(calls.filter(call => call.includes("index_repository"))).toEqual([
+      `codebase-memory-mcp cli --json index_repository --repo-path ${root} --mode full`,
+    ]);
+  });
+
+  it.each([
+    { code: 1, stdout: "", stderr: "index worker timed out" },
+    { code: 0, stdout: JSON.stringify({ isError: true, content: [{ type: "text", text: "database locked" }] }), stderr: "" },
+  ])("retains exact-index failures in rendered output: %j", async failure => {
+    const state: FakeState = { nativeAvailable: true, autoIndex: true, autoWatch: true,
+      indexed: false, indexedHead: "" };
+    const base = fakeRunner(root, state, []);
+    const runner: CodebaseMemoryCommandRunner = (command, args, cwd) =>
+      args.includes("index_repository") ? Promise.resolve(failure) : base(command, args, cwd);
+    const result = await installCodebaseMemory(root, { home, runner });
+    expect(result.status.ready).toBe(false);
+    const output = formatCodebaseMemoryStatus(result.status, result.installerWarning);
+    expect(output).toContain("index_repository");
+    expect(output).toContain(failure.code === 1 ? "index worker timed out" : "database locked");
+  });
+
+  it("retains each failed setting and announces work before invoking it", async () => {
+    const progress: string[] = [];
+    const state: FakeState = { nativeAvailable: true, autoIndex: false, autoWatch: false,
+      indexed: false, indexedHead: "" };
+    const base = fakeRunner(root, state, []);
+    const runner: CodebaseMemoryCommandRunner = async (command, args, cwd) => {
+      if (args[0] === "config" && args[1] === "set") return failed(`${args[2]} permission denied`);
+      if (args.includes("index_repository")) expect(progress.at(-1)).toContain("Indexing exact checkout");
+      return base(command, args, cwd);
+    };
+    const result = await installCodebaseMemory(root, { home, runner, onProgress: message => progress.push(message) });
+    expect(progress[0]).toBe("Checking codebase-memory device and exact checkout...");
+    expect(result.status.ready).toBe(false);
+    expect(result.installerWarning).toContain("auto_index permission denied");
+    expect(result.installerWarning).toContain("auto_watch permission denied");
+  });
+
+  it("distinguishes a failed project lookup from an absent index", async () => {
+    const state: FakeState = { nativeAvailable: true, autoIndex: true, autoWatch: true,
+      indexed: true, indexedHead: "abc123" };
+    const base = fakeRunner(root, state, []);
+    const runner: CodebaseMemoryCommandRunner = (command, args, cwd) =>
+      args.includes("list_projects") ? Promise.resolve(failed("daemon unavailable")) : base(command, args, cwd);
+    const status = await codebaseMemoryStatus(root, { home, runner });
+    expect(status.ready).toBe(false);
+    expect(status.issues).toContain("list_projects failed: daemon unavailable");
+    expect(status.issues).not.toContain("this exact checkout has no codebase-memory index");
+  });
+
+  it("preserves process termination diagnostics when stderr is empty", async () => {
+    const result = await runCommand(process.execPath, ["-e", "process.kill(process.pid, 'SIGTERM')"], root);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("Command failed");
+    expect(result.stdout).toBe("");
+  });
+
 });

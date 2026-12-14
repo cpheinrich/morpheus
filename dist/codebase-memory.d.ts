@@ -37,6 +37,7 @@ export interface CodebaseMemoryOptions {
     invocation?: Invocation;
     packageRoot?: string;
     checkMorpheusRemote?: boolean;
+    onProgress?: (message: string) => void;
 }
 export declare function codebaseMemoryStatus(root: string, opts?: CodebaseMemoryOptions): Promise<CodebaseMemoryStatus>;
 export interface InstallResult {

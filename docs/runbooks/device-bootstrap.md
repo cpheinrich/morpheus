@@ -33,7 +33,12 @@ Before structural code discovery, run `morpheus codebase-memory install --check`
 operational, run `morpheus codebase-memory install` on the trusted device. The repair is
 idempotent: it installs Morpheus's reviewed package pin when absent or at another version, configures supported local
 agent clients, enables automatic indexing and watching, fully indexes this exact checkout, and
-verifies the index against `HEAD`. A worktree needs its own exact-checkout index even when the main
+verifies the index against `HEAD`. If the pinned runtime and a supported agent client are already
+configured, checkout repair skips device activation and leaves enabled maintenance settings alone.
+It prints progress before each stage and retains command failures, including MCP errors returned
+through a successful CLI transport. Resolve the named command error, rerun
+`morpheus codebase-memory install`, then `morpheus codebase-memory install --check`.
+A failed project-list lookup is reported as a lookup failure rather than an absent index. A worktree needs its own exact-checkout index even when the main
 clone is already indexed.
 
 Installing codebase-memory is an explicit device action, never an npm lifecycle script or a
