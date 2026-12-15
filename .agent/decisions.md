@@ -2842,3 +2842,10 @@ history.
 React Flow 13.0.2 is MIT-licensed and supports the React 19 consumer stack. It
 passes the repository's dependency release age check. Dagre 3.1.3 adds the
 layout calculation. The graph module loads separately from the viewer.
+
+## Keyboard and touch access to section links — 2026-12-15
+
+MO-26-12-14-23.55.59 supersedes the single hover-only link in the October 28 decision.
+Keep the layout mount, slug rules and one visible icon. Put native links in a single portal
+in heading order so users can Tab to them before pointer movement, including after a disclosure
+opens. A touch pointer release reveals the action even on browsers that omit a synthetic click.

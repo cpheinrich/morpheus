@@ -49,6 +49,7 @@ const STYLES = `
 :where(.morpheus-section-links__button)::before {
   content: "";
   position: absolute;
+  right: 0;
   width: 24px;
   height: 24px;
 }
@@ -126,20 +127,24 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }) {
         // Keep the focusable link mounted when a generated fragment changes.
         const keys = new WeakMap();
         let nextKey = 0;
-        const pass = () => {
-            frame = 0;
-            const assigned = assignHeadingIds(document, options, generatedRef.current);
+        const refreshLinks = () => {
             const available = sectionHeadings(options);
-            setHeadings(available.map((heading) => {
+            const next = available.map((heading) => {
                 const key = keys.get(heading) ?? nextKey++;
                 keys.set(heading, key);
-                return { heading, key };
-            }));
+                return { heading, key, id: heading.id, title: headingText(heading) };
+            });
+            setHeadings((previous) => (sameHeadings(previous, next) ? previous : next));
             if (pinned.current && !available.includes(pinned.current))
                 pinned.current = null;
             const current = targetRef.current;
             if (current)
                 show(available.includes(current.heading) ? measure(current.heading, !!pinned.current) : null);
+        };
+        const pass = () => {
+            frame = 0;
+            const assigned = assignHeadingIds(document, options, generatedRef.current);
+            refreshLinks();
             const key = navigationKey();
             if (handledRef.current === key)
                 return;
@@ -228,7 +233,11 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }) {
             point = null;
             schedule();
         };
+        // iOS may omit the synthetic click on ordinary heading text. Scrolling cancels the
+        // pointer, so only a completed touch release selects a heading.
         const onTap = (event) => {
+            if (event.pointerType !== "touch")
+                return;
             if (!(event.target instanceof Element) || buttonRef.current?.contains(event.target))
                 return;
             point = null;
@@ -238,14 +247,14 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }) {
             pinned.current = heading;
             show(heading ? measure(heading, true) : null);
         };
-        document.addEventListener("click", onTap);
+        document.addEventListener("pointerup", onTap);
         document.addEventListener("pointermove", onMove, { passive: true });
         document.documentElement.addEventListener("pointerleave", onLeave);
         // Capture, because a scroll inside a panel does not bubble; the heading moves under a still pointer.
         document.addEventListener("scroll", schedule, { capture: true, passive: true });
         window.addEventListener("resize", schedule);
         return () => {
-            document.removeEventListener("click", onTap);
+            document.removeEventListener("pointerup", onTap);
             document.removeEventListener("pointermove", onMove);
             document.documentElement.removeEventListener("pointerleave", onLeave);
             document.removeEventListener("scroll", schedule, { capture: true });
@@ -269,6 +278,7 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }) {
         const id = heading.id;
         if (!id)
             return;
+        show(measure(heading, true));
         const href = sectionHref(window.location, id);
         // Replace rather than push: copying a link should not add a Back step.
         window.history.replaceState(routerVisibleState(window.history.state), "", href);
@@ -279,36 +289,41 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }) {
                 setStatus(status);
         };
         copyText(href).then(() => feedback("copied"), () => feedback("failed"));
-    }, []);
+    }, [show]);
     const message = status === "copied" ? labels.copied : status === "failed" ? labels.failed : "";
-    return (_jsxs(_Fragment, { children: [_jsx("style", { children: STYLES }), _jsx("span", { className: classNames.status, role: "status", "aria-live": "polite", children: message }), headings.map(({ heading, key }) => {
-                const active = target?.heading === heading;
-                const label = labels.label.replaceAll("{title}", headingText(heading));
-                return createPortal(_jsx("a", { ref: active ? buttonRef : undefined, className: classNames.button, href: `#${encodeURIComponent(heading.id)}`, "aria-label": label, title: (active && message) || label, "data-visible": active, "data-status": active ? status : "idle", style: active
-                        ? {
-                            top: target.top,
-                            left: target.left,
-                            width: target.size,
-                            height: target.size,
-                            color: target.color,
-                        }
-                        : {
-                            position: "fixed",
-                            top: 0,
-                            left: 0,
-                            width: 1,
-                            height: 1,
-                            clipPath: "inset(50%)",
-                            pointerEvents: "none",
-                        }, onFocus: () => {
-                        pinned.current = heading;
-                        heading.scrollIntoView({ block: "nearest", inline: "nearest" });
-                        show(measure(heading, true));
-                    }, onBlur: () => {
-                        pinned.current = null;
-                        show(null);
-                    }, onClick: (event) => onClick(event, heading), children: active && status === "copied" ? (_jsx("svg", { className: classNames.icon, viewBox: "0 0 24 24", "aria-hidden": "true", children: _jsx("path", { d: "M5 12.5l4.5 4.5L19 7.5" }) })) : (_jsxs("svg", { className: classNames.icon, viewBox: "0 0 24 24", "aria-hidden": "true", children: [_jsx("path", { d: "M9.5 14.5l5-5" }), _jsx("path", { d: "M11 6.5l1.6-1.6a4 4 0 0 1 5.7 5.7L16.7 12.2" }), _jsx("path", { d: "M13 17.5l-1.6 1.6a4 4 0 0 1-5.7-5.7l1.6-1.6" })] })) }), document.body, key);
-            })] }));
+    return (_jsxs(_Fragment, { children: [_jsx("style", { children: STYLES }), _jsx("span", { className: classNames.status, role: "status", "aria-live": "polite", children: message }), headings.length > 0 &&
+                createPortal(headings.map(({ heading, key, id, title }) => {
+                    const active = target?.heading === heading;
+                    const label = labels.label.replaceAll("{title}", title);
+                    return (_jsx("a", { ref: active ? buttonRef : undefined, className: classNames.button, href: `#${encodeURIComponent(id)}`, "aria-label": label, title: (active && message) || label, "data-visible": active, "data-status": active ? status : "idle", style: active
+                            ? {
+                                top: target.top,
+                                left: target.left,
+                                width: target.size,
+                                height: target.size,
+                                color: target.color,
+                            }
+                            : {
+                                position: "fixed",
+                                top: 0,
+                                left: 0,
+                                width: 1,
+                                height: 1,
+                                clipPath: "inset(50%)",
+                                pointerEvents: "none",
+                            }, onFocus: () => {
+                            pinned.current = heading;
+                            heading.scrollIntoView({ block: "nearest", inline: "nearest" });
+                            show(measure(heading, true));
+                        }, onBlur: () => {
+                            pinned.current = null;
+                            show(null);
+                        }, onClick: (event) => onClick(event, heading), children: active && status === "copied" ? (_jsx("svg", { className: classNames.icon, viewBox: "0 0 24 24", "aria-hidden": "true", children: _jsx("path", { d: "M5 12.5l4.5 4.5L19 7.5" }) })) : (_jsxs("svg", { className: classNames.icon, viewBox: "0 0 24 24", "aria-hidden": "true", children: [_jsx("path", { d: "M9.5 14.5l5-5" }), _jsx("path", { d: "M11 6.5l1.6-1.6a4 4 0 0 1 5.7 5.7L16.7 12.2" }), _jsx("path", { d: "M13 17.5l-1.6 1.6a4 4 0 0 1-5.7-5.7l1.6-1.6" })] })) }, key));
+                }), document.body)] }));
+}
+function sameHeadings(previous, next) {
+    return (previous.length === next.length &&
+        previous.every(({ heading, id, title }, i) => next[i]?.heading === heading && next[i]?.id === id && next[i]?.title === title));
 }
 // Keep tab stops out of folded or hidden content. The links live outside the heading tree.
 function sectionHeadings(options) {
@@ -349,7 +364,7 @@ function copyText(text) {
 /**
  * Where the icon goes: vertically centred on the heading's first line, wholly in the margin to the
  * left of its text. A single-column layout can leave only a few pixels there, so the gap and then
- * the icon shrink to fit; where even the smallest icon would cover the first letter, there is none.
+ * the icon shrink to fit. With no gutter only an explicit interaction shows the icon.
  */
 function measure(heading, explicit = false) {
     if (!heading.isConnected || !heading.id)
@@ -375,7 +390,9 @@ function measure(heading, explicit = false) {
         id: heading.id,
         title: headingText(heading),
         top: Math.round(line.top + (line.height - size) / 2),
-        left: compact ? window.innerWidth - size - EDGE : Math.round(line.left - gap - size),
+        left: compact
+            ? (document.documentElement.clientWidth || window.innerWidth) - size - EDGE
+            : Math.round(line.left - gap - size),
         size,
         color: style.color,
     };

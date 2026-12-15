@@ -146,6 +146,32 @@ describe("SectionLinks", () => {
     expect(visibleLink()).toBeNull();
   });
 
+  it("handles touch pointer release even without a synthesized click", () => {
+    render(
+      <>
+        <Page />
+        <SectionLinks />
+      </>,
+    );
+    const tap = new MouseEvent("pointerup", { bubbles: true });
+    Object.defineProperty(tap, "pointerType", { value: "touch" });
+    fireEvent(screen.getByText("Overview"), tap);
+    expect(visibleLink()?.getAttribute("href")).toBe("#overview");
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("announces direct activation by assistive technology without focus", async () => {
+    render(
+      <>
+        <Page />
+        <SectionLinks />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Copy link to “Method”" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Link copied"));
+    expect(window.location.hash).toBe("#authored");
+  });
+
   it("keeps closed, excluded and hidden headings out of the Tab order", async () => {
     render(
       <>
@@ -170,6 +196,10 @@ describe("SectionLinks", () => {
     expect(visibleLink()).toBeNull();
     document.querySelector("details")!.open = true;
     await screen.findByRole("link", { name: "Copy link to “Folded”" });
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "#folded",
+      "#interactive",
+    ]);
   });
 
   it("addresses every section heading on mount, including ones that arrive later", async () => {

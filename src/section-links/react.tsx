@@ -39,6 +39,8 @@ export type SectionLinksProps = Partial<SectionLinkOptions> & {
 
 type Status = "idle" | "copied" | "failed";
 
+type HeadingEntry = { heading: HTMLElement; key: number; id: string; title: string };
+
 type Target = {
   heading: HTMLElement;
   id: string;
@@ -98,6 +100,7 @@ const STYLES = `
 :where(.morpheus-section-links__button)::before {
   content: "";
   position: absolute;
+  right: 0;
   width: 24px;
   height: 24px;
 }
@@ -153,7 +156,7 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }: Sectio
   );
   const classNames = { ...DEFAULT_CLASSES, ...classes };
   const labels = { ...DEFAULT_COPY, ...copy };
-  const [headings, setHeadings] = useState<{ heading: HTMLElement; key: number }[]>([]);
+  const [headings, setHeadings] = useState<HeadingEntry[]>([]);
   const [target, setTarget] = useState<Target | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const targetRef = useRef<Target | null>(null);
@@ -178,23 +181,25 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }: Sectio
     // Keep the focusable link mounted when a generated fragment changes.
     const keys = new WeakMap<HTMLElement, number>();
     let nextKey = 0;
-    const pass = () => {
-      frame = 0;
-      const assigned = assignHeadingIds(document, options, generatedRef.current);
+    const refreshLinks = () => {
       const available = sectionHeadings(options);
-      setHeadings(
-        available.map((heading) => {
-          const key = keys.get(heading) ?? nextKey++;
-          keys.set(heading, key);
-          return { heading, key };
-        }),
-      );
+      const next = available.map((heading) => {
+        const key = keys.get(heading) ?? nextKey++;
+        keys.set(heading, key);
+        return { heading, key, id: heading.id, title: headingText(heading) };
+      });
+      setHeadings((previous) => (sameHeadings(previous, next) ? previous : next));
       if (pinned.current && !available.includes(pinned.current)) pinned.current = null;
       const current = targetRef.current;
       if (current)
         show(
           available.includes(current.heading) ? measure(current.heading, !!pinned.current) : null,
         );
+    };
+    const pass = () => {
+      frame = 0;
+      const assigned = assignHeadingIds(document, options, generatedRef.current);
+      refreshLinks();
       const key = navigationKey();
       if (handledRef.current === key) return;
       const wanted = fragmentId(window.location.hash);
@@ -278,7 +283,10 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }: Sectio
       schedule();
     };
 
-    const onTap = (event: Event) => {
+    // iOS may omit the synthetic click on ordinary heading text. Scrolling cancels the
+    // pointer, so only a completed touch release selects a heading.
+    const onTap = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") return;
       if (!(event.target instanceof Element) || buttonRef.current?.contains(event.target)) return;
       point = null;
       const heading = event.target.closest(
@@ -289,14 +297,14 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }: Sectio
       pinned.current = heading;
       show(heading ? measure(heading, true) : null);
     };
-    document.addEventListener("click", onTap);
+    document.addEventListener("pointerup", onTap);
     document.addEventListener("pointermove", onMove, { passive: true });
     document.documentElement.addEventListener("pointerleave", onLeave);
     // Capture, because a scroll inside a panel does not bubble; the heading moves under a still pointer.
     document.addEventListener("scroll", schedule, { capture: true, passive: true });
     window.addEventListener("resize", schedule);
     return () => {
-      document.removeEventListener("click", onTap);
+      document.removeEventListener("pointerup", onTap);
       document.removeEventListener("pointermove", onMove);
       document.documentElement.removeEventListener("pointerleave", onLeave);
       document.removeEventListener("scroll", schedule, { capture: true });
@@ -311,28 +319,32 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }: Sectio
     return () => window.clearTimeout(timer);
   }, [status]);
 
-  const onClick = useCallback((event: MouseEvent<HTMLAnchorElement>, heading: HTMLElement) => {
-    // A modified click is the reader asking for a new tab or window; leave it to the browser.
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-      return;
-    event.preventDefault();
-    // Read the id now: a generated id follows its heading's text, which may have changed since
-    // the icon was placed.
-    const id = heading.id;
-    if (!id) return;
-    const href = sectionHref(window.location, id);
-    // Replace rather than push: copying a link should not add a Back step.
-    window.history.replaceState(routerVisibleState(window.history.state), "", href);
-    // The reader is already at this section; a heading remounting here must not scroll to it.
-    handledRef.current = navigationKey();
-    const feedback = (status: Status) => {
-      if (targetRef.current?.heading === heading) setStatus(status);
-    };
-    copyText(href).then(
-      () => feedback("copied"),
-      () => feedback("failed"),
-    );
-  }, []);
+  const onClick = useCallback(
+    (event: MouseEvent<HTMLAnchorElement>, heading: HTMLElement) => {
+      // A modified click is the reader asking for a new tab or window; leave it to the browser.
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+        return;
+      event.preventDefault();
+      // Read the id now: a generated id follows its heading's text, which may have changed since
+      // the icon was placed.
+      const id = heading.id;
+      if (!id) return;
+      show(measure(heading, true));
+      const href = sectionHref(window.location, id);
+      // Replace rather than push: copying a link should not add a Back step.
+      window.history.replaceState(routerVisibleState(window.history.state), "", href);
+      // The reader is already at this section; a heading remounting here must not scroll to it.
+      handledRef.current = navigationKey();
+      const feedback = (status: Status) => {
+        if (targetRef.current?.heading === heading) setStatus(status);
+      };
+      copyText(href).then(
+        () => feedback("copied"),
+        () => feedback("failed"),
+      );
+    },
+    [show],
+  );
 
   const message = status === "copied" ? labels.copied : status === "failed" ? labels.failed : "";
 
@@ -342,65 +354,78 @@ export function SectionLinks({ selector, scope, exclude, classes, copy }: Sectio
       <span className={classNames.status} role="status" aria-live="polite">
         {message}
       </span>
-      {headings.map(({ heading, key }) => {
-        const active = target?.heading === heading;
-        const label = labels.label.replaceAll("{title}", headingText(heading));
-        return createPortal(
-          <a
-            ref={active ? buttonRef : undefined}
-            className={classNames.button}
-            href={`#${encodeURIComponent(heading.id)}`}
-            aria-label={label}
-            title={(active && message) || label}
-            data-visible={active}
-            data-status={active ? status : "idle"}
-            style={
-              active
-                ? {
-                    top: target.top,
-                    left: target.left,
-                    width: target.size,
-                    height: target.size,
-                    color: target.color,
-                  }
-                : {
-                    position: "fixed",
-                    top: 0,
-                    left: 0,
-                    width: 1,
-                    height: 1,
-                    clipPath: "inset(50%)",
-                    pointerEvents: "none",
-                  }
-            }
-            onFocus={() => {
-              pinned.current = heading;
-              heading.scrollIntoView({ block: "nearest", inline: "nearest" });
-              show(measure(heading, true));
-            }}
-            onBlur={() => {
-              pinned.current = null;
-              show(null);
-            }}
-            onClick={(event) => onClick(event, heading)}
-          >
-            {active && status === "copied" ? (
-              <svg className={classNames.icon} viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M5 12.5l4.5 4.5L19 7.5" />
-              </svg>
-            ) : (
-              <svg className={classNames.icon} viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M9.5 14.5l5-5" />
-                <path d="M11 6.5l1.6-1.6a4 4 0 0 1 5.7 5.7L16.7 12.2" />
-                <path d="M13 17.5l-1.6 1.6a4 4 0 0 1-5.7-5.7l1.6-1.6" />
-              </svg>
-            )}
-          </a>,
+      {headings.length > 0 &&
+        createPortal(
+          headings.map(({ heading, key, id, title }) => {
+            const active = target?.heading === heading;
+            const label = labels.label.replaceAll("{title}", title);
+            return (
+              <a
+                key={key}
+                ref={active ? buttonRef : undefined}
+                className={classNames.button}
+                href={`#${encodeURIComponent(id)}`}
+                aria-label={label}
+                title={(active && message) || label}
+                data-visible={active}
+                data-status={active ? status : "idle"}
+                style={
+                  active
+                    ? {
+                        top: target.top,
+                        left: target.left,
+                        width: target.size,
+                        height: target.size,
+                        color: target.color,
+                      }
+                    : {
+                        position: "fixed",
+                        top: 0,
+                        left: 0,
+                        width: 1,
+                        height: 1,
+                        clipPath: "inset(50%)",
+                        pointerEvents: "none",
+                      }
+                }
+                onFocus={() => {
+                  pinned.current = heading;
+                  heading.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  show(measure(heading, true));
+                }}
+                onBlur={() => {
+                  pinned.current = null;
+                  show(null);
+                }}
+                onClick={(event) => onClick(event, heading)}
+              >
+                {active && status === "copied" ? (
+                  <svg className={classNames.icon} viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 12.5l4.5 4.5L19 7.5" />
+                  </svg>
+                ) : (
+                  <svg className={classNames.icon} viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M9.5 14.5l5-5" />
+                    <path d="M11 6.5l1.6-1.6a4 4 0 0 1 5.7 5.7L16.7 12.2" />
+                    <path d="M13 17.5l-1.6 1.6a4 4 0 0 1-5.7-5.7l1.6-1.6" />
+                  </svg>
+                )}
+              </a>
+            );
+          }),
           document.body,
-          key,
-        );
-      })}
+        )}
     </>
+  );
+}
+
+function sameHeadings(previous: HeadingEntry[], next: HeadingEntry[]) {
+  return (
+    previous.length === next.length &&
+    previous.every(
+      ({ heading, id, title }, i) =>
+        next[i]?.heading === heading && next[i]?.id === id && next[i]?.title === title,
+    )
   );
 }
 
@@ -448,7 +473,7 @@ function copyText(text: string): Promise<void> {
 /**
  * Where the icon goes: vertically centred on the heading's first line, wholly in the margin to the
  * left of its text. A single-column layout can leave only a few pixels there, so the gap and then
- * the icon shrink to fit; where even the smallest icon would cover the first letter, there is none.
+ * the icon shrink to fit. With no gutter only an explicit interaction shows the icon.
  */
 function measure(heading: HTMLElement, explicit = false): Target | null {
   if (!heading.isConnected || !heading.id) return null;
@@ -471,7 +496,9 @@ function measure(heading: HTMLElement, explicit = false): Target | null {
     id: heading.id,
     title: headingText(heading),
     top: Math.round(line.top + (line.height - size) / 2),
-    left: compact ? window.innerWidth - size - EDGE : Math.round(line.left - gap - size),
+    left: compact
+      ? (document.documentElement.clientWidth || window.innerWidth) - size - EDGE
+      : Math.round(line.left - gap - size),
     size,
     color: style.color,
   };
