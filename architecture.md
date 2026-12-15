@@ -1895,6 +1895,12 @@ shape, whether it lands in a markdown file or a database row.**
 
 Tests are first-class. Agents update tests in the same PR as the code, enforced by CI (§7.2).
 
+Shared PM, PR, agent review, heartbeat and iOS tooling checkouts recognize Morpheus by
+GitHub repository ID `1315563549`. Only that repository follows its current owner via
+`github.repository`. Other callers continue to fetch the released tool from `cpheinrich/morpheus`.
+The PR checker still uses the event base commit for Morpheus and protected main for consumers.
+Static workflow references must migrate separately before changing repository visibility.
+
 Morpheus's own PR CI selects expensive jobs from a verified cumulative diff;
 unknown inputs/comparisons and all main pushes run everything. PM and applicable
 PR conventions retain their existing behavior. The reusable Node workflow defaults
