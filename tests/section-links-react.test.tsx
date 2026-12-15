@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SectionLinks } from "../src/section-links/react.js";
@@ -49,7 +50,16 @@ beforeEach(() => {
   document.elementFromPoint = (x: number, y: number) => pointAt(x, y);
   textLeft = 100;
   Element.prototype.getBoundingClientRect = () =>
-    ({ left: textLeft, top: 20, width: 600, height: 32, right: textLeft + 600, bottom: 52, x: textLeft, y: 20 }) as DOMRect;
+    ({
+      left: textLeft,
+      top: 20,
+      width: 600,
+      height: 32,
+      right: textLeft + 600,
+      bottom: 52,
+      x: textLeft,
+      y: 20,
+    }) as DOMRect;
 });
 
 afterEach(() => {
@@ -58,7 +68,110 @@ afterEach(() => {
   Element.prototype.getBoundingClientRect = originalRect;
 });
 
+function visibleLink() {
+  return document.querySelector<HTMLAnchorElement>('a[data-visible="true"]');
+}
+
+async function findVisible(name: string) {
+  return waitFor(() => {
+    const link = screen.getByRole("link", { name });
+    expect(visibleLink()).toBe(link);
+    return link;
+  });
+}
+
 describe("SectionLinks", () => {
+  it("tabs from an ordinary control to fresh section links and copies with Enter", async () => {
+    const user = userEvent.setup({ writeToClipboard: false });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(
+      <>
+        <button>Before</button>
+        <Page />
+        <SectionLinks />
+      </>,
+    );
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button"));
+    await user.tab();
+    const link = await findVisible("Copy link to “Overview”");
+    expect(document.activeElement).toBe(link);
+    await user.keyboard("{Enter}");
+    expect(writeText).toHaveBeenCalledWith(
+      window.location.origin + "/hq/research?tab=labs#overview",
+    );
+    expect(window.location.hash).toBe("#overview");
+    await user.tab();
+    expect(document.activeElement).toBe(await findVisible("Copy link to “Method”"));
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(link);
+  });
+
+  it("reveals a focused link even if the left gutter is too small", async () => {
+    textLeft = 10;
+    const user = userEvent.setup();
+    render(
+      <>
+        <Page />
+        <SectionLinks />
+      </>,
+    );
+    await user.tab();
+    const focused = await findVisible("Copy link to “Overview”");
+    expect(parseFloat(focused.style.left) + parseFloat(focused.style.width)).toBe(
+      window.innerWidth - 2,
+    );
+    screen.getByText("Overview").textContent = "Changed";
+    expect(await findVisible("Copy link to “Changed”")).toBe(focused);
+    expect(document.activeElement).toBe(focused);
+    expect(focused.getAttribute("href")).toBe("#changed");
+  });
+
+  it("reveals on a fresh touch tap and copies only after tapping the link", async () => {
+    const user = userEvent.setup({ writeToClipboard: false });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(
+      <>
+        <Page />
+        <SectionLinks />
+      </>,
+    );
+    const tap = (target: Element) => user.pointer({ keys: "[TouchA]", target });
+    await tap(screen.getByText("Overview"));
+    expect(writeText).not.toHaveBeenCalled();
+    await tap(await findVisible("Copy link to “Overview”"));
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(window.location.hash).toBe("#overview");
+    await tap(screen.getByText("Body text."));
+    expect(visibleLink()).toBeNull();
+  });
+
+  it("keeps closed, excluded and hidden headings out of the Tab order", async () => {
+    render(
+      <>
+        <main>
+          <details>
+            <summary>Open</summary>
+            <h2>Folded</h2>
+          </details>
+          <h2 hidden>Hidden</h2>
+          <h3 data-section-links="off">Opt out</h3>
+          <h2>
+            <button>Interactive</button>
+          </h2>
+        </main>
+        <SectionLinks />
+      </>,
+    );
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "#interactive",
+    ]);
+    fireEvent.click(screen.getByRole("button"));
+    expect(visibleLink()).toBeNull();
+    document.querySelector("details")!.open = true;
+    await screen.findByRole("link", { name: "Copy link to “Folded”" });
+  });
+
   it("addresses every section heading on mount, including ones that arrive later", async () => {
     render(
       <>
@@ -119,27 +232,28 @@ describe("SectionLinks", () => {
 
     pointAt = () => overview.querySelector("span");
     hover(100, 20);
-    const link = await screen.findByRole("link", { name: "Copy link to “Overview”" });
+    const link = await findVisible("Copy link to “Overview”");
     expect(link.getAttribute("href")).toBe("#overview");
 
     // In the gutter the pointer is over the page, but 40px to its right is the heading.
     pointAt = (x) => (x >= 40 ? overview : document.querySelector("main"));
     hover(10, 20);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.getByRole("link", { name: "Copy link to “Overview”" })).toBeTruthy();
+    expect(visibleLink()).toBe(link);
 
     // Over the icon itself, which is outside the heading, it stays.
-    pointAt = () => screen.getByRole("link", { name: "Copy link to “Overview”" }).querySelector("path");
+    pointAt = () =>
+      screen.getByRole("link", { name: "Copy link to “Overview”" }).querySelector("path");
     hover(8, 20);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.getByRole("link", { name: "Copy link to “Overview”" })).toBeTruthy();
+    expect(visibleLink()).toBe(link);
 
     pointAt = () => body;
     hover(100, 200);
-    await waitFor(() => expect(screen.queryByRole("link")).toBeNull());
+    await waitFor(() => expect(visibleLink()).toBeNull());
   });
 
-  it("offers nothing for chrome headings or touch", async () => {
+  it("keeps links hidden over chrome headings and during touch swipes", async () => {
     render(
       <>
         <Page />
@@ -149,12 +263,12 @@ describe("SectionLinks", () => {
     pointAt = () => screen.getByRole("heading", { level: 2, name: "Navigation" });
     hover(100, 20);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(visibleLink()).toBeNull();
 
     pointAt = () => screen.getByRole("heading", { level: 2, name: "Overview" });
     hover(100, 20, "touch");
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(visibleLink()).toBeNull();
   });
 
   it("copies the full address, puts it in the address bar without a Back step, and says so", async () => {
@@ -167,7 +281,7 @@ describe("SectionLinks", () => {
     const historyLength = window.history.length;
     pointAt = () => screen.getByRole("heading", { level: 2, name: "Overview" });
     hover(100, 20);
-    const link = await screen.findByRole("link", { name: "Copy link to “Overview”" });
+    const link = await findVisible("Copy link to “Overview”");
 
     fireEvent.click(link);
 
@@ -189,7 +303,7 @@ describe("SectionLinks", () => {
     );
     pointAt = () => screen.getByRole("heading", { level: 3 });
     hover(100, 20);
-    const link = await screen.findByRole("link", { name: "Copy link to “Method”" });
+    const link = await findVisible("Copy link to “Method”");
 
     const modified = fireEvent.click(link, { ctrlKey: true });
     expect(modified).toBe(true); // not prevented
@@ -201,7 +315,10 @@ describe("SectionLinks", () => {
   });
 
   it("hands Next's patched replaceState a state without its marker, so the router adopts the URL", async () => {
-    window.history.replaceState({ __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: "tree", other: 1 }, "");
+    window.history.replaceState(
+      { __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: "tree", other: 1 },
+      "",
+    );
     const original = window.history.replaceState.bind(window.history);
     const received: unknown[] = [];
     window.history.replaceState = (data: unknown, unused: string, url?: string | URL | null) => {
@@ -217,7 +334,7 @@ describe("SectionLinks", () => {
       );
       pointAt = () => screen.getByRole("heading", { level: 2, name: "Overview" });
       hover(100, 20);
-      fireEvent.click(await screen.findByRole("link", { name: "Copy link to “Overview”" }));
+      fireEvent.click(await findVisible("Copy link to “Overview”"));
       expect(received).toEqual([{ __PRIVATE_NEXTJS_INTERNALS_TREE: "tree", other: 1 }]);
       expect(window.location.hash).toBe("#overview");
     } finally {
@@ -235,7 +352,7 @@ describe("SectionLinks", () => {
     const overview = screen.getByRole("heading", { level: 2, name: "Overview" });
     pointAt = () => overview;
     hover(100, 20);
-    const link = await screen.findByRole("link", { name: "Link to Overview" });
+    const link = await findVisible("Link to Overview");
 
     overview.querySelector("span")!.textContent = "Loaded overview";
     await waitFor(() => expect(overview.id).toBe("loaded-overview"));
@@ -262,7 +379,7 @@ describe("SectionLinks", () => {
     );
     pointAt = () => screen.getByRole("heading", { level: 2, name: "Overview" });
     hover(100, 20);
-    fireEvent.click(await screen.findByRole("link", { name: "Copy link to “Overview”" }));
+    fireEvent.click(await findVisible("Copy link to “Overview”"));
     expect(window.location.hash).toBe("#overview");
 
     const remounted = remount();
@@ -306,7 +423,7 @@ describe("SectionLinks", () => {
 
     textLeft = 10;
     hover(100, 40);
-    await waitFor(() => expect(screen.queryByRole("link")).toBeNull());
+    await waitFor(() => expect(visibleLink()).toBeNull());
   });
 
   it("opens the folded section a shared link points into, then scrolls to it", async () => {
