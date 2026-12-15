@@ -25,7 +25,7 @@ retry did (see combine), so a caller's result validator keeps working unchanged.
 
 A caller that sets simulator-lanes-from-host lets the runner's host decide attempt 1's parallelism:
 MORPHEUS_IOS_SIMULATOR_LANES, set by the host in the runner's environment, is 1 (or absent) for
-Xcode's parallel testing off, and 2 for Xcode's own parallel testing with at most two workers. Xcode
+Xcode's parallel testing off, and 2 or 4 for Xcode parallel testing capped at that many workers. Xcode
 then clones the prepared job simulator as it needs, and Swift Testing and XCTest parallelize as
 they would locally. Anything else fails before a test runs. Retries stay serial on the erased job
 simulator whatever the host declares. Attempt 1's preparation and xcodebuild intervals are recorded
@@ -64,7 +64,7 @@ def xcodebuild_args(bundle):
 def host_lanes():
     """The parallel lanes the runner's host declares, or None when the caller did not ask for them.
 
-    A host that never declares a count runs one. Only 1 and 2 are known; any other value is a host
+    A host that never declares a count runs one. Only 1, 2 and 4 are known; any other value is a host
     configuration error, raised as ValueError so no test runs on a guess.
     """
     if os.environ.get('SIMULATOR_LANES_FROM_HOST') != 'true':
@@ -72,17 +72,17 @@ def host_lanes():
     declared = os.environ.get('MORPHEUS_IOS_SIMULATOR_LANES', '').strip()
     if declared in ('', '1'):
         return 1
-    if declared == '2':
-        return 2
-    raise ValueError(f'MORPHEUS_IOS_SIMULATOR_LANES must be 1 or 2, not {declared!r}')
+    if declared in ('2', '4'):
+        return int(declared)
+    raise ValueError(f'MORPHEUS_IOS_SIMULATOR_LANES must be 1, 2 or 4, not {declared!r}')
 
 
 def first_selection(lanes=None):
     env = os.environ
-    if lanes == 2:
-        # Xcode's own parallel testing, capped at the two simulators the host sized its VM for.
+    if lanes in (2, 4):
+        # Xcode's own parallel testing, capped at the simulators the host sized its VM for.
         # A cap, not a count: a small selection may use fewer.
-        args = ['-parallel-testing-enabled', 'YES', '-maximum-parallel-testing-workers', '2']
+        args = ['-parallel-testing-enabled', 'YES', '-maximum-parallel-testing-workers', str(lanes)]
     elif lanes == 1:
         args = ['-parallel-testing-enabled', 'NO']
     else:
@@ -430,7 +430,7 @@ def main():
     if lanes is not None:
         record['simulatorLanes'] = lanes
         print(f'::notice::The runner host declares {lanes} simulator lane(s): attempt 1 runs with Xcode\'s '
-              f'parallel testing {"on, at most 2 workers" if lanes == 2 else "off"}.', flush=True)
+              f'parallel testing {f"on, at most {lanes} workers" if lanes > 1 else "off"}.', flush=True)
     retries = Retries(record, results, logs, device)
     retries.first_attempt(lanes)
     for attempt in range(2, attempts + 1):

@@ -163,7 +163,7 @@ on:
         description: >-
           Let the runner's host decide the first attempt's parallelism instead of parallel-testing:
           MORPHEUS_IOS_SIMULATOR_LANES in the runner environment is 1 (or unset) for Xcode's
-          parallel testing off, 2 for Xcode's parallel testing with at most two workers (clones of
+          parallel testing off, 2 or 4 for parallel testing capped at that many workers (clones of
           the job's prepared simulator); any other value fails before tests. Retries stay serial.
           Cannot be combined with parallel-testing.
         type: boolean
