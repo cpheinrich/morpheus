@@ -18,6 +18,7 @@ import { ci as ciTemplate, iosNightly, PR_CHECK_CALLER_IF, reviewMetadata } from
  * for the command it feeds.
  */
 
+const MORPHEUS_SOURCE = "${{ github.repository_id == '1315563549' && github.repository || 'cpheinrich/morpheus' }}";
 const DIR = join(import.meta.dirname, "../.github/workflows");
 const CHECKOUT_V7 = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const CACHE_V6 = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
@@ -36,6 +37,21 @@ async function read(name: string): Promise<Workflow> {
 }
 
 describe("every workflow", () => {
+  it.each([
+    ["pm-check.yml", 1],
+    ["heartbeat.yml", 1],
+    ["agent-review.yml", 2],
+    ["ios-ci.yml", 2],
+    ["ios-nightly-build.yml", 1],
+    ["pr-check.yml", 1],
+  ] as const)("keeps %s tooling bound to Morpheus across owner changes", async (file, count) => {
+    const { jobs } = await read(file);
+    const steps = Object.values(jobs ?? {}).flatMap(job => job.steps ?? []) as { with?: { path?: string; repository?: string } }[];
+    const tooling = steps.filter(step => step.with?.path?.startsWith(".morpheus"));
+    expect(tooling.map(step => step.with?.repository)).toEqual(Array(count).fill(MORPHEUS_SOURCE));
+  });
+
+
   it("parses as YAML", async () => {
     const files = (await readdir(DIR)).filter((f) => f.endsWith(".yml"));
     expect(files.length).toBeGreaterThan(0);
@@ -1811,7 +1827,7 @@ console.log(process.env.METADATA);
     expect(versionCheck?.steps?.slice(1, 3)).toMatchObject([
       { uses: CHECKOUT_V7, with: { ref: "${{ needs.preflight.outputs.sha }}", "persist-credentials": false } },
       { uses: CHECKOUT_V7, with: {
-        repository: "cpheinrich/morpheus", ref: "${{ inputs.actions-ref }}", path: ".morpheus-ci", "persist-credentials": false,
+        repository: MORPHEUS_SOURCE, ref: "${{ inputs.actions-ref }}", path: ".morpheus-ci", "persist-credentials": false,
         "sparse-checkout": ".github/actions/ios-app-store-version",
       } },
     ]);
@@ -3835,11 +3851,11 @@ describe("local review metadata", () => {
 
   it("keeps the required checker on trusted revisions, independent of its callers' input", async () => {
     const { conventions } = await prCheckJobs();
-    const checkout = conventions.steps.find(step => step.with?.repository === "cpheinrich/morpheus");
+    const checkout = conventions.steps.find(step => step.with?.repository === MORPHEUS_SOURCE);
     expect(checkout?.with?.path).toBe(".morpheus");
     expect(conventions.steps.find(step => step.with?.["fetch-depth"] === 0)?.with?.path).toBe("pr-source");
     expect(stepNamed(conventions, "Check PR conventions")["working-directory"]).toBe("pr-source");
-    expect(checkout?.with?.ref).toBe("${{ github.repository == 'cpheinrich/morpheus' && github.event.pull_request.base.sha || 'refs/heads/main' }}");
+    expect(checkout?.with?.ref).toBe("${{ github.repository_id == '1315563549' && github.event.pull_request.base.sha || 'refs/heads/main' }}");
     for (const name of ["ci.yml", "review-metadata.yml"]) {
       const { jobs } = await read(name) as { jobs: Record<string, { uses?: string; with?: Record<string, unknown> }> };
       expect(jobs.pr?.uses).toBe("cpheinrich/morpheus/.github/workflows/pr-check.yml@main");
@@ -4409,7 +4425,7 @@ describe("shared workflows do not float under a consumer's pin", () => {
     expect(checkout).toBeGreaterThanOrEqual(0);
     expect(steps[checkout]).toMatchObject({
       uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-      with: { repository: "cpheinrich/morpheus", ref: "${{ inputs.actions-ref }}", path: ".morpheus-ci", "persist-credentials": false },
+      with: { repository: MORPHEUS_SOURCE, ref: "${{ inputs.actions-ref }}", path: ".morpheus-ci", "persist-credentials": false },
     });
     expect(String(steps[checkout]?.with?.["sparse-checkout"])).toContain(".github/actions");
     expect(String(steps[checkout]?.with?.["sparse-checkout"])).toContain("scripts");

@@ -197,10 +197,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: needs.head.outputs.superseded-by == ''
         with:
-          repository: cpheinrich/morpheus
+          repository: ${{ github.repository_id == '1315563549' && github.repository || 'cpheinrich/morpheus' }}
           # Morpheus gates its own PRs with the target commit. Consumers use
           # the released checker on Morpheus's protected main.
-          ref: ${{ github.repository == 'cpheinrich/morpheus' && github.event.pull_request.base.sha || 'refs/heads/main' }}
+          ref: ${{ github.repository_id == '1315563549' && github.event.pull_request.base.sha || 'refs/heads/main' }}
           path: .morpheus
 
       # Read the version from Morpheus's own manifest, not the consuming

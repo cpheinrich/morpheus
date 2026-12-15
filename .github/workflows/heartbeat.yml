@@ -72,7 +72,7 @@ jobs:
       # morpheus-kit, and should not need it installed to run a beat.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: cpheinrich/morpheus
+          repository: ${{ github.repository_id == '1315563549' && github.repository || 'cpheinrich/morpheus' }}
           ref: ${{ inputs.morpheus-ref }}
           path: .morpheus
 
