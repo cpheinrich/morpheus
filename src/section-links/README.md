@@ -11,6 +11,10 @@ import { SectionLinks } from "morpheus-kit/section-links/react";
 <SectionLinks />
 ```
 
+Keyboard users can Tab through the section links after the page controls. Each focused link
+brings its heading into view. Press Enter to copy. On touch, tap a heading to show its link,
+then tap the link to copy. Swiping past a heading leaves the link hidden.
+
 No page changes. Headings are found in the DOM, so pages written later are covered too.
 
 - **Ids.** A heading that already has an `id` keeps it. A heading without one is given GitHub's slug
@@ -24,16 +28,18 @@ No page changes. Headings are found in the DOM, so pages written later are cover
   dialogs and anything under `[data-section-links="off"]`. `selector`, `scope` and `exclude` props
   override each of these.
 - **Look.** The icon takes the heading's colour at reduced opacity, so it suits a light or dark
-  theme without configuration. It always sits wholly in the margin left of the text. Where a
+  theme without configuration. The icon normally sits in the margin left of the text. Where a
   single-column layout leaves little margin, the gap and then the icon shrink, down to 12px. Where
-  even that would cover the first letter, no icon is shown. The built-in styles use `:where()` and have zero specificity: a
+  even that would cover the first letter, hover stays hidden and explicit focus or a tap shows
+  the link at the right edge. The built-in styles use `:where()` and have zero specificity: a
   project restyles it by passing `classes` (as with `hq-search/react`) or by writing a rule for
   `.morpheus-section-links__button`. `copy` takes plain strings (`label` replaces `{title}`), so it
   can be passed from a server-component layout.
 - **Next.js.** Clicking replaces the URL with a history state stripped of the App Router's `__NA`
   marker. Next then adopts the URL with the fragment, and a later router refresh does not drop it.
 
-The icon is a single floating element rather than a node injected into each heading. React owns a
+Each visible section has a focusable link at the end of the body. Only the active link is visible.
+This keeps tab stops out of folded sections and avoids inserting nodes into the headings. React owns a
 heading's children: an injected node is erased by the next text update. If the node lands inside a
 Suspense boundary that has not hydrated yet, React finds a mismatch, discards the server HTML and
 renders that boundary again on the client. The only thing written into a heading is a missing
@@ -42,8 +48,6 @@ renders that boundary again on the client. The only thing written into a heading
 **Limits.** In development only, an id written into a heading inside a Suspense or Activity
 boundary that has not hydrated yet makes React log an attribute hydration mismatch. Next's dev
 overlay shows it as an issue. Production builds neither check nor patch attributes, so nothing
-changes there. The icon appears on hover, so it is not offered on touch screens, and keyboard users
-reach it only after a pointer has revealed it. The ids are still on the headings, so a typed
-`#fragment` works for everyone. A title styled to look like a heading but written as a `div` is not
+changes there. A title styled to look like a heading but written as a `div` is not
 a heading and gets no link. Change it to a heading element so it gets a link and screen readers
 announce it as a heading.
