@@ -433,8 +433,9 @@ class DistributionTests(unittest.TestCase):
         response.status = 200
         with patch.object(client, "apple_token", side_effect=["first", "second"]), \
                 patch.object(client.urllib.request, "urlopen", side_effect=[refused, response]) as send, \
-                patch.object(client.time, "monotonic", side_effect=[10, 12, 14]), patch.object(client.time, "sleep"):
+                patch.object(client.time, "monotonic", side_effect=[10, 12, 14]), patch.object(client.time, "sleep") as sleep:
             self.assertEqual(client.apple_request(self.group, timeout=6), {"data": []})
+        sleep.assert_called_once_with(1)
         self.assertEqual([c.kwargs["timeout"] for c in send.call_args_list], [6, 2])
         self.assertEqual([c.args[0].get_header("Authorization") for c in send.call_args_list],
                          ["Bearer first", "Bearer second"])
