@@ -4183,11 +4183,11 @@ two generic runner profiles:
 
 - **Serial** — unset or `1`: Xcode's parallel testing off. Swift Testing then runs one test at a
   time as well. The default for any host that has not been qualified for more.
-- **Parallel-capable** — `2`: Xcode's own parallel testing capped at two workers
-  (`-parallel-testing-enabled YES -maximum-parallel-testing-workers 2`). Xcode clones the job's
+- **Parallel-capable** — `2` or `4`: Xcode parallel testing capped at the declared number of workers
+  (`-parallel-testing-enabled YES -maximum-parallel-testing-workers N`, where N is the declaration). Xcode clones the job's
   prepared simulator for its workers, decides how to spread the selection (a small or unit-only
   selection may use one worker), and Swift Testing and XCTest parallelize inside each worker as they
-  would locally. Two is a cap the host was sized for, not a count Xcode must reach.
+  would locally. The host must qualify its guests at the selected cap.
 
 Any other value fails before the pre-test script or a test runs. The build is not affected: the
 `build-for-testing` step always uses every CPU the runner has; only test execution follows the
