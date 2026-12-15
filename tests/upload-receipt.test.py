@@ -426,6 +426,32 @@ class DistributionTests(unittest.TestCase):
                     self.distribution.main()
                 api.assert_called_once_with(beta_detail, timeout=6)
 
+    def test_unauthorized_read_uses_one_fresh_token_within_the_same_budget(self):
+        client = self.distribution
+        refused = urllib.error.HTTPError(self.group, 401, "Unauthorized", {}, io.BytesIO())
+        response = io.BytesIO(b'{"data": []}')
+        response.status = 200
+        with patch.object(client, "apple_token", side_effect=["first", "second"]), \
+                patch.object(client.urllib.request, "urlopen", side_effect=[refused, response]) as send, \
+                patch.object(client.time, "monotonic", side_effect=[10, 12, 14]), patch.object(client.time, "sleep"):
+            self.assertEqual(client.apple_request(self.group, timeout=6), {"data": []})
+        self.assertEqual([c.kwargs["timeout"] for c in send.call_args_list], [6, 2])
+        self.assertEqual([c.args[0].get_header("Authorization") for c in send.call_args_list],
+                         ["Bearer first", "Bearer second"])
+
+    def test_no_write_replay_or_repeated_or_out_of_budget_read(self):
+        client = self.distribution
+        for body, code, times, count in [({}, 401, [0], 1), (None, 403, [0], 1),
+                                         (None, 401, [0, 5], 1), (None, 401, [0, 1, 6], 1),
+                                         (None, 401, [0, 1, 2], 2)]:
+            refused = urllib.error.HTTPError(self.group, code, "Refused", {}, io.BytesIO())
+            with self.subTest(body=body, code=code, times=times), patch.object(client, "apple_token", return_value="fake"), \
+                    patch.object(client.urllib.request, "urlopen", side_effect=refused) as send, \
+                    patch.object(client.time, "monotonic", side_effect=times), patch.object(client.time, "sleep"):
+                with self.assertRaises(urllib.error.HTTPError):
+                    client.apple_request(self.group, body, timeout=6)
+                self.assertEqual(send.call_count, count)
+
     def test_does_not_retry_denied_beta_detail(self):
         beta_detail = "/v1/builds/valid-build/buildBetaDetail"
         denied = urllib.error.HTTPError(beta_detail, 403, "Forbidden", {}, None)
