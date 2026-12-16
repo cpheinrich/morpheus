@@ -344,7 +344,7 @@ echo '{"type":"turn.completed","usage":{}}'
   });
   assert.equal(started.executor, "codex");
   assert.equal(started.permissions, "workspace-write");
-  assert.deepEqual(started.selection, { model: "gpt-6.2-sol", effort: "high", speed: "standard" });
+  assert.deepEqual(started.selection, { model: "gpt-6.3-astra", effort: "medium", speed: "standard" });
   let r;
   for (let i = 0; i < 100; i++) {
     r = await m.wait(started.id, 1);
@@ -356,8 +356,8 @@ echo '{"type":"turn.completed","usage":{}}'
   const argv = (await readFile(join(root, "argv"), "utf8")).trim().split("\n");
   assert.deepEqual(argv.slice(0, 3), ["exec", "--json", "--skip-git-repo-check"]);
   assert.equal(argv.at(-1), "-");
-  assert.equal(argv[argv.indexOf("-m") + 1], "gpt-6.2-sol");
-  assert.ok(argv.includes('model_reasoning_effort="high"'));
+  assert.equal(argv[argv.indexOf("-m") + 1], "gpt-6.3-astra");
+  assert.ok(argv.includes('model_reasoning_effort="medium"'));
   assert.ok(argv.includes('service_tier="default"'));
   assert.equal(argv.includes("features.fast_mode=true"), false);
   assert.match(await readFile(join(root, "stdin"), "utf8"), /Implement the thing$/);
