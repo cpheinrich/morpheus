@@ -42,7 +42,7 @@ const schema = z.strictObject({
   approvalPolicy: z.literal('never'),
   fleetWorkspace: workspaceHost.optional(),
   fleetCredentials: singleProjectCredentials.optional(),
-  fleetClaude: z.strictObject({ gateway: gatewaySchema('claude'), model: fixedModel }).optional(),
+  fleetClaude: z.strictObject({ gateway: gatewaySchema('claude'), model: fixedModel, effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional() }).optional(),
   fleetManagerTriage: z.strictObject({
     claudeBinary: z.string().refine(isAbsolute),
     enrollment: managerEnrollment.extend({ sourceMirror: z.string().refine(isAbsolute) }).optional(),
@@ -151,9 +151,10 @@ export function fleetWorkerRoute(config, selection) {
     throw new Error('Fleet selection does not match an enrolled worker route');
   const speed = selection.speed ?? 'standard';
   if (!workerSpeed.safeParse(speed).success) throw new Error('Fleet selection names an unsupported speed');
-  if (selection.provider === 'claude' && (speed !== 'standard' || config.effort === 'none'))
+  const effort = route.effort ?? config.effort;
+  if (selection.provider === 'claude' && (speed !== 'standard' || effort === 'none'))
     throw new Error('Fleet Claude requires Standard speed and a supported effort');
-  return { gateway: route.gateway, model: route.model, speed };
+  return { gateway: route.gateway, effort, model: route.model, speed };
 }
 export async function enrolledSandbox(config, source) {
   if (config.fleetManagerRepair) return repairSandbox(config, source);

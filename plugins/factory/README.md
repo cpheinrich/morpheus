@@ -1423,7 +1423,7 @@ required CI and protected delivery. Keep source capture, transport and delivery 
   same fields and an independent restricted key with `accounts.read` and
   `accounts.usage.read` for the existing Anthropic OAuth group. Each execution account
   receives its own inference key only, along with a protected `fleetClaude` binding
-  containing the exact `gateway` object and `model`. Install Claude Code on the same trusted
+  containing the exact `gateway` object and `model`. Set `fleetClaude.effort` to keep Claude reasoning independent of the top-level Codex `effort`. Omitting it retains the shared effort. Install Claude Code on the same trusted
   path as Codex. The same slot and project workspace lease apply to both providers.
   A Claude workspace-write launch uses the macOS sandbox for the authorized checkout and
   isolated session state, including Claude Code's internal temporary files. Its guardian-owned
