@@ -501,6 +501,7 @@ export function AgentInbox() {
   const [target, setTarget] = useState<Entry>();
   function focusThread(id?: string) {
     setThread(id);
+    setTarget(current => current?.contextId === id ? current : undefined);
     setCursors([]);
   }
   const before = cursors.at(-1);
@@ -558,6 +559,7 @@ export function AgentInbox() {
     page?.requests?.filter((row) => !thread || row.contextId === thread) ?? [];
   const threads = new Map<string, Entry[]>();
   for (const entry of page?.entries ?? []) {
+    if (thread && entry.contextId !== thread) continue;
     const rows = threads.get(entry.contextId) ?? [];
     rows.unshift(entry);
     threads.set(entry.contextId, rows);

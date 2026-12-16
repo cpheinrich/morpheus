@@ -29,3 +29,27 @@ it("shows the authorized roster, supplied policy and only eligible decision cont
   expect(screen.getByText("Waiting for beta")).toBeDefined();
   expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
 });
+
+it("clears an incompatible reply while another conversation is loading", async () => {
+  const entries = ["a", "b"].map(letter => ({
+    id: letter.repeat(64), contextId: letter.repeat(64), sender: "beta",
+    kind: "agent", text: "Same preview", createdAt: "2026-12-16T12:00:00Z",
+  }));
+  const page = {
+    owner: "alpha", owners: ["alpha", "beta"], connected: [],
+    stationPolicy: { project: "Sample", guidance: [], examples: [], controls: "" },
+    entries, requests: [], total: 2,
+  };
+  const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => page })
+    .mockImplementation(() => new Promise(() => {}));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<AgentInbox />);
+  fireEvent.click((await screen.findAllByText("Reply to thread"))[0]!);
+  fireEvent.click(screen.getAllByText("View thread")[1]!);
+  expect(screen.queryByText("Send reply")).toBeNull();
+  fireEvent.click(screen.getByText("Reply to thread"));
+  fireEvent.change(screen.getByPlaceholderText(/Share an update/), { target: { value: "Reply B" } });
+  fireEvent.click(screen.getByText("Send reply"));
+  const post = fetchMock.mock.calls.find(([, options]) => options.method === "POST");
+  expect(JSON.parse(post![1].body).contextId).toBe("b".repeat(64));
+});
