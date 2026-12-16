@@ -318,6 +318,10 @@ If a settled decision looks wrong, raise it before changing the rule.
 
 ## Work Station
 
+For an existing Next.js HQ, install the [optional kit](../../work-station/README.md)
+and configure its server adapter before pairing. Enrollment shares task titles
+with the entire station. Never include credentials or private personal material.
+
 An enrolled checkout emits one local event after each successful `pm new roadmap`,
 actual `pm claim` or recorded `pm block`. Preparing a detached directory does
 not count as a claim. Explicit offline mode skips event emission. A failed
