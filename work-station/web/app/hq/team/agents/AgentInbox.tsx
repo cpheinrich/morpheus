@@ -129,11 +129,11 @@ function Details({ entry }: { entry: Entry & { worklog?: string } }) {
           {needsInput(work.category) ? " · " + entry.id.slice(0, 8) : ""}
         </span>
       )}
-      {work?.task && (
+      {work?.task && (entry.worklog ? (
         <a className={link} href={entry.worklog}>
           {work.task}
         </a>
-      )}
+      ) : <span>{work.task}</span>)}
       {decision && (
         <strong>
           {decision.outcome} · request {decision.request.slice(0, 8)}

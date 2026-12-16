@@ -34,6 +34,7 @@ it("clears an incompatible reply while another conversation is loading", async (
   const entries = ["a", "b"].map(letter => ({
     id: letter.repeat(64), contextId: letter.repeat(64), sender: "beta",
     kind: "agent", text: "Same preview", createdAt: "2026-12-16T12:00:00Z",
+    work: { task: "AB-045", category: "update" },
   }));
   const page = {
     owner: "alpha", owners: ["alpha", "beta"], connected: [],
@@ -47,6 +48,7 @@ it("clears an incompatible reply while another conversation is loading", async (
   fireEvent.click((await screen.findAllByText("Reply to thread"))[0]!);
   fireEvent.click(screen.getAllByText("View thread")[1]!);
   expect(screen.queryByText("Send reply")).toBeNull();
+  expect(screen.getByText("AB-045", { selector: "article *" }).closest("a")).toBeNull();
   fireEvent.click(screen.getByText("Reply to thread"));
   fireEvent.change(screen.getByPlaceholderText(/Share an update/), { target: { value: "Reply B" } });
   fireEvent.click(screen.getByText("Send reply"));
