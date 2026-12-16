@@ -37,7 +37,7 @@ never submit a local task to a different machine by guessing its project path.
    `workspace`; tell the worker which checkout holds which part of the task.
    Do not ask it to redo mutations already completed. Default background=false; true is
    only for explicit user authorization to continue after disconnection.
-4. Local Factory workers default to GPT-6.2 Sol (`gpt-6.2-sol`) at High effort for Codex
+4. Local Factory workers default to GPT-6.3 Astra (`gpt-6.3-astra`) at Medium effort for Codex
    and Claude Opus 5.5 (`claude-opus-5-5`) with the controller's mapped effort for Claude.
    Both use Standard speed unless the operator saved a Codex default for Codex gateway workers.
    Pass `speed: "standard"` when the user asks for Standard. Pass model, effort, or speed overrides only when the user requests them,

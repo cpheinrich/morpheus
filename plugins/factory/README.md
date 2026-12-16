@@ -422,10 +422,10 @@ how a credentials manager stays the single source of truth, for example
 `exec:/opt/homebrew/bin/darwin-env get FACTORY_CLAUDE_KEY`; give the command an absolute
 path, since the bridge service inherits the PATH of whichever session started it.
 
-For local placement, `factory_delegate` defaults to `gpt-6.2-sol` at High effort on Codex
+For local placement, `factory_delegate` defaults to `gpt-6.3-astra` at Medium effort on Codex
 and `claude-opus-5-5` with the controller's mapped effort on Claude. Both use Standard
 speed unless the operator saves a Codex default. The `selection` reports the requested model, effort and speed. An explicit
-Codex model other than GPT-6.2 Sol inherits the controller's effort unless overridden. Legacy client model maps do not select models for
+Codex model other than GPT-6.3 Astra inherits the controller's effort unless overridden. Legacy client model maps do not select models for
 `factory_delegate`. Unattended services retain their explicitly configured model.
 Codex selects a dedicated gateway provider with a required environment key and sets the
 default service tier per launch. A missing gateway key fails before any request and cannot
@@ -597,7 +597,7 @@ launches that worker; the run's
   with `factory_answer` (`source: root` for a routine clarification, `user` to attest a real
   answer).
 - **A Codex worker for a Codex task** runs `codex exec` against the gateway with the Factory
-  selection, which defaults to GPT-6.2 Sol at High effort and supports explicit overrides.
+  selection, which defaults to GPT-6.3 Astra at Medium effort and supports explicit overrides.
   Its sandbox follows the task's approval policy: never-approve full access maps to full
   access, on-request to read-only.
 - **Sessions are kept per task on the pinned route.** A root session pins executor and
