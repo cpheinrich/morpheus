@@ -1,3 +1,4 @@
+import { publishTask } from "../pm/work-station.js";
 import { cleanupTask, worktreeStatus, pruneStaleWorktrees } from "../pm/cleanup.js";
 import { offlineDeclared } from "../session/gate.js";
 import { guard } from "./context.js";
@@ -295,7 +296,7 @@ export async function create(
   productDir: string,
   kind: string,
   title: string,
-  opts: { priority?: string; goal?: string; slug?: string; issue?: string; tags?: string[] },
+  opts: { priority?: string; goal?: string; slug?: string; issue?: string; tags?: string[]; offline?: boolean },
   cwd: string,
 ): Promise<number> {
   if (!isKind(kind)) {
@@ -352,7 +353,9 @@ export async function create(
         `once you have a connection — \`pm claim\` will refuse the id if it is taken.\x1b[0m`,
     );
   }
-  return kind === "roadmap" ? 0 : index(productDir);
+  if (kind !== "roadmap") return index(productDir);
+  await publishTask(cwd, "created", id, title, opts.offline);
+  return 0;
 }
 
 /** Add issue-closure intent to an item that already exists. */
@@ -403,6 +406,7 @@ export async function claim(productDir: string, id: string, cwd: string, session
     if (refused !== null) return refused;
     await assertCurrentSource(cwd);
     const r = await claimItem(productDir, id.toUpperCase(), cwd);
+    await publishTask(cwd, "claimed", r.id, r.title);
     console.log(`Claimed ${r.id} — ${r.title}`);
     console.log(`Branch ${r.branch} pushed; status set to in-progress.`);
     await bindTask(cwd, r.id, sessionId);
@@ -710,7 +714,7 @@ export async function block(
   productDir: string,
   root: string,
   id: string,
-  opts: { needs?: string; owner?: string; context?: string; push?: boolean },
+  opts: { needs?: string; owner?: string; context?: string; push?: boolean; offline?: boolean },
 ): Promise<BlockOutcome> {
   const nothing = (code: number): BlockOutcome => ({ code, written: [] });
 
@@ -743,6 +747,7 @@ export async function block(
     });
 
     console.log(`\x1b[33m${r.id} → blocked\x1b[0m — ${r.title}`);
+    await publishTask(root, "blocked", r.id, r.title, opts.offline);
     if (r.alreadyBlocked) console.log("Updated the existing block reason.");
     console.log(`Needs: ${opts.needs.trim()}`);
     for (const p of r.written) console.log(`  wrote ${p}`);

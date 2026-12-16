@@ -1,3 +1,4 @@
+import { publishTask } from "../pm/work-station.js";
 import { cleanupTask, worktreeStatus, pruneStaleWorktrees } from "../pm/cleanup.js";
 import { offlineDeclared } from "../session/gate.js";
 import { guard } from "./context.js";
@@ -289,7 +290,10 @@ export async function create(productDir, kind, title, opts, cwd) {
             `\x1b[2mAnother session may already hold it on a branch. Run \`morpheus pm claims\`\n` +
             `once you have a connection — \`pm claim\` will refuse the id if it is taken.\x1b[0m`);
     }
-    return kind === "roadmap" ? 0 : index(productDir);
+    if (kind !== "roadmap")
+        return index(productDir);
+    await publishTask(cwd, "created", id, title, opts.offline);
+    return 0;
 }
 /** Add issue-closure intent to an item that already exists. */
 export async function linkIssue(productDir, id, rawIssue) {
@@ -338,6 +342,7 @@ export async function claim(productDir, id, cwd, sessionId = process.env.CODEX_T
             return refused;
         await assertCurrentSource(cwd);
         const r = await claimItem(productDir, id.toUpperCase(), cwd);
+        await publishTask(cwd, "claimed", r.id, r.title);
         console.log(`Claimed ${r.id} — ${r.title}`);
         console.log(`Branch ${r.branch} pushed; status set to in-progress.`);
         await bindTask(cwd, r.id, sessionId);
@@ -569,6 +574,7 @@ export async function block(productDir, root, id, opts) {
             ...(opts.context ? { context: opts.context } : {}),
         });
         console.log(`\x1b[33m${r.id} → blocked\x1b[0m — ${r.title}`);
+        await publishTask(root, "blocked", r.id, r.title, opts.offline);
         if (r.alreadyBlocked)
             console.log("Updated the existing block reason.");
         console.log(`Needs: ${opts.needs.trim()}`);

@@ -655,6 +655,10 @@ Instructions get ignored eventually. A failing check does not.
 6. Comments sync to the PR; the agent ingests them and iterates.
 7. Approval merges and deploys.
 
+The optional [Work Station](docs/runbooks/pm-workflow.md#work-station) connects
+roadmap creation, claims and blockers to a project-owned live thread. Git remains
+authoritative for the ticket, branch ownership and durable worklog.
+
 An opt-in [gstack pilot](docs/runbooks/gstack-lifecycle.md) maps planning, review preparation,
 verification and release observation to gstack playbooks. The first opted-in lookup installs a
 pinned release in a Morpheus-owned cache. The adapter returns the skill path and runtime settings
