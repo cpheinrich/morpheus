@@ -2,5 +2,5 @@ type Phase = "created" | "claimed" | "blocked";
 /** Enrollment belongs to this user and the entire linked checkout family. */
 export declare function stationOutbox(common: string, home?: string): string;
 /** Local handoff only. Repository contents never select a destination or command. */
-export declare function publishTask(cwd: string, phase: Phase, task: string, title: string, offline?: boolean, home?: string): Promise<void>;
+export declare function publishTask(cwd: string, productDir: string, phase: Phase, task: string, title: string, offline?: boolean, home?: string): Promise<void>;
 export {};

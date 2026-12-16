@@ -292,7 +292,7 @@ export async function create(productDir, kind, title, opts, cwd) {
     }
     if (kind !== "roadmap")
         return index(productDir);
-    await publishTask(cwd, "created", id, title, opts.offline);
+    await publishTask(cwd, productDir, "created", id, title, opts.offline);
     return 0;
 }
 /** Add issue-closure intent to an item that already exists. */
@@ -342,7 +342,7 @@ export async function claim(productDir, id, cwd, sessionId = process.env.CODEX_T
             return refused;
         await assertCurrentSource(cwd);
         const r = await claimItem(productDir, id.toUpperCase(), cwd);
-        await publishTask(cwd, "claimed", r.id, r.title);
+        await publishTask(cwd, productDir, "claimed", r.id, r.title);
         console.log(`Claimed ${r.id} — ${r.title}`);
         console.log(`Branch ${r.branch} pushed; status set to in-progress.`);
         await bindTask(cwd, r.id, sessionId);
@@ -574,7 +574,7 @@ export async function block(productDir, root, id, opts) {
             ...(opts.context ? { context: opts.context } : {}),
         });
         console.log(`\x1b[33m${r.id} → blocked\x1b[0m — ${r.title}`);
-        await publishTask(root, "blocked", r.id, r.title, opts.offline);
+        await publishTask(root, productDir, "blocked", r.id, r.title, opts.offline);
         if (r.alreadyBlocked)
             console.log("Updated the existing block reason.");
         console.log(`Needs: ${opts.needs.trim()}`);

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { stat, writeFile, rename } from "node:fs/promises";
+import { realpath, stat, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkoutIdentity } from "../session/start.js";
@@ -10,7 +10,7 @@ export function stationOutbox(common, home = homedir()) {
     return join(home, ".config", "morpheus", "work-station", identity, "outbox");
 }
 /** Local handoff only. Repository contents never select a destination or command. */
-export async function publishTask(cwd, phase, task, title, offline = false, home = homedir()) {
+export async function publishTask(cwd, productDir, phase, task, title, offline = false, home = homedir()) {
     const base = join(home, ".config", "morpheus", "work-station");
     if (offlineDeclared(offline))
         return;
@@ -20,6 +20,9 @@ export async function publishTask(cwd, phase, task, title, offline = false, home
         const { common } = await checkoutIdentity(cwd);
         const dir = stationOutbox(common, home);
         if (!(await stat(dir)).isDirectory())
+            return;
+        const roadmap = await realpath(join(productDir, "roadmap"));
+        if ((await checkoutIdentity(roadmap)).common !== common)
             return;
         const messageId = randomUUID();
         const createdAt = new Date().toISOString();
