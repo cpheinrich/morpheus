@@ -7,8 +7,9 @@ export const categories = [
   "blocker",
   "approval",
 ] as const;
+// Installed independently of the CLI. The client suite checks parity with ROADMAP_ID.
 export const taskPattern =
-  /^[A-Z]{2,4}-\d{2}-\d{2}-\d{2}-(?:\d{2}\.\d{2}\.\d{2}|\d{3})$/;
+  /^[A-Z]{2,4}-((?:\d{2}|\d{4})-\d{2}-\d{2}-(?:\d{2}\.\d{2}\.\d{2}|\d{3})|\d{3,})$/;
 export const outcomes = [
   "Approved",
   "Declined",

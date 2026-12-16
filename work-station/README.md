@@ -7,7 +7,7 @@ Keep its adapter, examples, user data and local profiles out of Morpheus.
 ## Install
 
 Use Node 22 or later. Start with an existing App Router HQ (see
-`morpheus web init`) with React 19, TypeScript and Tailwind 4. From the project
+`morpheus web init`) with React 19, strict TypeScript and Tailwind 4. From the project
 root, point KIT at the work-station directory of a pinned Morpheus installation.
 Replace apps/web with the actual app root, including . for a root app.
 
@@ -18,7 +18,11 @@ pnpm --dir apps/web add @a2a-js/sdk@1.3.0 @google-cloud/firestore@8.7.0 zod@4 se
 
 The installer skips existing files. Review every skip and diff against the kit on
 upgrades. Never replace a working route or adapter blindly. Link /hq/team/agents
-from the private HQ navigation. Use Node routes with at least 30 seconds for
+from the private HQ navigation. The host supplies navigation, responsive page
+width, global styles and visible keyboard focus. The page supplies its own main
+landmark. Avoid nesting it inside another main. Check approvals, empty threads,
+long messages and keyboard order in the actual host at 390, 1024 and 1440 pixels.
+Use Node routes with at least 30 seconds for
 events and 3.5 MB for request bodies. Keep HQ login protection and allow bearer
 requests to reach /api/a2a and /api/a2a/events without a login redirect.
 The optional public /.well-known/agent-card.json advertises only capabilities
