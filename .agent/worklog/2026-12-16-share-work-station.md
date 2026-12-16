@@ -1,4 +1,5 @@
 ---
+roadmap: MO-26-12-16-11.11.18
 tags: [engineering]
 ---
 
@@ -15,3 +16,5 @@ adapter and verified all nine focused tests against loopback Firestore,
 including concurrent decisions and attachment round trips. Checked the
 inbox, pairing and rules at 390 and 1160 pixels with synthetic data in a
 Chromium component harness. No downstream deployment or live queue test.
+
+[Roadmap](../../hq/product/roadmap/MO-26-12-16-11.11.18-share-work-station.md) · [Setup](../../work-station/README.md)
