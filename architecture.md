@@ -658,6 +658,10 @@ Instructions get ignored eventually. A failing check does not.
 The optional [Work Station](docs/runbooks/pm-workflow.md#work-station) connects
 roadmap creation, claims and blockers to a project-owned live thread. Git remains
 authoritative for the ticket, branch ownership and durable worklog.
+The [Work Station source kit](work-station/README.md) distributes the HQ page,
+human and agent routes, Firestore store and paired listener together. Each HQ
+supplies verified identity, membership, origins, storage and local enrollment.
+Human decisions record outcomes. They never grant access or execute requests.
 
 An opt-in [gstack pilot](docs/runbooks/gstack-lifecycle.md) maps planning, review preparation,
 verification and release observation to gstack playbooks. The first opted-in lookup installs a

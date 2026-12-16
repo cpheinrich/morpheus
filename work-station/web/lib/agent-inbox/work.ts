@@ -1,0 +1,39 @@
+import { z } from "zod";
+
+export const categories = [
+  "update",
+  "suggestion",
+  "question",
+  "blocker",
+  "approval",
+] as const;
+export const taskPattern =
+  /^[A-Z]{2,4}-\d{2}-\d{2}-\d{2}-(?:\d{2}\.\d{2}\.\d{2}|\d{3})$/;
+export const outcomes = [
+  "Approved",
+  "Declined",
+  "Changes requested",
+  "Answered",
+] as const;
+export const maxBytes = 2500000;
+const details = z.strictObject({
+  category: z.enum(categories),
+  to: z.string(),
+  task: z.string().regex(taskPattern).optional(),
+  machineOwner: z.string().min(1).optional(),
+  file: z
+    .strictObject({
+      name: z.string().regex(/^[\w -][\w. -]{0,119}$/),
+      data: z.string().min(4).max(3333336).base64(),
+    })
+    .optional(),
+});
+export const work = details.refine(
+  (w) =>
+    !w.machineOwner || (w.category === "approval" && w.to === w.machineOwner),
+);
+export type Work = z.infer<typeof work>;
+export type Outcome = (typeof outcomes)[number];
+export function needsInput(category: Work["category"]) {
+  return ["approval", "question", "blocker"].includes(category);
+}
