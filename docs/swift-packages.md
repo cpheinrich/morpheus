@@ -246,6 +246,13 @@ camera metadata. The draft keeps the JPEG files in the account's protected store
 discarding use the same commit rules as comment text. Hosts that provide only `send` keep their
 existing editor and transport.
 
+### Retrying a partial upload
+
+Review counts a comment as saved when the host sender returns successfully. On failure
+the footer shows the error and the affected comment number beside Retry. Retry skips
+saved reports. If a slow send is still running, Check progress rejoins it. Once all reports
+are saved, Review shows a finishing or handoff message until the batch completes.
+
 ### Pausing batch handoff
 
 Set `ScreenQABatchHandoff.allowsNewHandoffs` to false to keep the switch visible but disabled

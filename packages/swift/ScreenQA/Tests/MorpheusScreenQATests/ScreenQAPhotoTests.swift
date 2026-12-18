@@ -81,6 +81,7 @@ struct ScreenQAPhotoTests {
 
         await configuration.submit(session, handoff: true)
         #expect(sent.isEmpty)
+        #expect(session.failedRecordID == (batch ? nil : pin.id.uuidString))
         #expect(session.handoffOption == nil)
         #expect(session.canEditNotes)
         #expect(session.canEdit(try #require(session.records.first)))

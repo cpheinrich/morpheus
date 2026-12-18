@@ -53,12 +53,11 @@ public struct ScreenQATextLimits: Equatable, Sendable {
         }
     }
 
-    func validate(notes: String, comments: [String]) throws {
+    func validate(notes: String) throws {
         let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         if let limit = notesMaximumUTF8Bytes, trimmed.utf8.count > limit {
             throw ScreenCommentSessionError.notesTooLong(bytes: trimmed.utf8.count, limit: limit)
         }
-        for comment in comments { try validate(comment: comment) }
     }
 
     /// Whether the editor may offer Save. A configured limit always offers Save, which explains
@@ -337,14 +336,6 @@ extension ScreenCommentSession {
     /// Whether the pending draft edits this saved comment, so Discard keeps the saved comment.
     func isPendingEdit(of recordID: String) -> Bool {
         pendingDraft?.id == recordID && pendingDraft?.editsSavedComment == true
-    }
-
-    /// Send refuses while an unsaved edit targets a comment in this batch, which would orphan it.
-    func refuseOrphanedEdit() throws {
-        guard let draft = pendingDraft, draft.editsSavedComment == true,
-            let index = records.firstIndex(where: { $0.id == draft.id })
-        else { return }
-        throw ScreenCommentSessionError.unsavedEditPending(number: index + 1)
     }
 
     /// Removes loose screenshots and accessory folders left by an interrupted cleanup. Bounded,
