@@ -400,7 +400,7 @@ public enum ScreenCommentSessionError: LocalizedError, Equatable {
         case .tooManyComments: "Send this session before adding more than 20 comments."
         case .uploadInProgress(let app): "Keep \(app) open until the comments finish uploading."
         case .uploadStalled(let app):
-            "Sending is taking longer than usual. \(app) keeps trying; tap Send again to check on it."
+            "Sending is taking longer than usual. \(app) keeps trying. Tap Check progress for an update."
         case .accessoryPending:
             "A recording for this comment is still being processed. Wait for it, or discard the comment."
         case .accessoryOperationUnknown:
@@ -974,6 +974,7 @@ public final class ScreenCommentSession: ObservableObject {
         send: @escaping Sender
     ) async {
         guard !isUploading else { return }
+        failedRecordID = nil
         guard let uid = userID, currentUserID == uid else {
             uploadError = ScreenCommentSessionError.wrongAccount.localizedDescription
             return
@@ -1021,10 +1022,31 @@ public final class ScreenCommentSession: ObservableObject {
     }
 
     private func prepareSubmission(uid: String, checksPhotos: Bool, handoff: Bool?, maximumBytes: Int) throws {
-        try refuseOrphanedEdit()
-        try textLimits.validate(notes: notes, comments: records.filter { !$0.uploaded && $0.sendStarted != true }.map(\.message))
-        if checksPhotos, uploadTask == nil { try checkPendingPhotos(uid: uid) }
+        if let index = records.firstIndex(where: { isPendingEdit(of: $0.id) }) {
+            failedRecordID = records[index].id
+            throw ScreenCommentSessionError.unsavedEditPending(number: index + 1)
+        }
+        try textLimits.validate(notes: notes)
+        try validatePendingRecords { record in
+            if record.sendStarted != true { try textLimits.validate(comment: record.message) }
+        }
+        // Check local files before selecting a handoff or locking a report.
+        if checksPhotos, uploadTask == nil {
+            try validatePendingRecords { record in
+                _ = try loadPhotos(record.photoIDs ?? [], uid: uid)
+            }
+            if records.first?.uploaded == false { _ = try loadPhotos(batchPhotoIDs, uid: uid) }
+        }
         try prepareHandoff(handoff, maximumMessageBytes: maximumBytes)
+    }
+
+    private func validatePendingRecords(_ validate: (ScreenCommentRecord) throws -> Void) throws {
+        for record in records where !record.uploaded {
+            do { try validate(record) } catch {
+                failedRecordID = record.id
+                throw error
+            }
+        }
     }
 
     private func prepareHandoff(_ choice: Bool?, maximumMessageBytes: Int) throws {
@@ -1071,7 +1093,6 @@ public final class ScreenCommentSession: ObservableObject {
             }
         }
         uploadTask = task
-        failedRecordID = nil
         uploadToken = token
         return task
     }
