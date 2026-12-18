@@ -710,23 +710,52 @@ struct ScreenCommentReview: View {
         Task { await configuration.submit(session, handoff: choice) }
     }
 
-    private var sendTitle: String {
+    var sendTitle: String {
         if session.isHandoffPending { return configuration.handoff?.retryTitle ?? "Retry handoff" }
-        return "Send All · \(session.records.count) comment\(session.records.count == 1 ? "" : "s")"
+        if session.isSendingInBackground { return "Check progress" }
+        let count = session.remainingCount
+        if count == 0 { return "Finish sending" }
+        let action = session.savedCount > 0 || session.failedRecordID != nil ? "Retry" : "Send All"
+        return "\(action) · \(count) comment\(count == 1 ? "" : "s")"
     }
 
-    private var uploadProgressTitle: String {
+    var uploadProgressTitle: String {
         if session.isHandoffPending { return "Comments saved. Confirming handoff…" }
+        if session.remainingCount == 0 { return "Finishing…" }
         return "Uploading \(Int(100 * session.uploadProgress / Double(max(1, session.records.count))))%"
+    }
+
+    var countTitle: String {
+        "\(session.savedCount) saved · \(session.remainingCount) remaining"
+    }
+
+    var failureTitle: String? {
+        guard let id = session.failedRecordID,
+            let index = session.records.firstIndex(where: { $0.id == id }) else { return nil }
+        return "Comment \(index + 1) failed"
     }
 
     @ViewBuilder
     private var uploadError: some View {
         if !session.isHandoffPending, let error = session.uploadError {
-            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(theme.danger)
-            Text("Your draft remains on this device.")
-                .font(.caption)
+            ViewThatFits(in: .vertical) {
+                errorDetails(error).fixedSize(horizontal: false, vertical: true)
+                ScrollView { errorDetails(error) }
+            }
+            .frame(maxHeight: 110)
+            .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func errorDetails(_ error: String) -> some View {
+        VStack(spacing: 3) {
+            if let failureTitle { Text(failureTitle).bold() }
+            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(theme.danger)
+            Text("Your draft remains on this device.").font(.caption)
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("screenCommentUploadError")
     }
 
     private var handoffReceipt: some View {
@@ -762,7 +791,6 @@ struct ScreenCommentReview: View {
                     ForEach(Array(session.records.enumerated()), id: \.element.id) { index, record in
                         card(for: record, number: index + 1)
                     }
-                    uploadError
                     Button("Discard session", role: .destructive) { discardConfirmation = true }
                         .disabled(session.isUploading)
                         .padding(.top, 9)
@@ -829,6 +857,11 @@ struct ScreenCommentReview: View {
         }
     }
 
+    private var showsCounts: Bool {
+        !session.records.isEmpty && !session.isHandoffPending
+            && (session.isUploading || session.savedCount > 0 || session.failedRecordID != nil)
+    }
+
     private var sendFooter: some View {
         VStack(spacing: 7) {
             if let reference = session.batchReference {
@@ -837,11 +870,15 @@ struct ScreenCommentReview: View {
                     .foregroundStyle(theme.secondaryText)
                     .accessibilityIdentifier("screenCommentBatchReference")
             }
+            if showsCounts {
+                Text(countTitle).font(.caption.weight(.semibold))
+            }
             if session.isUploading {
-                ProgressView(
-                    value: session.uploadProgress,
-                    total: Double(max(1, session.records.count))
-                )
+                if session.remainingCount == 0 {
+                    ProgressView()
+                } else {
+                    ProgressView(value: session.uploadProgress, total: Double(session.records.count))
+                }
                 Text(uploadProgressTitle)
                     .font(.caption.weight(.semibold))
                 Text(
@@ -850,7 +887,10 @@ struct ScreenCommentReview: View {
                         : "Keep \(session.appName) open until every comment finishes uploading."
                 )
                 .font(.caption)
-            } else if !session.records.isEmpty {
+            } else {
+                uploadError
+            }
+            if !session.isUploading && !session.records.isEmpty {
                 if session.isHandoffPending { handoffReceipt }
                 Button(sendTitle, action: send)
                     .buttonStyle(.borderedProminent)
@@ -858,7 +898,7 @@ struct ScreenCommentReview: View {
                     .foregroundStyle(theme.onPrimary)
                     .disabled(notesDictationBusy || importingBatchPhotos)
                     .accessibilityIdentifier("sendScreenComments")
-                if let reviewer = session.reviewer, !session.isHandoffPending {
+                if let reviewer = session.reviewer, !session.isHandoffPending, session.uploadError == nil {
                     Text("You can send without answering \(reviewer.name)’s questions.")
                         .font(.caption)
                         .foregroundStyle(theme.secondaryText)
@@ -969,7 +1009,7 @@ struct ScreenCommentReview: View {
     /// The feedback count and, before upload, how the review checks work.
     @ViewBuilder private var summary: some View {
         let count = "\(session.records.count) comment\(session.records.count == 1 ? "" : "s")"
-        Text(session.isHandoffPending ? "\(count) saved" : "\(count) to send")
+        Text(session.savedCount > 0 ? countTitle : "\(count) to send")
             .font(.caption.weight(.bold))
             .foregroundStyle(theme.secondaryText)
         if let reviewer = session.reviewer, !session.isHandoffPending {

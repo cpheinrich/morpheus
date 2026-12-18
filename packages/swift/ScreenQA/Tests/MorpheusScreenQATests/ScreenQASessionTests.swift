@@ -76,6 +76,58 @@ private func waitUntil(_ condition: () -> Bool) async throws {
 
 @MainActor
 struct ScreenQASessionTests {
+    @Test func partialSendRetriesOnlyRemainingCommentsBeforeHandoff() async throws {
+        let uid = "screen-qa-partial-\(UUID().uuidString)"
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        try addComments(3, to: session)
+        let ids = session.records.map(\.id)
+        let reference = session.batchReference
+        let configuration = ScreenQAConfiguration(
+            appName: "Sample App", accountID: uid, isAvailable: true, isForeground: true,
+            showsLauncher: true, screenName: "Track", send: { _, _, _, _, _, _ in })
+        let review = ScreenCommentReview(configuration: configuration, session: session)
+        #expect(review.sendTitle == "Send All · 3 comments")
+        var attempts = [String]()
+        await session.submit(currentUserID: uid, isAllowed: true, handoff: true) { record, _, _, _, _, progress in
+            attempts.append(record.id)
+            progress(1)
+            if record.id == ids[1] { throw URLError(.notConnectedToInternet) }
+        }
+        #expect(review.countTitle == "1 saved · 2 remaining")
+        #expect(review.failureTitle == "Comment 2 failed")
+        #expect(review.sendTitle == "Retry · 2 comments")
+        #expect(session.uploadError == URLError(.notConnectedToInternet).localizedDescription)
+        try captureReview(review, name: "Partial")
+        await session.submit(
+            currentUserID: uid, isAllowed: true,
+            queue: { _, reports, _ in
+                #expect(reports == ids)
+                #expect(review.countTitle == "3 saved · 0 remaining")
+                #expect(review.uploadProgressTitle == "Comments saved. Confirming handoff…")
+                try captureReview(review, name: "Confirming")
+            }
+        ) { record, _, _, _, _, progress in
+            attempts.append(record.id)
+            #expect(review.failureTitle == nil)
+            #expect(session.uploadError == nil)
+            progress(1)
+            if record.id == ids[2] {
+                #expect(review.uploadProgressTitle == "Uploading 96%")
+                try captureReview(review, name: "Retry")
+            }
+        }
+        #expect(attempts == [ids[0], ids[1], ids[1], ids[2]])
+        #expect(session.didComplete)
+        #expect(session.completedBatchReference == reference)
+    }
+
+    private func captureReview(_ review: ScreenCommentReview, name: String) throws {
+        let image = renderWindow(UIHostingController(rootView: review), style: .light)
+        Attachment.record(try #require(image.pngData()), named: "Review-\(name).png")
+    }
+
     @Test func batchReferenceRequiresAUUIDAndNormalizesItsFirstTwoGroups() {
         #expect(ScreenCommentSession.batchReference(for: "1abc23ef-45de-6789-abcd-1234567890ef") == "QA-1ABC23EF-45DE")
         #expect(ScreenCommentSession.batchReference(for: "1abc23ef-45de") == nil)

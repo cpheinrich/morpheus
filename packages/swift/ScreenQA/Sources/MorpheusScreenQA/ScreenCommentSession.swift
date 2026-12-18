@@ -429,6 +429,11 @@ public final class ScreenCommentSession: ObservableObject {
     private(set) var completedBatchReference: String?
     /// The comment being sent right now, for its row's status.
     @Published public private(set) var sendingRecordID: String?
+    private(set) var failedRecordID: String?
+
+    var savedCount: Int { records.filter(\.uploaded).count }
+    var remainingCount: Int { records.count - savedCount }
+    var isSendingInBackground: Bool { !isUploading && uploadTask != nil }
     @Published public private(set) var notes = ""
     @Published var batchPhotoIDs: [UUID] = []
     static let notesLimit = 2_000
@@ -538,6 +543,7 @@ public final class ScreenCommentSession: ObservableObject {
         // The same account reloads only when its stored draft could not be read before.
         guard userID != uid || (uid != nil && draftStorageUnavailable) else { return }
         detachUpload()
+        failedRecordID = nil
         // The previous account's waiting submit, if any, no longer holds this screen.
         activeWaiter = nil
         isUploading = false
@@ -773,6 +779,10 @@ public final class ScreenCommentSession: ObservableObject {
             liveTargets[record.id] = target
             throw error
         }
+        if failedRecordID == record.id {
+            failedRecordID = nil
+            uploadError = nil
+        }
         reviewTasks.removeValue(forKey: record.id)?.cancel()
         reviewTaskTokens.removeValue(forKey: record.id)
         try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid))
@@ -828,6 +838,7 @@ public final class ScreenCommentSession: ObservableObject {
         liveTargets = [:]
         if !keepsPending { sessionID = UUID().uuidString }
         detachUpload()
+        failedRecordID = nil
         uploadProgress = 0
         close()
     }
@@ -982,7 +993,7 @@ public final class ScreenCommentSession: ObservableObject {
         uploadError = nil
         completedBatchReference = nil
         didComplete = false
-        let uploadedCount = Double(records.filter(\.uploaded).count)
+        let uploadedCount = Double(savedCount)
         uploadProgress = uploadTask == nil ? uploadedCount : max(uploadProgress, uploadedCount)
         lastUploadActivity = Date()
         let waitingSessionID = sessionID
@@ -1048,6 +1059,7 @@ public final class ScreenCommentSession: ObservableObject {
                     uid: uid, sessionID: uploadSessionID, token: token, queue: queue, sendWithPhotos: sendWithPhotos, send: send)
             } catch {
                 guard self.uploadToken == token else { throw error }
+                self.failedRecordID = self.records.first { $0.id == self.sendingRecordID && !$0.uploaded }?.id
                 // A different message for this ID cannot be retried. Release a chosen handoff
                 // so the tester can remove that one draft and send the rest.
                 if error as? ScreenCommentSessionError == .previouslySentDifferentText, self.handoffOption != nil {
@@ -1059,6 +1071,7 @@ public final class ScreenCommentSession: ObservableObject {
             }
         }
         uploadTask = task
+        failedRecordID = nil
         uploadToken = token
         return task
     }
@@ -1121,14 +1134,14 @@ public final class ScreenCommentSession: ObservableObject {
         // Comments added while this send runs are picked up before it ends.
         while let index = records.firstIndex(where: { !$0.uploaded }) {
             let record = records[index]
-            let completedCount = Double(records.filter(\.uploaded).count)
+            let completedCount = Double(savedCount)
             guard uploadToken == token else { return }
+            sendingRecordID = record.id
             guard let photo = try? Data(contentsOf: imageURL(for: record, uid: uid)) else {
                 throw ScreenCommentSessionError.noImage
             }
             let photos = try sendWithPhotos.map { _ in try attachedPhotos(for: record, owner: uid) }
             try markSendStarted(at: index)
-            sendingRecordID = record.id
             lastUploadActivity = Date()
             let progress: @MainActor (Double) -> Void = { [weak self] fraction in
                 guard let self, self.uploadToken == token else { return }
