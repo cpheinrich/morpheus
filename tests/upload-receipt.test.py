@@ -289,6 +289,35 @@ if [[ "$1" == after ]]; then test -f "$UPLOAD_RECEIPT_PATH" || exit 90; exit "$A
         for path in directory.glob("*.json"): path.write_text('"invalid"')
         with self.assertRaises(ValueError): module.reserve(directory, "123", "1.2.3", 42, True)
 
+    def test_internal_only_validates_group_type_before_upload(self):
+        script = (ACTION / "upload-testflight.sh").read_text()
+        start = script.index("beta_groups_json=")
+        end = script.index("automatic_build_number=false", start)
+        self.assertLess(end, script.index('source "$GITHUB_ACTION_PATH/upload-effects.sh"'))
+        harness = """
+set -euo pipefail
+beta_group_ids=(fixture)
+BETA_GROUP_POLICY=internal-only
+SUBMIT_FOR_BETA_REVIEW=false
+ASC_APP_ID=123456
+run_asccli() { echo fixture; }
+json_value() {
+  case "$2" in
+    data.0.id) echo fixture ;;
+    data.0.isInternalGroup) echo "$GROUP_INTERNAL" ;;
+    *) return 1 ;;
+  esac
+}
+"""
+        for internal in ("true", "false"):
+            result = subprocess.run(["bash", "-c", harness + script[start:end]],
+                                    env=dict(os.environ, GROUP_INTERNAL=internal), capture_output=True, text=True)
+            if internal == "true":
+                self.assertEqual(result.returncode, 0, result.stderr)
+            else:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot include external TestFlight groups", result.stderr)
+
     def test_processing_and_distribution_failure_leave_receipt(self):
         self.prepare()
         receipt = self.accept()
@@ -301,16 +330,25 @@ if [[ "$1" == after ]]; then test -f "$UPLOAD_RECEIPT_PATH" || exit 90; exit "$A
         asc = binary / "asccli"
         asc.write_text("#!/usr/bin/env python3\nimport json,os,sys\na=sys.argv[1:]\nwith open(os.environ['CALL_LOG'],'a') as f: f.write(' '.join(a)+'\\n')\nif a[:3]==['builds','uploads','get']:\n print(json.dumps({'data':{'state':'FAILED' if os.environ['FAIL_AT']=='processing' else 'PROCESSING'}}))\nelif a[:2]==['builds','list']:\n print(json.dumps({'data':[{'id':'build-id','buildNumber':'42','processingState':'VALID'}]}))\nelse: sys.exit(1)\n")
         asc.chmod(0o755)
-        for stage in ["processing", "groups"]:
+        for stage, platform in [("processing", None), ("groups", None), ("groups", "tvOS")]:
+            (self.root / "calls").write_text("")
             env = dict(self.env, PATH=str(binary)+os.pathsep+os.environ["PATH"], FAIL_AT=stage, CALL_LOG=str(self.root / "calls"),
                        ASC_API_KEY_P8_BASE64="LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCg==", ASC_API_KEY_ID="key", ASC_API_KEY_ISSUER_ID="issuer",
                        UPLOAD_ID="12345678-1234-1234-1234-123456789abc", SCHEME_NAME="App", TESTFLIGHT_BETA_GROUP_IDS="12345678-1234-1234-1234-123456789abc", GITHUB_ACTION_PATH=str(ACTION))
+            env.pop("APPLE_PLATFORM", None)
+            if platform:
+                env["APPLE_PLATFORM"] = platform
             result = subprocess.run(["bash", str(ACTION / "distribute-testflight.sh")], env=env, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             if stage == "processing": self.assertIn("failed processing", result.stderr)
             else:
                 self.assertNotIn("failed processing", result.stderr)
-                self.assertIn("builds list --app-id 123456", (self.root / "calls").read_text())
+                lookup = [line.split() for line in (self.root / "calls").read_text().splitlines()
+                          if line.startswith("builds list ")]
+                self.assertEqual(len(lookup), 1)
+                args = lookup[0]
+                self.assertEqual(args[args.index("--app-id") + 1], "123456")
+                self.assertEqual(args[args.index("--platform") + 1], "tvos" if platform else "ios")
             self.assertEqual(receipt.read_bytes(), before)
             self.assertEqual(list(self.root.glob('ios-testflight-distribution.*')), [])
 
