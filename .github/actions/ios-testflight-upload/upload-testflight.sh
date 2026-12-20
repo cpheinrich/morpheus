@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# Archive an iOS app unsigned, export a distribution-signed IPA, verify the
+# Archive an iOS or tvOS app unsigned, export a distribution-signed IPA, verify the
 # artifact that will actually ship, upload it to App Store Connect, and assign
 # it to TestFlight beta groups.
 #
@@ -16,6 +16,7 @@
 set -Eeuo pipefail
 set +x
 umask 077
+source "$GITHUB_ACTION_PATH/platform.sh"
 
 PLIST_BUDDY=/usr/libexec/PlistBuddy
 
@@ -123,10 +124,14 @@ if [[ ! "$PROCESSING_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] ||
   exit 1
 fi
 
+if [[ "$BETA_GROUP_POLICY" == internal-only && "${SUBMIT_FOR_BETA_REVIEW:-false}" != false ]]; then
+  echo "Internal releases cannot request external review." >&2
+  exit 1
+fi
 case "$BETA_GROUP_POLICY" in
-  any | one-internal-one-external) ;;
+  any | internal-only | one-internal-one-external) ;;
   *)
-    echo "beta-group-policy must be 'any' or 'one-internal-one-external'." >&2
+    echo "beta-group-policy must be 'any', 'internal-only' or 'one-internal-one-external'." >&2
     exit 1
     ;;
 esac
@@ -265,7 +270,7 @@ if [[ -z "$MARKETING_VERSION" ]]; then
       -project "$PROJECT_PATH" \
       -scheme "$SCHEME_NAME" \
       -configuration "$BUILD_CONFIGURATION" \
-      -destination "generic/platform=iOS" \
+      -destination "generic/platform=$destination" \
       -clonedSourcePackagesDirPath "$SOURCE_PACKAGES_PATH" \
       -disableAutomaticPackageResolution \
       -onlyUsePackageVersionsFromResolvedFile |
@@ -581,6 +586,11 @@ for expected_group_id in "${beta_group_ids[@]}"; do
   fi
 done
 
+if [[ "$BETA_GROUP_POLICY" == internal-only && "$external_group_count" -ne 0 ]]; then
+  echo "Internal releases cannot include external TestFlight groups." >&2
+  exit 1
+fi
+
 if [[ "$BETA_GROUP_POLICY" == one-internal-one-external ]] &&
   { [[ "$internal_group_count" -ne 1 ]] || [[ "$external_group_count" -ne 1 ]]; }; then
   echo "This release policy requires exactly one internal and one external TestFlight group." >&2
@@ -594,7 +604,7 @@ if [[ -z "$BUILD_NUMBER" ]]; then
     run_asccli builds next-number \
       --app-id "$ASC_APP_ID" \
       --version "$MARKETING_VERSION" \
-      --platform ios \
+      --platform "$asc_platform" \
       --output json |
       tr -d '[:space:]'
   )"
@@ -625,7 +635,11 @@ plutil -insert distributionBundleIdentifier -string "$IOS_BUNDLE_ID" "$EXPORT_OP
 plutil -insert manageAppVersionAndBuildNumber -bool false "$EXPORT_OPTIONS_PATH"
 # External groups cannot receive a build exported as internal-testing-only:
 # App Store Connect hides it from the "Select a Build to Test" picker.
-plutil -insert testFlightInternalTestingOnly -bool false "$EXPORT_OPTIONS_PATH"
+if [[ "$BETA_GROUP_POLICY" == internal-only ]]; then
+  plutil -insert testFlightInternalTestingOnly -bool true "$EXPORT_OPTIONS_PATH"
+else
+  plutil -insert testFlightInternalTestingOnly -bool false "$EXPORT_OPTIONS_PATH"
+fi
 plutil -insert uploadSymbols -bool true "$EXPORT_OPTIONS_PATH"
 
 # Archive unsigned. Automatic signing needs a *development* identity to build
@@ -648,7 +662,7 @@ archive_arguments=(
   -project "$PROJECT_PATH"
   -scheme "$SCHEME_NAME"
   -configuration "$BUILD_CONFIGURATION"
-  -destination "generic/platform=iOS"
+  -destination "generic/platform=$destination"
   -archivePath "$ARCHIVE_PATH"
   -derivedDataPath "$DERIVED_DATA_PATH"
   -clonedSourcePackagesDirPath "$SOURCE_PACKAGES_PATH"
@@ -675,11 +689,12 @@ while IFS= read -r application_path; do
   archived_applications+=("$application_path")
 done < <(find "$ARCHIVED_APPLICATIONS_PATH" -maxdepth 1 -type d -name '*.app' -print)
 if [[ "${#archived_applications[@]}" -ne 1 ]]; then
-  echo "Expected exactly one archived iOS application; found ${#archived_applications[@]}." >&2
+  echo "Expected exactly one archived $destination application; found ${#archived_applications[@]}." >&2
   exit 1
 fi
 
 ARCHIVED_APPLICATION_PATH="${archived_applications[0]}"
+verify_device_platform "$ARCHIVED_APPLICATION_PATH"
 ARCHIVED_INFO_PLIST="$ARCHIVED_APPLICATION_PATH/Info.plist"
 if [[ "$(plutil -extract CFBundleIdentifier raw -o - "$ARCHIVED_INFO_PLIST")" != "$IOS_BUNDLE_ID" ]]; then
   echo "Archived app does not carry the release bundle identifier." >&2
@@ -765,6 +780,7 @@ fi
 
 # Entitlement keys contain dots, which plutil reads as key-path separators;
 # they are escaped below so the lookup addresses one key rather than four.
+verify_device_platform "$EXPORTED_APPLICATION_PATH"
 codesign -d --entitlements :- "$EXPORTED_APPLICATION_PATH" > "$EXPORTED_ENTITLEMENTS_PATH" 2>/dev/null
 python3 "$ENTITLEMENTS_TOOL" verify "$EXPECTED_ENTITLEMENTS_PATH" "$EXPORTED_ENTITLEMENTS_PATH"
 echo "Exported app preserves every declared $BUILD_CONFIGURATION entitlement."

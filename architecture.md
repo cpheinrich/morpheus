@@ -4566,6 +4566,16 @@ websites are optional. Morpheus no longer publishes these screenshots into a sta
 open-PR list, and was retired on 2026-09-28 (MO-26-09-28-18.35.26). Apps keep a contract test so
 a caller of the removed publisher does not return.
 
+`apple-clients.yml` runs iOS and tvOS launch tests and unsigned archives on isolated
+`xcode-27.2` guests. Callers provide a CI executable accepting platform and operation
+(`test` or `archive`) and an output root with per-platform `screens/` and zip files.
+Reviewed main runs select the same pool for release preflight. Only that gate supplies the
+SHA for the caller's signing job. The upload action defaults to iOS. Set `platform: tvOS`
+and supply a tvOS distribution profile for Apple TV. The destination, device metadata checks,
+build numbering, upload and processing lookup follow that platform. The optional
+`internal-only` group policy rejects external groups before upload and limits the export
+to internal testing.
+
 `ios-testflight-upload` uses a composite action because of the same constraint that shapes
 `ios-nightly-build`: a cross-repository reusable workflow receives none
 of the caller's environment secrets, so the signing job has to stay in the caller. A composite

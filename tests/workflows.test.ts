@@ -143,6 +143,27 @@ describe("dependabot-maintainer.yml", () => {
   });
 });
 
+describe("apple-clients.yml", () => {
+  it("tests both platforms on the private pool and exposes only the preflight SHA", async () => {
+    const workflow = await read("apple-clients.yml");
+    expect(workflow).toMatchObject({
+      on: { workflow_call: { outputs: { sha: { value: "${{ jobs.preflight.outputs.sha }}" } } } },
+      jobs: {
+        preflight: { uses: "./.github/workflows/release-preflight.yml", with: { "self-hosted-apple": true } },
+        build: {
+          needs: "preflight", "runs-on": "xcode-27.2",
+          if: expect.stringContaining("needs.preflight.outputs.sha == github.sha"),
+          strategy: { matrix: { platform: ["iOS", "tvOS"] } },
+          steps: expect.arrayContaining([
+            expect.objectContaining({ with: { ref: "${{ needs.preflight.outputs.sha || github.sha }}", "persist-credentials": false } }),
+            expect.objectContaining({ name: "Deliver reviewed archive", if: "github.event_name != 'pull_request'" }),
+          ]),
+        },
+      },
+    });
+  });
+});
+
 describe("release-preflight.yml", () => {
   type ReleasePreflight = {
     on?: {
@@ -175,8 +196,9 @@ describe("release-preflight.yml", () => {
 
     expect(call).toBeDefined();
     expect(wf.on).toHaveProperty("workflow_dispatch");
-    // One opt-in and no caller-selected source: the source is always github.sha.
+    // No caller-selected source: the source is always github.sha.
     expect(call?.inputs).toEqual({
+      "self-hosted-apple": expect.objectContaining({ type: "boolean", default: false }),
       "allow-pinned-source": expect.objectContaining({ type: "boolean", default: false }),
     });
     expect((wf.on as { workflow_dispatch?: unknown }).workflow_dispatch ?? null).toBeNull();
@@ -2667,6 +2689,7 @@ describe("ios-testflight-upload action", () => {
       await mkdir(runner, { recursive: true });
 
       const base = {
+        GITHUB_ACTION_PATH: ACTION_DIR,
         GITHUB_REF: "refs/heads/main",
         GITHUB_WORKSPACE: workspace,
         RUNNER_TEMP: runner,
@@ -2697,6 +2720,9 @@ describe("ios-testflight-upload action", () => {
         }
       };
 
+      expect(await run({ APPLE_PLATFORM: "watchOS" })).toContain("platform must be iOS or tvOS");
+      expect(await run({ BETA_GROUP_POLICY: "internal-only", SUBMIT_FOR_BETA_REVIEW: "true" }))
+        .toContain("cannot request external review");
       expect(await run({ GITHUB_REF: "refs/heads/feature" })).toContain(
         "Refusing to upload a TestFlight build outside main",
       );

@@ -136,7 +136,7 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(result.returncode == 0, accepted, result.stderr)
             self.assertEqual((directory / "accepted.json").exists(), accepted)
 
-    def boundary(self, before=0, after=0, response=None, mutation=False, resource=0, poll_response=None, fail_resource_state="", timeout_seconds=1):
+    def boundary(self, before=0, after=0, response=None, mutation=False, resource=0, poll_response=None, fail_resource_state="", timeout_seconds=1, platform="iOS"):
         directory = self.prepare()
         self.calls = self.root / "boundary-calls"
         self.calls.write_text("")
@@ -160,7 +160,7 @@ fi
 if [[ "$1" == after ]]; then test -f "$UPLOAD_RECEIPT_PATH" || exit 90; exit "$AFTER_STATUS"; fi
 """)
         hook.chmod(0o755)
-        env = dict(self.env, GITHUB_ACTION_PATH=str(ACTION), IPA_PATH=str(self.root / "app.ipa"),
+        env = dict(self.env, APPLE_PLATFORM=platform, GITHUB_ACTION_PATH=str(ACTION), IPA_PATH=str(self.root / "app.ipa"),
                    REPOSITORY_ROOT=str(self.root), SCHEME_NAME="App", CALL_LOG=str(self.calls),
                    DIGEST_LOG=str(self.root / "digest"), RESOURCE_COPY=str(self.root / "resource-copy.json"),
                    BEFORE_UPLOAD_SCRIPT=str(hook), AFTER_UPLOAD_SCRIPT=str(hook), BEFORE_STATUS=str(before),
@@ -168,9 +168,19 @@ if [[ "$1" == after ]]; then test -f "$UPLOAD_RECEIPT_PATH" || exit 90; exit "$A
                    MORPHEUS_CD_INTENT_ID="intent-1", MORPHEUS_CD_ATTEMPT_ID="attempt-1",
                    MORPHEUS_CD_DISPATCH_EFFECT_ID="dispatch-1", MORPHEUS_CD_SOURCE_SHA=self.sha, MORPHEUS_CD_CONTROL_SHA="b"*40,
                    FAKE_RESPONSE=json.dumps(response or {"data": {"id": "upload-1", "state": "PROCESSING"}}), POLL_RESPONSE=json.dumps(poll_response))
-        prefix = 'set -euo pipefail\n' + CLOCK + 'run_asccli() { if [[ "$2" == upload ]]; then echo apple-upload >> "$CALL_LOG"; printf %s "$FAKE_RESPONSE"; else echo apple-poll >> "$CALL_LOG"; printf %s "$POLL_RESPONSE"; fi; }\n'
-        result = subprocess.run(["bash", "-c", prefix + 'source "$GITHUB_ACTION_PATH/upload-effects.sh"'], env=env, capture_output=True, text=True, timeout=BOUNDARY_TIMEOUT)
+        prefix = 'set -euo pipefail\n' + CLOCK + 'run_asccli() { if [[ "$2" == upload ]]; then echo "$*" > "$CALL_LOG.argv"; echo apple-upload >> "$CALL_LOG"; printf %s "$FAKE_RESPONSE"; else echo apple-poll >> "$CALL_LOG"; printf %s "$POLL_RESPONSE"; fi; }\n'
+        result = subprocess.run(["bash", "-c", prefix + 'source "$GITHUB_ACTION_PATH/platform.sh"; source "$GITHUB_ACTION_PATH/upload-effects.sh"'], env=env, capture_output=True, text=True, timeout=BOUNDARY_TIMEOUT)
         return result, directory
+
+    def test_platform_selects_upload_and_rejects_unknown_before_claim(self):
+        for platform in ("iOS", "tvOS"):
+            result, _ = self.boundary(platform=platform)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = Path(str(self.calls) + ".argv").read_text().split()
+            self.assertEqual(args[args.index("--platform") + 1], platform.lower())
+        result, _ = self.boundary(platform="tvOS Simulator")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls.read_text(), "")
 
     def test_failed_claim_and_duplicate_claim_do_not_upload(self):
         for status, expected in [(1, 1), (3, 0)]:
