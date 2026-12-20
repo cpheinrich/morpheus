@@ -28,7 +28,7 @@ Independent review cleared the release controls subject to platform lookup and g
     "durationMs": 126106,
     "evidence": "Codex /root/apple_review observed from 2026-12-20T13:29:01.599Z to 2026-12-20T13:31:07.705Z"
   },
-  "outcome": "cleared",
+  "outcome": "complete",
   "summary": "Independent review cleared the release controls subject to platform lookup and group validation tests. Both cases passed. Live signing and runner qualification remain unverified.",
   "contextRead": [
     "AGENTS.md",
