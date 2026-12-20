@@ -16,8 +16,18 @@ SOURCE=HERE.parents[1]/'.github/actions/ios-testflight-upload'
 helpers=(SOURCE/'asc-helpers.sh').read_bytes()
 script=(SOURCE/'upload-testflight.sh').read_bytes()
 effects=(SOURCE/'upload-effects.sh').read_bytes()
-lines=script.decode().splitlines();assign='\n'.join(lines[47:49])+'\n';positive='\n'.join(lines[119:124])+'\n'
-loop='\n'.join(effects.decode().splitlines()[50:60])+'\n'
+# Find the exact shell fragments by their boundaries so unrelated edits cannot
+# truncate the timeout guard or silently exercise a different loop.
+def fragment(source, start, end):
+    text = source.decode()
+    begin = text.index(start)
+    return text[begin:text.index(end, begin) + len(end)]
+
+assign = "".join(line for line in script.decode().splitlines(keepends=True)
+                 if line.startswith(("PROCESSING_TIMEOUT_SECONDS=", "PROCESSING_POLL_SECONDS=")))
+assert len(assign.splitlines()) == 2
+positive = fragment(script, 'if [[ ! "$PROCESSING_TIMEOUT_SECONDS"', '\nfi\n')
+loop = fragment(effects, 'acceptance_deadline=', '\ndone\n')
 base=Path(tempfile.mkdtemp(prefix='processing-fake-')).resolve()
 atexit.register(lambda: shutil.rmtree(str(base)))
 fake=base/'provider.py'

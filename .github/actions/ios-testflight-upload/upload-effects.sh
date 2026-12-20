@@ -30,7 +30,7 @@ fi
 
 echo "Uploading $SCHEME_NAME $MARKETING_VERSION ($BUILD_NUMBER) to App Store Connect."
 upload_json="$(run_asccli builds upload --app-id "$ASC_APP_ID" --file "$IPA_PATH" \
-  --version "$MARKETING_VERSION" --build-number "$BUILD_NUMBER" --platform ios --output json)"
+  --version "$MARKETING_VERSION" --build-number "$BUILD_NUMBER" --platform "${asc_platform:-ios}" --output json)"
 # Persist both provider observations and known acceptance before invoking any
 # fallible ledger hook. The always() artifact can recover either local receipt.
 record_upload_resource() {

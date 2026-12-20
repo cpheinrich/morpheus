@@ -54,12 +54,17 @@ it.each(["", "   ", "\t", "App\nINJECTED=yes", "App\rINJECTED=yes"])("refuses bl
   }
 });
 
-it.each([undefined, "Production", "Production Internal"])("uses %j consistently in real metadata and archive argument construction", async configuration => {
+it.each([
+  { configuration: undefined, platform: undefined },
+  { configuration: "Production", platform: "iOS" },
+  { configuration: "Production Internal", platform: "tvOS" },
+])("uses $configuration and $platform consistently in metadata and archive arguments", async ({ configuration, platform }) => {
   const source = await readFile(new URL("upload-testflight.sh", actionRoot), "utf8");
   const init = source.slice(source.indexOf('SCHEME_NAME="'), source.indexOf("# A runner"));
   const query = source.slice(source.indexOf('if [[ -z "$MARKETING_VERSION"'), source.indexOf('RELEASE_TEMP_DIRECTORY="'));
   const archive = source.slice(source.indexOf("archive_arguments=("), source.indexOf('ARCHIVED_APPLICATIONS_PATH="'));
   const prefix = String.raw`set -euo pipefail
+source "$GITHUB_ACTION_PATH/platform.sh"
 run_without_release_secrets() { "$@"; }
 xcodebuild() {
   /usr/bin/python3 -c 'import json,os,sys; open(os.environ["ARGV_LOG"],"a").write(json.dumps(sys.argv[1:])+"\n")' "$@"
@@ -69,6 +74,7 @@ python3() { :; }
 archive_build_settings=()
 `;
   await shell(prefix + init + query + archive, {
+    GITHUB_ACTION_PATH: actionRoot.pathname, APPLE_PLATFORM: platform,
     BUILD_CONFIGURATION: configuration, SCHEME_NAME: "Evo Production", MARKETING_VERSION: "", PROJECT_PATH: "App.xcodeproj",
     SOURCE_PACKAGES_PATH: "packages", ARCHIVE_PATH: "archive", DERIVED_DATA_PATH: "derived", APPLE_TEAM_ID: "TEAM", IOS_BUNDLE_ID: "com.example.app", BUILD_NUMBER: "42",
     RELEASE_BUILD_SETTINGS_PATH: join(root, "settings"), ENTITLEMENTS_TOOL: "unused", SIGNING_PROFILE_PLIST_PATH: "unused", EXPECTED_ENTITLEMENTS_PATH: "unused", ARGV_LOG: join(root, "argv"),
@@ -76,6 +82,7 @@ archive_build_settings=()
   const calls = (await readFile(join(root, "argv"), "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
   expect(calls.map(args => args[0])).toEqual(["-showBuildSettings", "-showBuildSettings", "archive"]);
   for (const args of calls) {
+    expect(args[args.indexOf("-destination") + 1]).toBe(`generic/platform=${platform ?? "iOS"}`);
     expect(args[args.indexOf("-configuration") + 1]).toBe(configuration ?? "Release");
     expect(args[args.indexOf("-scheme") + 1]).toBe("Evo Production");
   }
@@ -131,6 +138,7 @@ it("admits only main or exact CD control tags before any signing or Apple work",
   await writeFile(xcode, '#!/bin/bash\nprintf "%s" "$1" > "$REACHED"\nexit 73\n'); await chmod(xcode, 0o755);
   const control = 'a'.repeat(40);
   const base = {
+    GITHUB_ACTION_PATH: actionRoot.pathname,
     PATH: `${bin}:${process.env.PATH}`, REACHED: reached, SCRIPT: new URL("upload-testflight.sh", actionRoot).pathname,
     GITHUB_REF: "refs/heads/main", GITHUB_WORKSPACE: root, RUNNER_TEMP: root,
     PROJECT_PATH: project, SCHEME_NAME: "App", APPLE_TEAM_ID: "TEAM", IOS_BUNDLE_ID: "com.example.app",
