@@ -13,12 +13,14 @@ The shared action preserves iOS defaults and carries tvOS through archive, uploa
 
 Independent review cleared the release controls subject to platform lookup and group validation tests. Both cases passed. Live signing and runner qualification remain unverified.
 
+Confirmed APPLE-01 resolved and late fixture correction covered default and explicit iOS and tvOS destinations in all Xcode calls. No new findings.
+
 ```morpheus-review
 {
   "version": 2,
   "base": "c5d8f54829e1a9fdcfeda447e74f9857b98e3a2d",
   "reviewed": "a0c561621249dcb5db43aef097f402dc277b7fdf",
-  "covered": "7a55d684668e692cb3f3e3a523458e26e1a8efdd",
+  "covered": "da66c80410d8fd0d6aad9ffb177295d22e748168",
   "authorSession": "01a29397-03b7-7212-90d1-b2a1da757fb1",
   "reviewerSession": "/root/apple_review",
   "risk": "high",
@@ -58,6 +60,21 @@ Independent review cleared the release controls subject to platform lookup and g
         "evidence": "Verify tvOS and default iOS builds list arguments and internal acceptance and external rejection with review disabled. Pass the Python receipt suite and any modified Vitest suite."
       },
       "conditionMet": "Only tests/upload-receipt.test.py changed after review. python3 tests/upload-receipt.test.py passed all 34 tests at 7a55d684."
+    }
+  ],
+  "followUps": [
+    {
+      "reviewerSession": "/root/apple_review",
+      "commit": "da66c80410d8fd0d6aad9ffb177295d22e748168",
+      "scopeReason": "Full CI exercised a separate configuration harness that omitted platform initialization and the action path. Review covers the corrected test setup and additional Xcode destination assertions.",
+      "outcome": "cleared",
+      "elapsedMinutes": 0.7534333333333333,
+      "timing": {
+        "source": "clock",
+        "durationMs": 45206,
+        "evidence": "Codex /root/apple_review follow-up observed from 2026-12-20T13:35:59.192Z to 2026-12-20T13:36:44.398Z"
+      },
+      "summary": "Confirmed APPLE-01 resolved and late fixture correction covered default and explicit iOS and tvOS destinations in all Xcode calls. No new findings."
     }
   ]
 }
