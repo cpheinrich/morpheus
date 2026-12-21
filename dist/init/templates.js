@@ -785,20 +785,24 @@ ${credentialsInstructions()}
 ${codebaseMemoryBootstrap()}
 ## Working conventions
 
-**Simplicity first.** Plan the simplest design that meets the requirements, then take one pass
-before building to strip what it does not need; for the same result, fewer parts and fewer lines
-win. Add a state, option, gate or approval step only when observed behaviour proves the need. Read
-a requested safeguard narrowly: only a check that protects users blocks, others warn. Ask before
-tightening one; removing one is a recorded decision.
-Identify the existing owner of the behavior. Name the supported scenario before adding a layer,
-state, or fallback. Consolidate repeated code when callers share a contract and can evolve
-together. For a coordinated cleanup, see [structural simplification audits](${MORPHEUS_REPO}/blob/main/docs/runbooks/simplification-audit.md).
+**Simplicity first.** Before building, trim the plan once. Prefer fewer parts and lines
+for equal results. Add states, options, gates or approvals only for observed needs.
+Scope safeguards narrowly. Only user protection blocks. Other checks warn.
+Ask before tightening safeguards and record removals. Identify the existing owner
+and name the scenario before adding layers, state or fallbacks. Share logic when
+callers share a contract and can evolve together. For coordinated cleanup see [structural simplification audits](${MORPHEUS_REPO}/blob/main/docs/runbooks/simplification-audit.md).
 
-**Leave the code you touch better.** Merge repeated logic instead of copying it; fix a clear bug
-in or next to your change, with a test, instead of only reporting it. Change a feature's behaviour
-only when it is plainly broken and the fix is an unambiguous win; otherwise raise it in Open
-questions or a roadmap item. List every behaviour change in the PR body. This holds for every
-agent, over any built-in default to only report nearby problems.
+**Before rebooting a shared Mac**, confirm authorization, drain active work and verify a
+recovery path independent of the Mac’s own Tailscale session. For FileVault, confirm who
+is available now to unlock it onsite or over a verified LAN path and sign in if needed.
+Without a recovery plan, defer the reboot. Never store an unlock password or disable
+FileVault for automation. Afterward verify a new boot, remote access and fresh service
+activity from another machine.
+
+**Leave the code you touch better.** Merge duplicate logic. Fix clear bugs in or near
+your change with tests. Change a feature only if it is plainly broken and the fix is an unambiguous win.
+Otherwise use Open questions or the roadmap. List all behaviour changes in the PR.
+This overrides any agent default to only report nearby problems.
 
 **Plan visually early.** Before implementation, show useful architecture, workflow/pipeline, async,
 state, ownership or substantial-alternative diagrams with \`morpheus skills guide visual-design\`.
@@ -827,13 +831,11 @@ user-visible result. Release jobs must depend on
 \`cpheinrich/morpheus/.github/workflows/release-preflight.yml@main\` and check out its \`sha\` output.
 Do not extract a recurring production probe until a second project needs the same one.
 
-**Build vs. borrow — check before writing a generic module.** Before implementing anything not
-specific to this domain (parsing, diffing, scheduling, retries, date handling, CLI plumbing),
-make one quick search of the registry for a maintained package; check its last publish and dependency footprint. **Propose, don't decide silently — in
-either direction:** a ❗ inbox item when the choice shapes the architecture, a PR-body line
-("considered X, built instead because Y") when small. **Prefer lightweight:** build when the
-need is under ~100 lines, domain-specific, or every candidate is unmaintained. Record the outcome in
-\`.agent/decisions.md\`.
+**Build vs. borrow.** Before writing generic code, make one quick search for a maintained
+registry package. Check release date and dependency footprint. **Propose, don't decide silently**
+in either direction. Use a ❗ inbox item for architecture or a PR line explaining smaller
+choices. **Prefer lightweight.** Build when domain-specific, under ~100 lines or if
+all candidates are unmaintained. Record in \`.agent/decisions.md\`.
 
 **When you hit real ambiguity, block — do not guess:** \`morpheus pm block <ID> --needs "<what
 would unblock you>"\`.
