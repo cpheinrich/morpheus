@@ -3745,6 +3745,9 @@ can feed. The hourly host-update tick no longer fetches its own code; a reinstal
 and its LaunchAgent installer keeps the previous service for rollback and never replaces a
 running tick. The external `agent-host-setup` repository stays separate; its reviewed ci-vm
 build/verify/activate/prune scripts are called by path from the private manifest.
+On shared Macs, that dispatcher owns the optional local five-minute load threshold for
+starting a second VM. Existing jobs finish normally. Agent instructions require an
+independent recovery path before a host reboot and verification from another machine afterward.
 
 The optional host package's `reporting/` directory adds strictly read-only observation and
 one-shot outbound HTTPS reporting. It reads desktop and explicitly registered unattended state

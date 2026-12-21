@@ -794,6 +794,13 @@ Identify the existing owner of the behavior. Name the supported scenario before 
 state, or fallback. Consolidate repeated code when callers share a contract and can evolve
 together. For a coordinated cleanup, see [structural simplification audits](${MORPHEUS_REPO}/blob/main/docs/runbooks/simplification-audit.md).
 
+**Before rebooting a shared Mac**, confirm authorization, drain active work and verify a
+recovery path independent of the Mac’s own Tailscale session. For FileVault, confirm who
+is available now to unlock it onsite or over a verified LAN path and sign in if needed.
+Without a recovery plan, defer the reboot. Never store an unlock password or disable
+FileVault for automation. Afterward verify a new boot, remote access and fresh service
+activity from another machine.
+
 **Leave the code you touch better.** Merge repeated logic instead of copying it; fix a clear bug
 in or next to your change, with a test, instead of only reporting it. Change a feature's behaviour
 only when it is plainly broken and the fix is an unambiguous win; otherwise raise it in Open

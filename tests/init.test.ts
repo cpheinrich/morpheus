@@ -308,6 +308,14 @@ describe("morpheus init", () => {
       expect(agents).toContain("/blob/main/AGENTS.md#what-makes-a-test-count");
     });
 
+    it("requires an independent recovery path before a shared Mac reboot", async () => {
+      await scaffold(dir, SEED);
+      const agents = (await read("AGENTS.md")).replace(/\s+/g, " ");
+      expect(agents).toContain("drain active work and verify a recovery path independent of the Mac");
+      expect(agents).toContain("Without a recovery plan, defer the reboot");
+      expect(agents).toContain("verify a new boot, remote access and fresh service activity");
+    });
+
     it("tells a contributor to create the roadmap item themselves", async () => {
       await scaffold(dir, SEED);
 
