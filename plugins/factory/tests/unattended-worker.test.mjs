@@ -8,9 +8,22 @@ import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { gatewayWorker, readWorkerConfig, workerResult } from '../src/gateway-worker.mjs';
+import { fleetWorkerRoute, gatewayWorker, readWorkerConfig, workerResult } from '../src/gateway-worker.mjs';
 import { key } from '../src/store.mjs';
 import { bindWorkspace } from '../src/fleet-workspace.mjs';
+test('Fleet keeps Codex reasoning independent of an optional Claude effort', () => {
+  const config = { gateway: { provider: 'codex', name: 'pool' }, model: 'gpt-6.3-astra', effort: 'medium',
+    fleetClaude: { gateway: { provider: 'claude', name: 'other' }, model: 'claude-opus-5-5' } };
+  const claude = { provider: 'claude', gateway: 'other', model: config.fleetClaude.model };
+  assert.equal(fleetWorkerRoute(config, claude).effort, 'medium');
+  config.fleetClaude.effort = 'high';
+  assert.equal(fleetWorkerRoute(config, claude).effort, 'high');
+  const codex = { provider: 'codex', gateway: 'pool', model: config.model };
+  assert.deepEqual(fleetWorkerRoute(config, codex), {
+    gateway: config.gateway, model: config.model, effort: 'medium', speed: 'standard',
+  });
+});
+
 const cli = fileURLToPath(new URL('../scripts/gateway-worker.mjs', import.meta.url));
 const secret = 'secret-gateway-only-123456';
 const doneScript = `import sys,json,os,pathlib
@@ -478,8 +491,23 @@ time.sleep(90)
   assert.ok((await json(join(f.cwd,'observed.json'))).argv.includes('session-crash'));
 });
 test('output bound returns a resumable checkpoint and bounded durable logs',async t=>{
-  const f=await setup(t,"import sys,time\nsys.stdin.read()\nprint('{\"type\":\"thread.started\",\"thread_id\":\"session-cap\"}',flush=True)\ntime.sleep(.1)\nwhile True:\n print('x'*100,flush=True)\n time.sleep(.02)\n",{maxLogBytes:256});
-  const result=await gatewayWorker(f.configPath,'bounded');
+  // The guardian may read several writes at once. Let it persist the session
+  // before overflowing the log, including enough padding for its redaction buffer.
+  const f = await setup(t, `import pathlib,sys,time
+sys.stdin.read()
+print('{"type":"thread.started","thread_id":"session-cap"}')
+print(' ' * 40, flush=True)
+while not pathlib.Path('overflow').exists():
+ time.sleep(.02)
+print('x' * 256, flush=True)
+time.sleep(30)
+`, { maxLogBytes: 256 });
+  const admissionId = randomUUID();
+  const pending = gatewayWorker(f.configPath, 'bounded', null, admissionId);
+  const events = join(f.state, admissionId, 'events.jsonl');
+  await waitFor(() => readFile(events, 'utf8'), text => text?.includes('session-cap'));
+  await writeFile(join(f.cwd, 'overflow'), '');
+  const result = await pending;
   assert.equal(result.result.summary,'Output limit reached');assert.equal(result.sessionId,'session-cap');assert.equal(result.terminationVerified,true);
   assert.ok((await readFile(join(f.state,result.admissionId,'events.jsonl'))).length<=256);
 });
@@ -1201,7 +1229,7 @@ syncBuiltinESMExports();
   assert.equal(binding.sandbox, 'danger-full-access');
   assert.equal(binding.approvalPolicy, 'never');
 
-  const claudeRoute = { gateway: { name: 'claude-pool', provider: 'claude', baseUrl: 'https://claude.invalid/pool/', keyRef: 'env:CLAUDE_FIXTURE_KEY' }, model: 'claude-sonnet-4-6' };
+  const claudeRoute = { effort: 'high', gateway: { name: 'claude-pool', provider: 'claude', baseUrl: 'https://claude.invalid/pool/', keyRef: 'env:CLAUDE_FIXTURE_KEY' }, model: 'claude-sonnet-4-6' };
   const config = { ...f.config, cwd: workspaces, sandbox: 'danger-full-access', fleetClaude: claudeRoute };
   await writeFile(f.configPath, JSON.stringify(config));
   await assert.rejects(readWorkerConfig(f.configPath), /Fleet Claude requires protected operator configuration/);
@@ -1273,6 +1301,7 @@ sys.stdin.read()
   const launched = await json(join(f.root, done.admissionId + '.json'));
   const arg = flag => launched.argv[launched.argv.indexOf(flag) + 1];
   assert.equal(arg('--model'), claudeRoute.model);
+  assert.equal(arg('--effort'), 'high');
   assert.equal(arg('--permission-mode'), 'bypassPermissions');
   assert.equal(arg('--input-format'), 'stream-json');
   assert.equal(arg('--output-format'), 'stream-json');

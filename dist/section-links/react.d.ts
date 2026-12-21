@@ -23,7 +23,7 @@ export type SectionLinksProps = Partial<SectionLinkOptions> & {
  * headings itself, so no page has to change, and pages added later are covered without anyone
  * remembering to opt in.
  *
- * The icon is one floating element rather than a child injected into each heading. React owns the
+ * The links float outside the headings so they can receive Tab focus before a pointer moves. React owns the
  * headings' children: an injected node is wiped by the next text update and, inside a Suspense
  * boundary that has not hydrated yet, turns into a hydration mismatch. The only thing written into
  * a heading is a missing `id`.

@@ -234,7 +234,7 @@ echo '{"type":"turn.completed","usage":{}}'
   const started = await m.factoryDelegate({ rootKind: "codex", rootId: threadId, prompt: "Generate the image" });
   assert.equal(started.executor, "codex");
   assert.equal(started.gateway, "pool");
-  assert.deepEqual(started.selection, { model: "gpt-6.2-sol", effort: "high", speed: "standard" });
+  assert.deepEqual(started.selection, { model: "gpt-6.3-astra", effort: "medium", speed: "standard" });
   const done = await settle(m, started.id);
   assert.equal(done.state, "completed");
   const taskResult = await m.factoryRun({ rootKind: "codex", rootId: threadId, runId: started.id });
@@ -254,8 +254,8 @@ echo '{"type":"turn.completed","usage":{}}'
     'model_providers.factory-gateway.requires_openai_auth=false',
   ]);
   assert.ok(overrides.includes('service_tier="default"'));
-  assert.equal(argv[argv.indexOf("-m") + 1], "gpt-6.2-sol");
-  assert.ok(overrides.includes('model_reasoning_effort="high"'));
+  assert.equal(argv[argv.indexOf("-m") + 1], "gpt-6.3-astra");
+  assert.ok(overrides.includes('model_reasoning_effort="medium"'));
   assert.ok(argv.includes("--dangerously-bypass-approvals-and-sandbox"));
   const env = await readFile(join(root, "env"), "utf8");
   assert.match(env, /^OPENAI_API_KEY=sk-gateway-test$/m);
@@ -295,7 +295,7 @@ echo '{"type":"turn.completed","usage":{}}'
     /belongs to a different worker provider/,
   );
   const second = await m.factoryDelegate({
-    rootKind: "codex", rootId: threadId, prompt: "Look only", model: "gpt-6.2-sol", effort: "low", speed: "fast",
+    rootKind: "codex", rootId: threadId, prompt: "Look only", model: "gpt-6.3-astra", effort: "low", speed: "fast",
   });
   assert.equal(second.task.id, second.id);
   assert.notEqual(second.task.id, started.task.id);
@@ -306,7 +306,7 @@ echo '{"type":"turn.completed","usage":{}}'
   assert.deepEqual(resumed.slice(0, 2), ["exec", "resume"]);
   assert.ok(resumed.includes("0199bbbb-cccc-7ddd-8eee-ffff00001111"));
   assert.ok(resumed.includes('service_tier="fast"'));
-  assert.equal(resumed[resumed.indexOf("-m") + 1], "gpt-6.2-sol");
+  assert.equal(resumed[resumed.indexOf("-m") + 1], "gpt-6.3-astra");
   assert.ok(resumed.includes('model_reasoning_effort="low"'));
   // The same-session continuation states its own guardian's limit too.
   assert.equal(statedLimit(await readFile(join(root, "stdin"), "utf8")), 3210);
@@ -381,10 +381,10 @@ echo '{"type":"turn.completed","usage":{}}'
   assert.equal(await readCodexSpeed(), "standard");
   await writeCodexSpeed("fast");
   const inspected = await m.factoryInspect({ rootKind: "codex", rootId });
-  assert.deepEqual(inspected.selection, { model: "gpt-6.2-sol", effort: "high", speed: "fast" });
+  assert.deepEqual(inspected.selection, { model: "gpt-6.3-astra", effort: "medium", speed: "fast" });
   const asked = await m.factoryDelegate({ rootKind: "codex", rootId, prompt: "Ask first" });
   assert.equal(asked.gateway, "pool");
-  assert.deepEqual(asked.selection, { model: "gpt-6.2-sol", effort: "high", speed: "fast" });
+  assert.deepEqual(asked.selection, { model: "gpt-6.3-astra", effort: "medium", speed: "fast" });
   assert.equal((await settle(m, asked.id)).state, "needs_input");
   assert.deepEqual(await tiers(), fast);
   // The reply keeps the recorded Fast intent after the operator resets the default.

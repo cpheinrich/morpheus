@@ -76,6 +76,93 @@ private func waitUntil(_ condition: () -> Bool) async throws {
 
 @MainActor
 struct ScreenQASessionTests {
+    @Test func retryReportsTheCurrentPreflightFailure() async throws {
+        let uid = "screen-qa-preflight-\(UUID().uuidString)"
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        try addComments(2, to: session)
+        let pin = try syntheticCandidate()
+        try session.stage(pin)
+        let scope = ScreenQAPhotoScope.comment(try #require(session.pendingDraftScope))
+        try session.addPhoto(pin.jpeg, to: scope)
+        let photo = try #require(session.photoIDs(in: scope).first)
+        try session.savePendingDraft(message: "Comment 3")
+        let ids = session.records.map(\.id)
+        var attempts = [String]()
+        var configuration = ScreenQAConfiguration(
+            appName: "Sample App", accountID: uid, isAvailable: true, isForeground: true,
+            showsLauncher: true, screenName: "Track", send: { _, _, _, _, _, _ in Issue.record("Expected photo sender") })
+        configuration.sendWithPhotos = { record, _, _, _, _, _, _ in
+            attempts.append(record.id)
+            if record.id == ids[1] { throw URLError(.notConnectedToInternet) }
+        }
+        let review = ScreenCommentReview(configuration: configuration, session: session)
+        await configuration.submit(session, handoff: nil)
+        #expect(review.failureTitle == "Comment 2 failed")
+        try FileManager.default.removeItem(at: session.folderURL(for: uid).appending(path: "photos/\(photo.uuidString).jpg"))
+        await configuration.submit(session, handoff: nil)
+        #expect(attempts == [ids[0], ids[1]])
+        #expect(review.failureTitle == "Comment 3 failed")
+        #expect(session.uploadError == ScreenQAPhotoError.unreadable.localizedDescription)
+        try captureReview(review, name: "Preflight")
+        await session.submit(currentUserID: nil, isAllowed: true, send: configuration.send)
+        #expect(session.uploadError == ScreenCommentSessionError.wrongAccount.localizedDescription)
+        #expect(review.failureTitle == nil)
+    }
+
+    @Test func partialSendRetriesOnlyRemainingCommentsBeforeHandoff() async throws {
+        let uid = "screen-qa-partial-\(UUID().uuidString)"
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        try addComments(3, to: session)
+        let ids = session.records.map(\.id)
+        let reference = session.batchReference
+        let configuration = ScreenQAConfiguration(
+            appName: "Sample App", accountID: uid, isAvailable: true, isForeground: true,
+            showsLauncher: true, screenName: "Track", send: { _, _, _, _, _, _ in })
+        let review = ScreenCommentReview(configuration: configuration, session: session)
+        #expect(review.sendTitle == "Send All · 3 comments")
+        var attempts = [String]()
+        await session.submit(currentUserID: uid, isAllowed: true, handoff: true) { record, _, _, _, _, progress in
+            attempts.append(record.id)
+            progress(1)
+            if record.id == ids[1] { throw URLError(.notConnectedToInternet) }
+        }
+        #expect(review.countTitle == "1 saved · 2 remaining")
+        #expect(review.failureTitle == "Comment 2 failed")
+        #expect(review.sendTitle == "Retry · 2 comments")
+        #expect(session.uploadError == URLError(.notConnectedToInternet).localizedDescription)
+        try captureReview(review, name: "Partial")
+        await session.submit(
+            currentUserID: uid, isAllowed: true,
+            queue: { _, reports, _ in
+                #expect(reports == ids)
+                #expect(review.countTitle == "3 saved · 0 remaining")
+                #expect(review.uploadProgressTitle == "Comments saved. Confirming handoff…")
+                try captureReview(review, name: "Confirming")
+            }
+        ) { record, _, _, _, _, progress in
+            attempts.append(record.id)
+            #expect(review.failureTitle == nil)
+            #expect(session.uploadError == nil)
+            progress(1)
+            if record.id == ids[2] {
+                #expect(review.uploadProgressTitle == "Uploading 96%")
+                try captureReview(review, name: "Retry")
+            }
+        }
+        #expect(attempts == [ids[0], ids[1], ids[1], ids[2]])
+        #expect(session.didComplete)
+        #expect(session.completedBatchReference == reference)
+    }
+
+    private func captureReview(_ review: ScreenCommentReview, name: String) throws {
+        let image = renderWindow(UIHostingController(rootView: review), style: .light)
+        Attachment.record(try #require(image.pngData()), named: "Review-\(name).png")
+    }
+
     @Test func batchReferenceRequiresAUUIDAndNormalizesItsFirstTwoGroups() {
         #expect(ScreenCommentSession.batchReference(for: "1abc23ef-45de-6789-abcd-1234567890ef") == "QA-1ABC23EF-45DE")
         #expect(ScreenCommentSession.batchReference(for: "1abc23ef-45de") == nil)
@@ -431,7 +518,13 @@ struct ScreenQASessionTests {
         await session.submit(currentUserID: uid, isAllowed: true, send: send)
         #expect(!session.isUploading)
         #expect(session.uploadError == ScreenCommentSessionError.uploadStalled(appName: "Sample App").localizedDescription)
-        #expect(session.uploadError?.hasPrefix("Sending is taking longer than usual. Sample App keeps trying") == true)
+        let configuration = ScreenQAConfiguration(
+            appName: "Sample App", accountID: uid, isAvailable: true, isForeground: true,
+            showsLauncher: true, screenName: "Track", send: send)
+        let review = ScreenCommentReview(configuration: configuration, session: session)
+        #expect(review.sendTitle == "Check progress")
+        #expect(session.uploadError == "Sending is taking longer than usual. Sample App keeps trying. Tap \(review.sendTitle) for an update.")
+        try captureReview(review, name: "Stalled")
         #expect(session.records.map(\.uploaded) == [true, false])
         #expect(session.sendingRecordID == ids[1])
 

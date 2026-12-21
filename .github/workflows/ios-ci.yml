@@ -163,7 +163,7 @@ on:
         description: >-
           Let the runner's host decide the first attempt's parallelism instead of parallel-testing:
           MORPHEUS_IOS_SIMULATOR_LANES in the runner environment is 1 (or unset) for Xcode's
-          parallel testing off, 2 for Xcode's parallel testing with at most two workers (clones of
+          parallel testing off, 2 or 4 for parallel testing capped at that many workers (clones of
           the job's prepared simulator); any other value fails before tests. Retries stay serial.
           Cannot be combined with parallel-testing.
         type: boolean
@@ -473,7 +473,7 @@ jobs:
         if: ${{ steps.scope.outputs.run == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: cpheinrich/morpheus
+          repository: ${{ github.repository_id == '1315563549' && github.repository || 'cpheinrich/morpheus' }}
           ref: ${{ inputs.artifact-stage-ref }}
           path: .morpheus-artifacts
           persist-credentials: false
@@ -483,7 +483,7 @@ jobs:
         if: ${{ steps.scope.outputs.run == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          repository: cpheinrich/morpheus
+          repository: ${{ github.repository_id == '1315563549' && github.repository || 'cpheinrich/morpheus' }}
           ref: ${{ inputs.actions-ref }}
           path: .morpheus-ci
           persist-credentials: false

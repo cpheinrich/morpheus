@@ -3,6 +3,7 @@
 set -Eeuo pipefail
 set +x
 umask 077
+source "$GITHUB_ACTION_PATH/platform.sh"
 ASC_CLI="${ASC_CLI:-asccli}"
 PROCESSING_TIMEOUT_SECONDS="${PROCESSING_TIMEOUT_SECONDS:-1200}"
 PROCESSING_POLL_SECONDS="${PROCESSING_POLL_SECONDS:-30}"
@@ -44,7 +45,7 @@ while [[ -z "$processed_build_id" ]]; do
   if builds_json="$(
     run_asccli builds list \
       --app-id "$ASC_APP_ID" \
-      --platform ios \
+      --platform "$asc_platform" \
       --version "$MARKETING_VERSION" \
       --limit 200 \
       --output json
