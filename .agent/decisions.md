@@ -2849,3 +2849,12 @@ MO-26-12-14-23.55.59 supersedes the single hover-only link in the October 28 dec
 Keep the layout mount, slug rules and one visible icon. Put native links in a single portal
 in heading order so users can Tab to them before pointer movement, including after a disclosure
 opens. A touch pointer release reveals the action even on browsers that omit a synthetic click.
+
+## Legacy review recovery preserves an archival prefix — 2026-12-21
+
+MO-26-12-21-17.15.17, issue #628. Preserve unknown historical identity/timing as null in a
+committed chronological archive and require a fresh measured whole-change review. Carry every
+finding forward unchanged and count all archived turns toward the cap. A Git-pinned archive
+prevents a migration record from silently trimming its own history; original evidence and
+completeness remain reviewer-audited attestations. Reuse Zod, Git and Node structural equality
+for this domain-specific extension; no generic dependency or alternate review path.
