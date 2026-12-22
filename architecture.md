@@ -735,6 +735,14 @@ paths are scoped by the globally identified parent runner session in `authorSess
 independent roots may reuse a task name without falsely appearing to reuse a reviewer.
 The same parent/path pair cannot review two tasks; provenance remains an attestation.
 
+
+### Incomplete legacy review recovery
+
+The [independent review runbook](docs/runbooks/independent-review.md#recovering-incomplete-legacy-reviews)
+defines an optional committed archival prefix for unrecoverable historical reviewer identity or
+timing. It preserves findings and turn counts, supplies no clearance, and requires a fresh
+measured independent review of the integrated change. Existing review records remain valid.
+
 ### 7.4 The review queue is GitHub
 
 Any design requiring a sync job between GitHub and a database has two copies of the same state and

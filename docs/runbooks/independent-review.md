@@ -363,6 +363,41 @@ stay valid. The field is optional there.
 The parser accepts at most 20 recorded follow-ups as an input-size bound, not authorization.
 
 
+## Recovering incomplete legacy reviews
+
+When original runner identity or measured duration cannot be recovered, retain the historical
+sequence as `legacyHistory` on a version 2 record. This is archival evidence, never clearance.
+Do not use it for a new review whose provenance can still be captured.
+
+1. Archive every historical turn in chronological order as JSON containing `reason`, `turns`
+   and `handoff`. Each turn retains `outcome` (cleared, incomplete or blocked), `summary`,
+   `evidence` identifying the original verdict and recovery attempts, `reviewerSession`,
+   `elapsedMinutes` and `timing`. Use explicit `null` for unrecoverable provenance; preserve
+   known values. Retain original authorization for any turn beyond the automatic cap.
+2. Under each original turn's `findings`, retain every finding first raised there with its
+   `id`, `severity`, `description` and `paths`. The archive's `handoff` names all those IDs.
+   Keep original prose/transcript references beside the archive; migration is an auditable
+   attestation, not a way to certify evidence that no longer exists.
+3. Commit the archive before starting a fresh independent whole-change review. Supply it and
+   all original evidence with the complete reviewer packet. Copy its JSON into `legacyHistory`
+   and add `archive: { commit, path }` pointing to that exact regular committed JSON file.
+   Validation compares the complete archive and refuses a truncated or changed copy.
+4. Record the new review with real identity, timing and current integrated `reviewed`/`covered`.
+   Retain every old finding in the normal `findings` array with unchanged severity, description
+   and paths, its 1-based `legacyTurn`, and a reasoned disposition from the fresh reviewer.
+   The normal `turn` field still numbers the measured review sequence, starting at 1.
+   A historical substantive finding may be verified fixed or explicitly disputed by that
+   whole-change review; a newly raised substantive finding still needs the ordinary follow-up.
+
+Every archived turn counts toward the eight-turn cap, conservatively including any old
+finalization; no unknown-duration turn earns a budget exemption. The new initial review is
+ordinal `legacyHistory.turns.length + 1` and carries top-level `humanAuthorization` if past
+that cap. Every later ordinary turn needs its own authorization when past the cap. Current
+measurement, independence, findings, coverage, fresh handoff and CI rules still apply. The
+historical sequence must end unfinished; it cannot lend an old clearance to new code.
+If historical verdicts, findings or the number of turns cannot be reconstructed, retain the PR
+as blocked and ask for a specific maintainer decision; never guess a smaller history.
+
 ## When the author is gone: the GitHub Manager
 
 Everything above assumes an author who is still there to answer the review. When the authoring
