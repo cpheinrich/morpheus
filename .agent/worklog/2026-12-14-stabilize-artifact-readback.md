@@ -103,3 +103,14 @@ Fresh normal-risk review conditionally cleared the exact candidate after AR-001 
   ]
 }
 ```
+
+## 2026-12-21 refresh
+
+- Merged exact `origin/main` `9a0ae69d21b578553c41dfa1a272ba45e467d723`; the remediation
+  diff remains the bounded workflow barrier plus its tests and records.
+- Seven recent main runs passed `artifact-abi`, but run 49876026361 reproduced the same exact
+  post-upload `Artifact not found` boundary, so intermittent success does not retire the finding.
+- `pnpm exec vitest run tests/artifact-workflows.test.ts tests/workflows.test.ts
+  tests/ci-scope.test.ts` passes 283/283 on the current tree; `pnpm typecheck` passes.
+- Fresh exact-head review and hosted validation are pending below. The PR remains draft with
+  auto-merge disabled.
