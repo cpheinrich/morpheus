@@ -376,7 +376,7 @@ export function validateReviewRecord(record: LocalReviewRecord, opts: { trivialC
   checkSessionAndOutcome(record, turns);
   checkFindings(record);
   const historical = checkLegacyHistory(record);
-  const substantive = record.findings.some(f => f.severity === "substantive");
+  const substantive = record.findings.some(f => f.severity === "substantive" && !historical.has(f.id));
   // A substantive finding the reviewer pre-cleared under a condition, and the author fixed
   // under it, needs no turn; any other substantive finding still does.
   const unconditional = record.findings.some(f => f.severity === "substantive" && !historical.has(f.id) && !(f.condition && f.disposition === "fixed" && f.conditionMet));

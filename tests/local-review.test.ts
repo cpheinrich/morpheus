@@ -112,6 +112,19 @@ describe("independent review lifecycle", () => {
     r.findings.push({ id: "NEW-1", severity: "substantive", description: "New missing boundary guard", paths: ["code.ts"], disposition: "fixed", response: "Author fixed the newly raised issue." });
     expect(check(save(r))[0]?.message).toContain("follow-up");
   });
+  it("requires a scope reason after recovery clearance while permitting incomplete recovery continuation", () => {
+    const r = legacyRecord();
+    r.followUp = {
+      reviewerSession: r.reviewerSession, commit: r.covered, outcome: "cleared", elapsedMinutes: 1,
+      timing: r.timing, summary: "Verified the next review turn on the integrated change.",
+    };
+    expect(check(save(r))[0]?.message).toContain("explicit scope reason");
+    r.followUp.scopeReason = "Reopened the cleared recovery for a late correction.";
+    expect(check(save(r))).toEqual([]);
+    delete r.followUp.scopeReason;
+    r.initialOutcome = "incomplete";
+    expect(check(save(r))).toEqual([]);
+  });
   it("still requires independent measured review and resolution of historical substantive findings", () => {
     const noTiming = legacyRecord(); delete noTiming.timing;
     expect(check(save(noTiming))[0]?.message).toContain("measured timing");
