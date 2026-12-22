@@ -32,7 +32,15 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
         }
       });
     ` });
-    await page.getByRole("heading", { name: "Test page" }).click();
+    await expect(page.getByText(/Right-click the page to add a comment/)).toBeVisible();
+    if (process.env.QA_EVIDENCE_DIR) {
+      await mkdir(process.env.QA_EVIDENCE_DIR, { recursive: true });
+      await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `active-${viewport.width}-${testInfo.project.name}.png`) });
+    }
+    const heading = page.getByRole("heading", { name: "Test page" });
+    await heading.click();
+    await expect(page.getByRole("textbox", { name: "Comment" })).toBeDisabled();
+    await heading.click({ button: "right" });
     await page.getByRole("textbox", { name: "Comment" }).fill("Synthetic short-screen review");
     await page.getByLabel("Notes").fill("  Prioritize the mobile layout.  ");
     await page.getByLabel("Build and deploy").check();
@@ -120,7 +128,7 @@ test("freezes redacted JPEG pixels at each pin and retries the exact batch acros
     window.scrollTo(0, 300);
     window.dispatchEvent(new ErrorEvent("error", { message: "PRIVATE-ERROR" }));
     const rect = element.getBoundingClientRect();
-    element.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, cancelable: true, detail: 1, clientX: rect.left + 40, clientY: rect.top + 20 }));
+    element.dispatchEvent(new MouseEvent("contextmenu", { button: 2, bubbles: true, composed: true, cancelable: true, detail: 1, clientX: rect.left + 40, clientY: rect.top + 20 }));
     const composer = root.querySelector<HTMLTextAreaElement>('[aria-label="Comment"]')!;
     composer.value = "First synthetic pin";
     composer.dispatchEvent(new Event("input"));
@@ -137,7 +145,7 @@ test("freezes redacted JPEG pixels at each pin and retries the exact batch acros
     window.scrollTo(0, 1000);
     (element as HTMLElement).focus({ preventScroll: true });
   });
-  await page.keyboard.press("Enter");
+  await second.click({ button: "right" });
   await page.getByRole("textbox", { name: "Comment" }).fill("Second synthetic pin");
   await expect(page.getByText("Screenshot attached", { exact: true })).toHaveCount(2);
   await expect(page.locator("[data-qa-capture-frame]")).toHaveCount(0);
@@ -148,7 +156,7 @@ test("freezes redacted JPEG pixels at each pin and retries the exact batch acros
   const placed = await drafts();
   expect(assetRequests).toBe(1);
   expect(placed.map(pin => pin.scrollY)).toEqual([300, 1000]);
-  expect(placed.map(pin => pin.evidence?.input)).toEqual(["left-click", "keyboard"]);
+  expect(placed.map(pin => pin.evidence?.input)).toEqual(["right-click", "right-click"]);
   expect(placed[0]?.evidence?.elements?.[0]).toMatchObject({ tag: "p", role: "button", pressed: "false", position: "absolute", width: 170, height: 42 });
   expect(placed[0]?.evidence?.errorsSinceMount).toBe(1);
   expect(placed[0]?.evidence?.theme).toBe("light");
@@ -218,10 +226,11 @@ test("makes a pin's capture failure visible and still sends the feedback", async
     document.querySelector("#over-budget")!.innerHTML = "<span></span>".repeat(2600);
   });
   await mountEvidence(page, bundle);
-  await page.getByRole("button", { name: "Comment on this page" }).click();
+  await page.getByRole("heading", { name: "Fixture" }).click({ button: "right" });
+  await page.getByLabel("Applies to").selectOption("page");
   await expect(page.getByText("Screenshot unavailable: page exceeds capture limits", { exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Comment" }).fill("Feedback without a screenshot");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Saved 1 comment.");
-  expect(posted[0]?.comments[0]).toMatchObject({ text: "Feedback without a screenshot", scope: "page", evidence: { input: "page", status: { kind: "unavailable", reason: "snapshot-limit" } } });
+  expect(posted[0]?.comments[0]).toMatchObject({ text: "Feedback without a screenshot", scope: "page", evidence: { input: "right-click", status: { kind: "unavailable", reason: "snapshot-limit" } } });
 });

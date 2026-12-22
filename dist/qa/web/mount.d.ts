@@ -15,5 +15,5 @@ export interface WebQaMountOptions {
     submit: (batch: WebQaBatch) => Promise<WebQaReceipt>;
     onClose: () => void;
 }
-/** Mount the QA panel in Pin mode. Returns a function that removes every trace of it from the page. */
+/** Mount the QA panel and return its cleanup callback. */
 export declare function mountWebQa(options: WebQaMountOptions): () => void;

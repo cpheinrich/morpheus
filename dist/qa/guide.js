@@ -98,7 +98,7 @@ its text, Shift+Enter is a newline, ⌘Enter sends the batch, Esc Esc deletes th
 
 On the web overlay the site sits on the left, as usual, and a full-height comment column on the
 right takes the site's own colours, font and light or dark mode. Right-click any element
-(Shift+right-click keeps the browser's own menu), or turn on Comment and click, to pin a comment;
+(Shift+right-click keeps the browser's own menu), to pin a comment;
 the column lists every pin. Enter saves, Shift+Enter is a newline, Esc Esc deletes the focused pin,
 ⌘Enter sends. Applies to selects Element, Current view or Whole page feedback. Markers hide outside
 their original view/target while comments stay accessible in the sidebar. The tab retains unsent
