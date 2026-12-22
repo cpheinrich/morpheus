@@ -20,7 +20,7 @@ import { QA_NOTES_MAX_CHARS } from "../notes.js";
  * Theme. The column takes the site's own computed background, text colour and font, and switches
  * with it (light, dark, or a theme toggle), so it reads as part of whichever product it sits on.
  *
- * Pins. Right-click (or Comment mode + click) pins a comment on the element under the pointer; the
+ * Pins. Right-click pins a comment on the element under the pointer; the
  * anchor records a CSS path that resolved to exactly that element, the point within it, the page
  * point and viewport. Each click synchronously freezes compact allowlisted semantic HTML and UI
  * state. Send reuses that evidence. Markers only appear in their original route/view and on an
@@ -540,20 +540,18 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     ".keys{font-size:11px;color:var(--qa-muted)}" +
     "button{font:inherit;color:var(--qa-fg);background:transparent;border:1px solid var(--qa-rule);border-radius:6px;padding:6px 10px;cursor:pointer}" +
     "button:hover:not(:disabled){border-color:var(--qa-fg)}button:disabled{opacity:.45;cursor:default}" +
-    "button.on{background:var(--qa-fg);color:var(--qa-bg);border-color:var(--qa-fg)}" +
     "button.primary{background:var(--qa-fg);color:var(--qa-bg);border-color:var(--qa-fg);font-weight:600;padding:8px 12px}" +
     "li button.x{border:0;padding:0 4px;line-height:20px;color:var(--qa-muted)}" +
     ".pin{position:fixed;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:12px;background:#e4572e;color:#fff;border:2px solid #fff;" +
     "font:700 11px/20px system-ui,-apple-system,sans-serif;text-align:center;pointer-events:auto;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.4)}" +
     ".pin.focused{outline:2px solid #e4572e;outline-offset:2px}" +
-    ".hl{position:fixed;border:2px solid #e4572e;background:rgba(228,87,46,.08);pointer-events:none;display:none;border-radius:2px}" +
     ".clip{position:fixed;top:0;left:0;bottom:0;overflow:hidden;pointer-events:none}" +
     ".away{font-size:12px;padding:8px;border:1px solid #e4572e;border-radius:6px}.away button{margin-top:6px}[hidden]{display:none}" +
     "</style>" +
-    "<div class=clip><div class=hl></div><div class=pins></div></div>" +
+    "<div class=clip><div class=pins></div></div>" +
     "<aside class=col>" +
-    "<header><div class=title><strong></strong></div><div class=title><button class=mode type=button title='Click to pin instead of using the site'>Comment</button><span style='flex:1'></span><button class=layout type=button></button></div>" +
-    "<div class=hint>Right-click anything in the page to pin a comment, or turn on Comment and click.</div>" +
+    "<header><div class=title><strong></strong><button class=layout type=button></button></div>" +
+    "<div class=hint>Right-click the page to add a comment. Shift+right-click opens the browser menu.</div>" +
     "<div class=away hidden>The page left this site (a sign-in redirect?) and cannot be shown beside the column. <button class=go type=button>Continue full page</button></div></header>" +
     "<label class=batch-notes>Notes<textarea class=notes maxlength=${QA_NOTES_MAX_CHARS} placeholder='Guidance for this batch…'></textarea></label>" +
     "<h2>Comments</h2><ol></ol>" +
@@ -566,7 +564,7 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     "</aside>";
   root.querySelector(".title strong").textContent = "QA comments · " + String(PROJECT);
   var col = root.querySelector(".col"), listEl = root.querySelector("ol"), pinsLayer = root.querySelector(".pins"), clip = root.querySelector(".clip");
-  var hl = root.querySelector(".hl"), modeBtn = root.querySelector(".mode"), sendBtn = root.querySelector(".primary");
+  var sendBtn = root.querySelector(".primary");
   var textEl = root.querySelector(".comment"), notesEl = root.querySelector(".notes"), statusEl = root.querySelector(".status");
   var scopeEl = root.querySelector(".scope");
   var placementStatusEl = root.querySelector(".placement-status");
@@ -586,7 +584,7 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
   layoutBtn.addEventListener("click", function () { setLayout(shell, site ? site.win.location.href : lastSiteUrl); });
   root.querySelector(".go").addEventListener("click", function () { setLayout(true, lastSiteUrl); });
 
-  var pins = [], nextN = 1, focusedId = null, commenting = false, sending = false, escArmedAt = 0;
+  var pins = [], nextN = 1, focusedId = null, sending = false, escArmedAt = 0;
   var site = null; // { win, doc, offsetX, offsetY }
   var storeKey = "morpheus-qa:v2:" + PROJECT;
   var restored = false;
@@ -778,7 +776,7 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
   function clearComposer() {
     focusedId = null; textEl.value = ""; textEl.disabled = true;
     scopeEl.value = "element"; scopeEl.disabled = true;
-    hl.style.display = "none"; escArmedAt = 0;
+    escArmedAt = 0;
   }
   function saveFocused(quiet) {
     var p = focused(); if (!p) return;
@@ -814,11 +812,6 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     else setStatus("HTML saved; placement image failed: " + context.image.error, "err");
   }
   scopeEl.addEventListener("change", function () { var p = focused(); if (p && p.webContext) { p.webContext.scope = scopeEl.value; renderPins(); persist(); } });
-  function setMode(on) {
-    commenting = on; modeBtn.classList.toggle("on", on);
-    if (site) site.doc.documentElement.style.cursor = on ? "crosshair" : "";
-    if (!on) hl.style.display = "none";
-  }
 
   textEl.addEventListener("input", function () { var p = focused(); if (p) { p.text = textEl.value; renderList(); persist(); } });
   notesEl.addEventListener("input", persist);
@@ -832,7 +825,6 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     var now = Date.now();
     if (escArmedAt && now - escArmedAt < 1000 && focused()) { deleteFocused(); escArmedAt = 0; return; }
     escArmedAt = now;
-    if (commenting) setMode(false);
     if (focused()) { saveFocused(true); textEl.blur(); setStatus("Press Esc again to delete pin " + focused().n); }
   }
   function onKey(e) {
@@ -844,10 +836,8 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     // The second Esc of "Esc Esc deletes" lands here once the first has left the comment box. Only
     // the box arms it, so Esc used by the site itself (closing its own dialogs) never deletes a pin.
     if (escArmedAt && Date.now() - escArmedAt < 1000 && focused()) { e.preventDefault(); deleteFocused(); escArmedAt = 0; return; }
-    if (commenting) setMode(false);
   }
   document.addEventListener("keydown", onKey, true);
-  modeBtn.addEventListener("click", function () { setMode(!commenting); });
   sendBtn.addEventListener("click", function () { saveFocused(true); send(); });
 
   // ---- the site: listeners, theme and layout, re-attached whenever its document changes ----------
@@ -886,27 +876,13 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     var doc = win.document;
     site = { win: win, doc: doc, offsetX: 0, offsetY: 0 };
     doc.addEventListener("contextmenu", function (e) {
-      if (ours(e.target) || e.shiftKey) return; // Shift+right-click keeps the browser's own menu.
+      if (e.button !== 2 || ours(e.target) || e.shiftKey) return;
       e.preventDefault(); e.stopPropagation();
       var el = targetAt(e.clientX, e.clientY); if (isElement(el)) addPin(el, e.clientX, e.clientY);
-    }, true);
-    doc.addEventListener("click", function (e) {
-      if (!commenting || ours(e.target)) return;
-      e.preventDefault(); e.stopPropagation();
-      var el = targetAt(e.clientX, e.clientY); if (isElement(el)) addPin(el, e.clientX, e.clientY);
-    }, true);
-    doc.addEventListener("mousemove", function (e) {
-      if (!commenting) return;
-      var el = targetAt(e.clientX, e.clientY);
-      var r = isElement(el) ? el.getBoundingClientRect() : null;
-      // Nothing under the pointer holds the point: the pin will be drawn at the point, so outline nothing.
-      if (!r || !contains(r, e.clientX, e.clientY)) { hl.style.display = "none"; return; }
-      hl.style.display = "block"; hl.style.left = (r.left + site.offsetX) + "px"; hl.style.top = (r.top + site.offsetY) + "px"; hl.style.width = r.width + "px"; hl.style.height = r.height + "px";
     }, true);
     if (shell) doc.addEventListener("keydown", onKey, true);
     win.addEventListener("scroll", follow, true); win.addEventListener("resize", follow);
     try { new win.MutationObserver(function () { follow(); }).observe(doc.documentElement, { subtree: true, childList: true, attributes: true }); } catch (e) { /* detached */ }
-    setMode(commenting);
     restore(); importLegacy(); layout(); applyTheme(); render();
     if (shell) syncAddress(win);
   }

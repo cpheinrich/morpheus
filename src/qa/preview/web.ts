@@ -368,7 +368,7 @@ function report(ctx: WebContext, state: WebPreviewState, options: Pick<WebPrevie
   ctx.log(`\nQA overlay: ${url}`);
   ctx.log("Open the overlay, not the dev server, in the agent's browser:");
   ctx.log(`  Claude:  the Browser pane (preview_start with this url)\n  Codex:   the in-app browser panel\n  Grok, or any agent without a browser panel:  open ${url}`);
-  ctx.log("The site works as usual, with a comment column on the right. Right-click anything (or turn on Comment and click) to pin a comment; Enter saves it, ⌘Enter sends the batch.");
+  ctx.log("The site works as usual, with a comment column on the right. Right-click anything to pin a comment; Enter saves it, ⌘Enter sends the batch.");
   ctx.log(`Inbox: morpheus qa comments pending --root ${ctx.root}\nInstructions: morpheus qa guide`);
   // A Send queues a batch; only a configured host responder can wake independently of this chat.
   ctx.log("Agent: arrange a separate responder where your host supports one; it should claim and drain the queue. Otherwise check pending batches between turns. Send alone does not wake this chat without a configured route.");

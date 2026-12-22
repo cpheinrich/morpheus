@@ -8,8 +8,7 @@
  *
  * It shares the localhost overlay's look and keys (pin colour, column, site-derived theme; Enter
  * saves, Shift+Enter newline, Esc Esc deletes, ⌘/Ctrl+Enter sends) but records far less: see
- * `schema.ts`. Pin mode intercepts page clicks to place pins; Browse mode and an unmounted panel
- * leave the site's own clicks, menus and keys alone.
+ * `schema.ts`. Leave the site’s ordinary clicks and keys alone. Only a right-click initiates a pin.
  */
 import { canPin, freeze, loadSession, outcomeMessage, pinAt, markerPoint, reopenPending, saveSession, sessionKey, settle, skipBuild, } from "./drafts.js";
 import { captureViewport, evidenceMetadata } from "./evidence.js";
@@ -23,7 +22,6 @@ const CSS = `:host{all:initial}*{box-sizing:border-box}
 background:var(--qa-bg);color:var(--qa-fg);border-left:1px solid var(--qa-rule);font:13px/1.45 var(--qa-font);color-scheme:var(--qa-scheme);box-shadow:-2px 0 12px rgba(0,0,0,.12)}
 header{padding:12px 16px;border-bottom:1px solid var(--qa-rule);display:flex;flex-direction:column;gap:8px}
 .row{display:flex;align-items:center;gap:8px}.row strong{flex:1;font-weight:600;font-size:14px}
-.modes{display:inline-flex;border:1px solid var(--qa-rule);border-radius:6px;overflow:hidden}.modes button{border:0;border-radius:0}
 .hint,.keys,.count{color:var(--qa-muted);font-size:12px;margin:0}
 ol{list-style:none;margin:0;padding:8px 12px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:8px}
 li{display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid var(--qa-rule);border-radius:8px;background:var(--qa-panel)}
@@ -40,7 +38,7 @@ label{display:flex;align-items:center;gap:6px}
 .batch-notes{display:grid;gap:5px;padding:12px 16px 0;font-weight:600}.batch-notes textarea{min-height:58px;font-weight:400}
 .status{min-height:1.3em;font-size:12px;color:var(--qa-muted);margin:0}.status.ok{color:var(--qa-ok)}.status.err{color:#d93025}
 button{font:inherit;color:var(--qa-fg);background:transparent;border:1px solid var(--qa-rule);border-radius:6px;padding:6px 10px;cursor:pointer}
-button:disabled{opacity:.45;cursor:default}button[aria-pressed=true]{background:var(--qa-fg);color:var(--qa-bg)}
+button:disabled{opacity:.45;cursor:default}
 button.primary{background:var(--qa-fg);color:var(--qa-bg);border-color:var(--qa-fg);font-weight:600;padding:8px 12px}
 button.x{border:0;padding:0 4px;line-height:20px;color:var(--qa-muted)}
 :focus-visible{outline:2px solid ${QA_PIN_COLOR};outline-offset:2px}
@@ -50,8 +48,6 @@ font:700 11px/20px system-ui,-apple-system,sans-serif;text-align:center;box-shad
 [hidden]{display:none!important}
 @media (max-width:999px){.panel{top:auto;left:0;width:auto;max-height:55vh;border-left:0;border-top:1px solid var(--qa-rule);box-shadow:0 -2px 12px rgba(0,0,0,.12)}ol{max-height:18vh}}`;
 const SCOPES = [["element", "Element"], ["view", "Current view"], ["page", "Whole page"]];
-// Events Pin mode keeps from the site: the press, its click, and the context menu.
-const PIN_EVENTS = ["pointerdown", "mousedown", "mouseup", "click", "auxclick", "contextmenu"];
 function h(tag, attrs = {}, ...children) {
     const el = document.createElement(tag);
     for (const [name, value] of Object.entries(attrs)) {
@@ -107,31 +103,26 @@ function evidenceLabel(evidence, working) {
     }[evidence.status.reason];
     return `Screenshot unavailable: ${message}`;
 }
-/** Mount the QA panel in Pin mode. Returns a function that removes every trace of it from the page. */
+/** Mount the QA panel and return its cleanup callback. */
 export function mountWebQa(options) {
     const { project, accountKey, canBuild, captureEvidence, submit, onClose } = options;
     const storage = safeStorage();
     const key = sessionKey(project, accountKey, location.origin);
     let session = loadSession(storage, key);
-    let pinMode = true, busy = false, mounted = true, focusedId = null;
+    let busy = false, mounted = true, focusedId = null;
     let deleteArm = null;
     let lastPath = location.pathname, frame = 0;
     const captures = new Map();
     let errorsSinceMount = 0;
     const countError = () => { errorsSinceMount = Math.min(WEB_QA_COUNT_MAX, errorsSinceMount + 1); };
     const pageStyle = document.documentElement.style;
-    const priorCursor = pageStyle.cursor;
     const priorMargin = pageStyle.marginInlineEnd;
     const host = h("morpheus-web-qa");
     host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
     const root = host.attachShadow({ mode: "open" });
     applyStyles(root);
     // ---- static structure -------------------------------------------------------------------------
-    const pinBtn = h("button", { type: "button", "aria-pressed": "true" }, "Pin");
-    const browseBtn = h("button", { type: "button", "aria-pressed": "false" }, "Browse");
     const closeBtn = h("button", { type: "button", class: "x", "aria-label": "Close QA" }, "✕");
-    const hint = h("p", { class: "hint" });
-    const pageBtn = h("button", { type: "button" }, "Comment on this page");
     const list = h("ol", { "aria-label": "Comments" });
     const notesEl = h("textarea", { "aria-label": "Notes", maxlength: String(WEB_QA_LIMITS.notesChars), placeholder: "Guidance for this batch…" });
     const pendingBox = h("div", { class: "pending-box", role: "group", "aria-label": "Unsent batch" });
@@ -145,7 +136,7 @@ export function mountWebQa(options) {
     const statusEl = h("p", { class: "status", role: "status", "aria-live": "polite" });
     const sendBtn = h("button", { type: "button", class: "primary" }, "Send");
     const pinsEl = h("div", { class: "pins" });
-    const panel = h("aside", { class: "panel", "aria-label": `QA comments for ${project}` }, h("header", {}, h("div", { class: "row" }, h("strong", {}, `QA · ${project}`), closeBtn), h("div", { class: "row" }, h("div", { class: "modes", role: "group", "aria-label": "Mode" }, pinBtn, browseBtn), pageBtn), hint), h("label", { class: "batch-notes" }, "Notes", notesEl), list, pendingBox, h("div", { class: "composer" }, h("label", {}, "Applies to", scopeEl), textEl, countEl, h("p", { class: "keys" }, "Enter saves · Shift+Enter newline · Esc Esc deletes · ⌘Enter sends"), buildRow, statusEl, sendBtn));
+    const panel = h("aside", { class: "panel", "aria-label": `QA comments for ${project}` }, h("header", {}, h("div", { class: "row" }, h("strong", {}, `QA · ${project}`), closeBtn), h("p", { class: "hint" }, "Right-click the page to add a comment. Shift+right-click opens the browser menu.")), h("label", { class: "batch-notes" }, "Notes", notesEl), list, pendingBox, h("div", { class: "composer" }, h("label", {}, "Applies to", scopeEl), textEl, countEl, h("p", { class: "keys" }, "Enter saves · Shift+Enter newline · Esc Esc deletes · ⌘Enter sends"), buildRow, statusEl, sendBtn));
     buildRow.hidden = !canBuild;
     root.append(pinsEl, panel);
     // ---- state helpers ----------------------------------------------------------------------------
@@ -176,11 +167,6 @@ export function mountWebQa(options) {
     const sendDisabled = () => busy || captures.size > 0 || (!session.pending && !session.drafts.some(d => d.text.trim()));
     // ---- rendering --------------------------------------------------------------------------------
     function render() {
-        pinBtn.setAttribute("aria-pressed", String(pinMode));
-        browseBtn.setAttribute("aria-pressed", String(!pinMode));
-        hint.textContent = pinMode
-            ? "Click anything on the page to pin a comment. Esc or Browse returns the site to normal."
-            : "The site works normally. Choose Pin to add comments.";
         renderList();
         renderPending();
         notesEl.disabled = !!session.pending;
@@ -212,7 +198,7 @@ export function mountWebQa(options) {
             open.addEventListener("click", () => select(d.id));
             return h("li", { class: d.id === focusedId ? "focused" : "" }, h("span", { class: "num", "aria-hidden": "true" }, String(i + 1)), open, del);
         });
-        list.replaceChildren(...(items.length ? items : [h("li", { class: "none" }, pinMode ? "No comments yet." : "No comments yet. Choose Pin to add one.")]));
+        list.replaceChildren(...(items.length ? items : [h("li", { class: "none" }, "No comments yet.")]));
     }
     function renderPending() {
         const p = session.pending;
@@ -244,7 +230,7 @@ export function mountWebQa(options) {
             const at = markerPoint(d, window, document);
             if (!at)
                 return;
-            const pin = h("button", { type: "button", class: ["pin", pinMode && !pending ? "live" : "", pending ? "pending" : "", d.id === focusedId ? "focused" : ""].join(" "), "aria-label": `Comment ${label}`, tabindex: "-1" }, label);
+            const pin = h("button", { type: "button", class: ["pin", !pending ? "live" : "", pending ? "pending" : "", d.id === focusedId ? "focused" : ""].join(" "), "aria-label": `Comment ${label}`, tabindex: "-1" }, label);
             pin.style.left = `${at.x}px`;
             pin.style.top = `${at.y}px`;
             if (!pending)
@@ -391,7 +377,7 @@ export function mountWebQa(options) {
         render();
         setStatus(outcomeMessage(result.outcome, frozen.batch.comments.length), result.outcome === "saved" || result.outcome === "queued" ? "ok" : "err");
     }
-    // ---- page events: only in Pin mode ------------------------------------------------------------
+    // ---- page events ----------------------------------------------------------------------------
     const ours = (e) => e.composedPath().some(node => node === host || (node instanceof Element && node.hasAttribute("data-qa-chrome")));
     function pinTarget(e) {
         const path = e.composedPath().filter((node) => node instanceof Element);
@@ -402,67 +388,17 @@ export function mountWebQa(options) {
         }
         return path[0];
     }
-    function onPagePointer(e) {
-        if (ours(e))
+    function onContextMenu(e) {
+        if (e.button !== 2 || e.shiftKey || ours(e))
             return;
-        const mouse = e;
-        if (e.type === "contextmenu" && mouse.shiftKey)
-            return; // Shift+right-click keeps the browser menu.
         e.preventDefault();
         e.stopImmediatePropagation();
-        const placing = e.type === "contextmenu" || (e.type === "click" && mouse.button === 0);
-        if (!placing)
-            return;
         const target = pinTarget(e);
         if (target)
-            addPin(target, mouse.clientX, mouse.clientY, mouse.button === 2 ? "right-click" : mouse.detail ? "left-click" : "keyboard");
-    }
-    function onPageKey(e) {
-        if (ours(e))
-            return;
-        if (e.key === "Escape") {
-            e.preventDefault();
-            setMode(false);
-            return;
-        }
-        // Keyboard pinning: Enter on a focused page element pins its centre.
-        if (e.key === "Enter" && e.target !== document.body) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            const target = pinTarget(e);
-            if (!target)
-                return;
-            const r = target.getBoundingClientRect();
-            addPin(target, r.left + r.width / 2, r.top + r.height / 2, "keyboard");
-        }
-    }
-    let listening = false;
-    function setListening(on) {
-        if (on === listening)
-            return;
-        listening = on;
-        for (const type of PIN_EVENTS) {
-            if (on)
-                window.addEventListener(type, onPagePointer, true);
-            else
-                window.removeEventListener(type, onPagePointer, true);
-        }
-        if (on)
-            window.addEventListener("keydown", onPageKey, true);
-        else
-            window.removeEventListener("keydown", onPageKey, true);
-        pageStyle.cursor = on ? "crosshair" : priorCursor;
-    }
-    function setMode(pin) {
-        pinMode = pin;
-        setListening(pin);
-        render();
+            addPin(target, e.clientX, e.clientY, "right-click");
     }
     // ---- panel events -----------------------------------------------------------------------------
-    pinBtn.addEventListener("click", () => setMode(true));
-    browseBtn.addEventListener("click", () => setMode(false));
     closeBtn.addEventListener("click", () => { unmount(); onClose(); });
-    pageBtn.addEventListener("click", () => addPin(document.body, innerWidth / 2, innerHeight / 2, "page"));
     sendBtn.addEventListener("click", () => { void send(); });
     scopeEl.addEventListener("change", () => edit({ scope: scopeEl.value }));
     textEl.addEventListener("input", () => edit({ text: textEl.value }));
@@ -494,14 +430,9 @@ export function mountWebQa(options) {
     panel.addEventListener("keydown", e => {
         if (e.target === textEl)
             return;
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !e.repeat && deleteArmed()) {
             e.preventDefault();
-            if (!e.repeat) {
-                if (deleteArmed())
-                    escape();
-                else
-                    setMode(false);
-            }
+            escape();
         }
         else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
@@ -542,7 +473,7 @@ export function mountWebQa(options) {
         if (!mounted)
             return;
         mounted = false;
-        setListening(false);
+        window.removeEventListener("contextmenu", onContextMenu, true);
         window.clearInterval(timer);
         if (frame)
             cancelAnimationFrame(frame);
@@ -563,10 +494,10 @@ export function mountWebQa(options) {
     }
     layout();
     applyTheme();
-    setMode(true);
+    window.addEventListener("contextmenu", onContextMenu, true);
+    render();
     if (session.pending)
         setStatus(outcomeMessage(session.pending.state === "build-retry" ? "build-retry" : "unconfirmed", session.pending.batch.comments.length), "err");
-    pinBtn.focus();
     return unmount;
 }
 //# sourceMappingURL=mount.js.map

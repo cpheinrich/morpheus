@@ -296,6 +296,9 @@ describe("the injected client", () => {
     const host = w.document.querySelector("morpheus-qa")!;
     const col = host.shadowRoot!.querySelector(".col") as HTMLElement;
     expect(col).toBeTruthy();
+    expect(col.querySelector(".mode")).toBeNull();
+    expect(col.querySelector(".hint")?.textContent).toContain("Right-click");
+    expect(w.document.querySelector("p")!.dispatchEvent(new w.document.defaultView!.MouseEvent("click", { bubbles: true, cancelable: true }))).toBe(true);
     expect(host.shadowRoot!.querySelector("textarea.comment")).toBeTruthy();
     expect(w.document.documentElement.style.getPropertyValue("margin-right")).toBe("340px");
   });
@@ -304,11 +307,11 @@ describe("the injected client", () => {
     const w = (await load(`<body><h1>Title</h1></body>`)) as unknown as typeof globalThis & Window;
     const qa = (w as unknown as { __morpheusQa: { pins: () => unknown[] } }).__morpheusQa;
     const h1 = w.document.querySelector("h1")!;
-    h1.dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    h1.dispatchEvent(new w.MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     // jsdom has no layout, so elementFromPoint finds nothing; place the pin through the same path a hit would.
     if (qa.pins().length === 0) {
       (w.document as unknown as { elementFromPoint: () => Element }).elementFromPoint = () => h1;
-      h1.dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+      h1.dispatchEvent(new w.MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     }
     expect(qa.pins()).toHaveLength(1);
     const box = w.document.querySelector("morpheus-qa")!.shadowRoot!.querySelector<HTMLTextAreaElement>("textarea.comment")!;
@@ -326,7 +329,7 @@ describe("the injected client", () => {
     const qa = (w as unknown as { __morpheusQa: { pins: () => unknown[] } }).__morpheusQa;
     const h1 = w.document.querySelector("h1")!;
     (w.document as unknown as { elementFromPoint: () => Element }).elementFromPoint = () => h1;
-    h1.dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    h1.dispatchEvent(new w.MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     const esc = () => w.document.body.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     esc(); esc(); esc();
     expect(qa.pins()).toHaveLength(1);
