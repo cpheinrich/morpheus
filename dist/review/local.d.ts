@@ -101,6 +101,53 @@ export declare const ReviewRecord: z.ZodObject<{
     initialOutcome: z.ZodOptional<z.ZodLiteral<"incomplete">>;
     summary: z.ZodString;
     contextRead: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    legacyHistory: z.ZodOptional<z.ZodObject<{
+        archive: z.ZodObject<{
+            commit: z.ZodString;
+            path: z.ZodString;
+        }, z.core.$strict>;
+        reason: z.ZodString;
+        turns: z.ZodArray<z.ZodObject<{
+            outcome: z.ZodEnum<{
+                blocked: "blocked";
+                incomplete: "incomplete";
+                cleared: "cleared";
+            }>;
+            reviewerSession: z.ZodNullable<z.ZodString>;
+            elapsedMinutes: z.ZodNullable<z.ZodNumber>;
+            timing: z.ZodNullable<z.ZodObject<{
+                source: z.ZodEnum<{
+                    runner: "runner";
+                    clock: "clock";
+                }>;
+                durationMs: z.ZodNumber;
+                evidence: z.ZodString;
+            }, z.core.$strict>>;
+            evidence: z.ZodString;
+            summary: z.ZodString;
+            humanAuthorization: z.ZodOptional<z.ZodObject<{
+                approvedBy: z.ZodString;
+                approvedAt: z.ZodUnion<readonly [z.ZodISODateTime, z.ZodISODateTime]>;
+                reason: z.ZodString;
+            }, z.core.$strict>>;
+            findings: z.ZodArray<z.ZodObject<{
+                id: z.ZodString;
+                severity: z.ZodEnum<{
+                    minor: "minor";
+                    substantive: "substantive";
+                    incidental: "incidental";
+                }>;
+                description: z.ZodString;
+                paths: z.ZodArray<z.ZodString>;
+            }, z.core.$strict>>;
+        }, z.core.$strict>>;
+        handoff: z.ZodArray<z.ZodString>;
+    }, z.core.$strict>>;
+    humanAuthorization: z.ZodOptional<z.ZodObject<{
+        approvedBy: z.ZodString;
+        approvedAt: z.ZodUnion<readonly [z.ZodISODateTime, z.ZodISODateTime]>;
+        reason: z.ZodString;
+    }, z.core.$strict>>;
     trunkIntegrations: z.ZodOptional<z.ZodArray<z.ZodObject<{
         commit: z.ZodString;
         reason: z.ZodString;
@@ -117,6 +164,7 @@ export declare const ReviewRecord: z.ZodObject<{
     findings: z.ZodArray<z.ZodObject<{
         id: z.ZodString;
         turn: z.ZodOptional<z.ZodNumber>;
+        legacyTurn: z.ZodOptional<z.ZodNumber>;
         severity: z.ZodEnum<{
             minor: "minor";
             substantive: "substantive";

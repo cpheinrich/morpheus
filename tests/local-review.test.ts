@@ -53,6 +53,114 @@ beforeEach(() => {
 afterEach(() => rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
 
 describe("independent review lifecycle", () => {
+  function legacyRecord(count = 1): LocalReviewRecord {
+    const original = { id: "OLD-1", severity: "substantive" as const, description: "Missing authorization guard", paths: ["code.ts"] };
+    const r: LocalReviewRecord = {
+      ...record(), version: 2, elapsedMinutes: 1,
+      timing: { source: "clock", durationMs: 60000, evidence: "Measured fresh independent review from start to finish." },
+      legacyHistory: {
+        archive: { commit: reviewed, path: ".agent/worklog/legacy-history.json" },
+        reason: "The original runner transcript is unavailable; retain its archived incomplete verdict.",
+        turns: Array.from({ length: count }, (_, index) => ({
+          outcome: "incomplete" as const, reviewerSession: null, elapsedMinutes: null, timing: null,
+          evidence: "Archived PR comment retains the verdict and finding; original timing and session were not recorded.",
+          summary: "Review ended before the original finding was verified.",
+          findings: index === 0 ? [original] : [],
+        })),
+        handoff: ["OLD-1"],
+      },
+      findings: [{ ...original, legacyTurn: 1, disposition: "fixed", response: "Fresh reviewer inspected the integrated change and verified the guard." }],
+    };
+    const { archive, ...history } = r.legacyHistory!;
+    writeFileSync(join(root, archive.path), JSON.stringify(history));
+    archive.commit = commit();
+    r.reviewed = r.covered = archive.commit;
+    return r;
+  }
+  it("recovers an incomplete legacy review with unknown provenance and fresh measured whole-change clearance", () => {
+    const r = legacyRecord();
+    const head = save(r);
+    expect(check(head)).toEqual([]);
+    const restored = parseReviewRecord(readFileSync(join(root, path), "utf8"));
+    expect(restored.legacyHistory!.turns[0]).toEqual(r.legacyHistory!.turns[0]);
+    expect(restored.findings[0]?.severity).toBe("substantive");
+  });
+  it.each(["remove", "severity", "turn", "description", "paths", "handoff"] as const)("rejects a legacy migration that changes %s", change => {
+    const r = legacyRecord();
+    if (change === "remove") r.findings = [];
+    if (change === "severity") r.findings[0]!.severity = "minor";
+    if (change === "turn") r.findings[0]!.legacyTurn = 2;
+    if (change === "description") r.findings[0]!.description = "A rewritten historical finding";
+    if (change === "paths") r.findings[0]!.paths = ["other.ts"];
+    if (change === "handoff") r.legacyHistory!.handoff = [];
+    expect(check(save(r))[0]?.message).toContain("legacy");
+  });
+  it("counts historical turns at the automatic limit and requires authorization for the fresh ninth turn", () => {
+    expect(check(save(legacyRecord(7)))).toEqual([]);
+    const ninth = legacyRecord(8);
+    expect(check(save(ninth))[0]?.message).toContain("turn 9");
+    ninth.humanAuthorization = { approvedBy: "maintainer", approvedAt: "2026-12-21T12:00:00Z", reason: "Explicit authorization of the ninth review turn for this fixture." };
+    expect(check(save(ninth))).toEqual([]);
+    ninth.followUp = {
+      reviewerSession: ninth.reviewerSession, commit: ninth.reviewed, outcome: "cleared", elapsedMinutes: 1,
+      timing: ninth.timing, summary: "Checked a late correction after recovery clearance.", scopeReason: "A new correction required another ordinary review turn.",
+    };
+    expect(check(save(ninth))[0]?.message).toContain("turn 10");
+  });
+  it("does not use archival findings to clear newly raised substantive findings", () => {
+    const r = legacyRecord();
+    r.findings.push({ id: "NEW-1", severity: "substantive", description: "New missing boundary guard", paths: ["code.ts"], disposition: "fixed", response: "Author fixed the newly raised issue." });
+    expect(check(save(r))[0]?.message).toContain("follow-up");
+  });
+  it("requires a scope reason after recovery clearance while permitting incomplete recovery continuation", () => {
+    const r = legacyRecord();
+    r.followUp = {
+      reviewerSession: r.reviewerSession, commit: r.covered, outcome: "cleared", elapsedMinutes: 1,
+      timing: r.timing, summary: "Verified the next review turn on the integrated change.",
+    };
+    expect(check(save(r))[0]?.message).toContain("explicit scope reason");
+    r.followUp.scopeReason = "Reopened the cleared recovery for a late correction.";
+    expect(check(save(r))).toEqual([]);
+    delete r.followUp.scopeReason;
+    r.initialOutcome = "incomplete";
+    expect(check(save(r))).toEqual([]);
+  });
+  it("still requires independent measured review and resolution of historical substantive findings", () => {
+    const noTiming = legacyRecord(); delete noTiming.timing;
+    expect(check(save(noTiming))[0]?.message).toContain("measured timing");
+    const self = legacyRecord(); self.reviewerSession = self.authorSession;
+    expect(check(save(self))[0]?.message).toContain("independent");
+    const incomplete = legacyRecord(); incomplete.outcome = "incomplete";
+    expect(check(save(incomplete))[0]?.message).toContain("incomplete");
+    const deferred = legacyRecord(); deferred.findings[0]!.disposition = "deferred"; deferred.findings[0]!.roadmap = TICKET_ID;
+    expect(check(save(deferred))[0]?.message).toContain("cannot be deferred");
+  });
+  it("rejects borrowed historical clearance, invented legacy markers and altered measured timing", () => {
+    const cleared = legacyRecord(); cleared.legacyHistory!.turns[0]!.outcome = "cleared";
+    expect(check(save(cleared))[0]?.message).toContain("archive");
+    const marker = legacyRecord(); delete marker.legacyHistory;
+    expect(check(save(marker))[0]?.message).toContain("legacyTurn requires");
+    const known = legacyRecord(); known.legacyHistory!.turns[0]!.reviewerSession = known.reviewerSession;
+    expect(check(save(known))[0]?.message).toContain("archive");
+    const timing = legacyRecord(); timing.legacyHistory!.turns[0]!.timing = timing.timing!;
+    expect(check(save(timing))[0]?.message).toContain("archive");
+  });
+  it("rejects dropping a historical turn or dropping both copies of a finding after archival", () => {
+    const turns = legacyRecord(8); turns.legacyHistory!.turns.pop();
+    expect(check(save(turns))[0]?.message).toContain("committed archive");
+    const findings = legacyRecord(); findings.findings = []; findings.legacyHistory!.turns[0]!.findings = []; findings.legacyHistory!.handoff = [];
+    expect(check(save(findings))[0]?.message).toContain("committed archive");
+  });
+  it("requires recovery clearance of the integrated head and invalidates later source edits", () => {
+    const r = legacyRecord();
+    writeFileSync(join(root, "code.ts"), "export const answer = 3;");
+    r.covered = commit();
+    expect(check(save(r))[0]?.message).toContain("integrated covered commit");
+    r.reviewed = r.covered;
+    expect(check(save(r))).toEqual([]);
+    writeFileSync(join(root, "code.ts"), "unreviewed code after recovery");
+    expect(check(commit())[0]?.message).toContain("invalidate");
+  });
   it("defaults on and refuses malformed configuration", () => {
     expect(reviewRequired({})).toBe(true);
     expect(reviewRequired({ review: { visualEvidence: {}, required: false } })).toBe(false);
