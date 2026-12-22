@@ -82,14 +82,14 @@ export function previewSelection(config, snapshot) {
     return { error: error.message };
   }
 }
-const DEFAULT_WORKER_MODELS = { codex: "gpt-6.2-sol", claude: "claude-opus-5-5" };
+const DEFAULT_WORKER_MODELS = { codex: "gpt-6.3-astra", claude: "claude-opus-5-5" };
 function explicitModelProvider(model) {
   if (/^(claude-|(?:opus|sonnet|haiku)$)/i.test(model ?? "")) return "claude";
   if (/^(gpt-|codex-|o[1-9](?:-|$))/i.test(model ?? "")) return "codex";
   return undefined;
 }
 function factoryCodexEffort(config, rootKind, model, requestedEffort, override) {
-  if (model === DEFAULT_WORKER_MODELS.codex && override == null) return "high";
+  if (model === DEFAULT_WORKER_MODELS.codex && override == null) return "medium";
   const effort = model === "gpt-6.1-sol" && requestedEffort === "none" ? "low" : requestedEffort;
   return rootKind === "claude" ? codexWorkerEffort(config, effort) : codexRootEffort(effort);
 }

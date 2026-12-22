@@ -563,11 +563,11 @@ const PM_COMMANDS = {
     ship: ({ dir, rest, flags }) => ship(dir, rest, process.cwd(), flags.check),
     "migrate-ids": ({ dir, flags }) => migrateIds(dir, flags.check),
     new: async ({ dir, rest, flags }) => {
-        const { refused } = await guard(process.cwd(), "pm new", GATED["pm new"], flags.offline);
+        const { refused, contained } = await guard(process.cwd(), "pm new", GATED["pm new"], flags.offline);
         if (refused !== null)
             return refused;
         const [kind, ...titleParts] = rest;
-        return create(dir, kind ?? "", titleParts.join(" "), { priority: flags.priority, goal: flags.goal, slug: flags.slug, issue: flags.issue, tags: flags.tags }, process.cwd());
+        return create(dir, kind ?? "", titleParts.join(" "), { priority: flags.priority, goal: flags.goal, slug: flags.slug, issue: flags.issue, tags: flags.tags, offline: flags.offline || contained }, process.cwd());
     },
 };
 async function pmBlock({ dir, rest, flags }) {
@@ -587,6 +587,7 @@ async function pmBlock({ dir, rest, flags }) {
         // visibility from being visible, in a session where nothing else is
         // degraded and while claiming still pushes fine.
         push: !contained,
+        offline: flags.offline || contained,
     });
     // Exactly what it wrote, and only when it wrote. A failed `block`
     // touches nothing, and re-fingerprinting there would silently clear

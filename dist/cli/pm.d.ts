@@ -11,6 +11,7 @@ export declare function create(productDir: string, kind: string, title: string, 
     slug?: string;
     issue?: string;
     tags?: string[];
+    offline?: boolean;
 }, cwd: string): Promise<number>;
 /** Add issue-closure intent to an item that already exists. */
 export declare function linkIssue(productDir: string, id: string, rawIssue: string): Promise<number>;
@@ -95,6 +96,7 @@ export declare function block(productDir: string, root: string, id: string, opts
     owner?: string;
     context?: string;
     push?: boolean;
+    offline?: boolean;
 }): Promise<BlockOutcome>;
 /** Return a blocked item to in-progress. */
 export declare function unblock(productDir: string, id: string): Promise<number>;

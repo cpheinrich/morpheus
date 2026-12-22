@@ -799,3 +799,5 @@ claiming internal group promotion. Missing or other beta states retain the accep
 upload and use the existing bounded processing diagnosis. Successful assignment
 still requires exact group membership readback and unchanged receipt validation;
 a readiness delay never authorizes another upload.
+A distribution GET that receives HTTP 401 can retry once with a fresh token inside the
+original timeout. No group assignment or Beta App Review POST is replayed.

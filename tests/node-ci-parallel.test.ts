@@ -98,7 +98,7 @@ describe("node-ci parallel static checks", () => {
     expect(named("Typecheck").if).toBe("${{ !inputs.parallel-static-checks }}");
     expect(named("Lint").if).toBe("${{ !inputs.parallel-static-checks && inputs.run-lint }}");
     expect(named("Install Morpheus context search runtime").if).toBe(
-      "${{ !inputs.parallel-static-checks && github.repository == 'cpheinrich/morpheus' && runner.os == 'Linux' }}",
+      "${{ !inputs.parallel-static-checks && github.repository_id == '1315563549' && runner.os == 'Linux' }}",
     );
     expect(named("Clean committed build output").if).toBe(
       "${{ !inputs.parallel-static-checks && inputs.verify-build-clean && inputs.build-output-directory != '' }}",
@@ -117,7 +117,7 @@ describe("node-ci parallel static checks", () => {
       LINT_STEP: "pnpm lint",
       BUILD_STEP: 'pnpm run "$BUILD_SCRIPT"',
       RUN_LINT: "${{ inputs.run-lint }}",
-      RUN_CONTEXT_RUNTIME: "${{ github.repository == 'cpheinrich/morpheus' && runner.os == 'Linux' }}",
+      RUN_CONTEXT_RUNTIME: "${{ github.repository_id == '1315563549' && runner.os == 'Linux' }}",
       VERIFY_BUILD_CLEAN: "${{ inputs.verify-build-clean }}",
       BUILD_SCRIPT: "${{ inputs.build-script }}",
       BUILD_OUTPUT_DIRECTORY: "${{ inputs.build-output-directory }}",

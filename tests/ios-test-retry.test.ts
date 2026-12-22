@@ -600,9 +600,9 @@ describe("ios-ci.yml wiring", () => {
 describe("simulator lanes the runner's host declares", () => {
   const pair = (argv: string[], flag: string) => argv.slice(argv.indexOf(flag), argv.indexOf(flag) + 2);
 
-  it("runs attempt 1 with Xcode's parallel testing capped at two workers and retries serially on the erased job simulator", async () => {
+  it.each([2, 4])("runs attempt 1 with Xcode's parallel testing capped at %i workers and retries serially on the erased job simulator", async (lanes) => {
     const h = await harness([{ id: unit, behavior: "pass" }, { id: stale, behavior: "leftover" }], {
-      SIMULATOR_LANES_FROM_HOST: "true", MORPHEUS_IOS_SIMULATOR_LANES: "2", PRE_TEST_SCRIPT: "pre-test.sh",
+      SIMULATOR_LANES_FROM_HOST: "true", MORPHEUS_IOS_SIMULATOR_LANES: String(lanes), PRE_TEST_SCRIPT: "pre-test.sh",
     });
     const { code, stdout } = await h.run();
 
@@ -611,7 +611,7 @@ describe("simulator lanes the runner's host declares", () => {
     expect(rest).toEqual([]);
     expect(pair(first!.argv, "-parallel-testing-enabled")).toEqual(["-parallel-testing-enabled", "YES"]);
     // A cap, not a count: a small selection may use fewer workers.
-    expect(pair(first!.argv, "-maximum-parallel-testing-workers")).toEqual(["-maximum-parallel-testing-workers", "2"]);
+    expect(pair(first!.argv, "-maximum-parallel-testing-workers")).toEqual(["-maximum-parallel-testing-workers", String(lanes)]);
     expect(first!.argv).not.toContain("-parallel-testing-worker-count");
     // One xcodebuild for the whole selection, on the job's own prepared simulator.
     expect(first!.argv).toContain(`platform=iOS Simulator,id=${device}`);
@@ -623,9 +623,9 @@ describe("simulator lanes the runner's host declares", () => {
     expect(retry!.argv).toContain(`platform=iOS Simulator,id=${device}`);
     expect(retry!.deviceWasClean).toBe(true);
     expect(retry!.selected).toEqual([stale]);
-    expect(stdout).toContain("::notice::The runner host declares 2 simulator lane(s): attempt 1 runs with Xcode's parallel testing on, at most 2 workers.");
+    expect(stdout).toContain(`::notice::The runner host declares ${lanes} simulator lane(s): attempt 1 runs with Xcode's parallel testing on, at most ${lanes} workers.`);
     const record = JSON.parse(await h.read("Results/test-attempts.json"));
-    expect(record).toMatchObject({ simulatorLanes: 2, result: "passed", flaky: [{ id: stale, passedOnAttempt: 2 }] });
+    expect(record).toMatchObject({ simulatorLanes: lanes, result: "passed", flaky: [{ id: stale, passedOnAttempt: 2 }] });
     // Attempt 1's preparation and test intervals, in order, on the runner's monotonic clock.
     const { preTest, xcodebuild } = record.attempts[0].timing;
     expect(preTest[0]).toBeLessThanOrEqual(preTest[1]);
@@ -656,7 +656,7 @@ describe("simulator lanes the runner's host declares", () => {
     });
     const { code, stdout } = await h.run();
     expect(code).toBe(1);
-    expect(stdout).toContain(`::error::MORPHEUS_IOS_SIMULATOR_LANES must be 1 or 2, not '${declared}'`);
+    expect(stdout).toContain(`::error::MORPHEUS_IOS_SIMULATOR_LANES must be 1, 2 or 4, not '${declared}'`);
     // Neither the pre-test script nor xcodebuild ran, and no attempt record claims anything.
     await expect(h.read("events")).rejects.toThrow();
     await expect(h.read("Results/test-attempts.json")).rejects.toThrow();

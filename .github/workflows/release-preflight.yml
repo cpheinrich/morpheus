@@ -21,6 +21,10 @@ name: Release Preflight
 on:
   workflow_call:
     inputs:
+      self-hosted-apple:
+        description: Run verification in the same isolated Apple VM pool as the build.
+        type: boolean
+        default: false
       allow-pinned-source:
         description: >-
           Accept a reviewed merged commit that current main contains, not only main's head. Only for
@@ -42,7 +46,7 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.self-hosted-apple && 'xcode-27.2' || 'ubuntu-24.04' }}
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       current-main-attempt: ${{ steps.source.outputs.current-main-attempt }}

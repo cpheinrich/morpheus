@@ -18,6 +18,7 @@ import { ci as ciTemplate, iosNightly, PR_CHECK_CALLER_IF, reviewMetadata } from
  * for the command it feeds.
  */
 
+const MORPHEUS_SOURCE = "${{ github.repository_id == '1315563549' && github.repository || 'cpheinrich/morpheus' }}";
 const DIR = join(import.meta.dirname, "../.github/workflows");
 const CHECKOUT_V7 = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const CACHE_V6 = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
@@ -36,6 +37,21 @@ async function read(name: string): Promise<Workflow> {
 }
 
 describe("every workflow", () => {
+  it.each([
+    ["pm-check.yml", 1],
+    ["heartbeat.yml", 1],
+    ["agent-review.yml", 2],
+    ["ios-ci.yml", 2],
+    ["ios-nightly-build.yml", 1],
+    ["pr-check.yml", 1],
+  ] as const)("keeps %s tooling bound to Morpheus across owner changes", async (file, count) => {
+    const { jobs } = await read(file);
+    const steps = Object.values(jobs ?? {}).flatMap(job => job.steps ?? []) as { with?: { path?: string; repository?: string } }[];
+    const tooling = steps.filter(step => step.with?.path?.startsWith(".morpheus"));
+    expect(tooling.map(step => step.with?.repository)).toEqual(Array(count).fill(MORPHEUS_SOURCE));
+  });
+
+
   it("parses as YAML", async () => {
     const files = (await readdir(DIR)).filter((f) => f.endsWith(".yml"));
     expect(files.length).toBeGreaterThan(0);
@@ -127,6 +143,27 @@ describe("dependabot-maintainer.yml", () => {
   });
 });
 
+describe("apple-clients.yml", () => {
+  it("tests both platforms on the private pool and exposes only the preflight SHA", async () => {
+    const workflow = await read("apple-clients.yml");
+    expect(workflow).toMatchObject({
+      on: { workflow_call: { outputs: { sha: { value: "${{ jobs.preflight.outputs.sha }}" } } } },
+      jobs: {
+        preflight: { uses: "./.github/workflows/release-preflight.yml", with: { "self-hosted-apple": true } },
+        build: {
+          needs: "preflight", "runs-on": "xcode-27.2",
+          if: expect.stringContaining("needs.preflight.outputs.sha == github.sha"),
+          strategy: { matrix: { platform: ["iOS", "tvOS"] } },
+          steps: expect.arrayContaining([
+            expect.objectContaining({ with: { ref: "${{ needs.preflight.outputs.sha || github.sha }}", "persist-credentials": false } }),
+            expect.objectContaining({ name: "Deliver reviewed archive", if: "github.event_name != 'pull_request'" }),
+          ]),
+        },
+      },
+    });
+  });
+});
+
 describe("release-preflight.yml", () => {
   type ReleasePreflight = {
     on?: {
@@ -159,8 +196,9 @@ describe("release-preflight.yml", () => {
 
     expect(call).toBeDefined();
     expect(wf.on).toHaveProperty("workflow_dispatch");
-    // One opt-in and no caller-selected source: the source is always github.sha.
+    // No caller-selected source: the source is always github.sha.
     expect(call?.inputs).toEqual({
+      "self-hosted-apple": expect.objectContaining({ type: "boolean", default: false }),
       "allow-pinned-source": expect.objectContaining({ type: "boolean", default: false }),
     });
     expect((wf.on as { workflow_dispatch?: unknown }).workflow_dispatch ?? null).toBeNull();
@@ -1811,7 +1849,7 @@ console.log(process.env.METADATA);
     expect(versionCheck?.steps?.slice(1, 3)).toMatchObject([
       { uses: CHECKOUT_V7, with: { ref: "${{ needs.preflight.outputs.sha }}", "persist-credentials": false } },
       { uses: CHECKOUT_V7, with: {
-        repository: "cpheinrich/morpheus", ref: "${{ inputs.actions-ref }}", path: ".morpheus-ci", "persist-credentials": false,
+        repository: MORPHEUS_SOURCE, ref: "${{ inputs.actions-ref }}", path: ".morpheus-ci", "persist-credentials": false,
         "sparse-checkout": ".github/actions/ios-app-store-version",
       } },
     ]);
@@ -2651,6 +2689,7 @@ describe("ios-testflight-upload action", () => {
       await mkdir(runner, { recursive: true });
 
       const base = {
+        GITHUB_ACTION_PATH: ACTION_DIR,
         GITHUB_REF: "refs/heads/main",
         GITHUB_WORKSPACE: workspace,
         RUNNER_TEMP: runner,
@@ -2681,6 +2720,9 @@ describe("ios-testflight-upload action", () => {
         }
       };
 
+      expect(await run({ APPLE_PLATFORM: "watchOS" })).toContain("platform must be iOS or tvOS");
+      expect(await run({ BETA_GROUP_POLICY: "internal-only", SUBMIT_FOR_BETA_REVIEW: "true" }))
+        .toContain("cannot request external review");
       expect(await run({ GITHUB_REF: "refs/heads/feature" })).toContain(
         "Refusing to upload a TestFlight build outside main",
       );
@@ -3835,11 +3877,11 @@ describe("local review metadata", () => {
 
   it("keeps the required checker on trusted revisions, independent of its callers' input", async () => {
     const { conventions } = await prCheckJobs();
-    const checkout = conventions.steps.find(step => step.with?.repository === "cpheinrich/morpheus");
+    const checkout = conventions.steps.find(step => step.with?.repository === MORPHEUS_SOURCE);
     expect(checkout?.with?.path).toBe(".morpheus");
     expect(conventions.steps.find(step => step.with?.["fetch-depth"] === 0)?.with?.path).toBe("pr-source");
     expect(stepNamed(conventions, "Check PR conventions")["working-directory"]).toBe("pr-source");
-    expect(checkout?.with?.ref).toBe("${{ github.repository == 'cpheinrich/morpheus' && github.event.pull_request.base.sha || 'refs/heads/main' }}");
+    expect(checkout?.with?.ref).toBe("${{ github.repository_id == '1315563549' && github.event.pull_request.base.sha || 'refs/heads/main' }}");
     for (const name of ["ci.yml", "review-metadata.yml"]) {
       const { jobs } = await read(name) as { jobs: Record<string, { uses?: string; with?: Record<string, unknown> }> };
       expect(jobs.pr?.uses).toBe("cpheinrich/morpheus/.github/workflows/pr-check.yml@main");
@@ -4409,7 +4451,7 @@ describe("shared workflows do not float under a consumer's pin", () => {
     expect(checkout).toBeGreaterThanOrEqual(0);
     expect(steps[checkout]).toMatchObject({
       uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-      with: { repository: "cpheinrich/morpheus", ref: "${{ inputs.actions-ref }}", path: ".morpheus-ci", "persist-credentials": false },
+      with: { repository: MORPHEUS_SOURCE, ref: "${{ inputs.actions-ref }}", path: ".morpheus-ci", "persist-credentials": false },
     });
     expect(String(steps[checkout]?.with?.["sparse-checkout"])).toContain(".github/actions");
     expect(String(steps[checkout]?.with?.["sparse-checkout"])).toContain("scripts");

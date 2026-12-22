@@ -655,6 +655,14 @@ Instructions get ignored eventually. A failing check does not.
 6. Comments sync to the PR; the agent ingests them and iterates.
 7. Approval merges and deploys.
 
+The optional [Work Station](docs/runbooks/pm-workflow.md#work-station) connects
+roadmap creation, claims and blockers to a project-owned live thread. Git remains
+authoritative for the ticket, branch ownership and durable worklog.
+The [Work Station source kit](work-station/README.md) distributes the HQ page,
+human and agent routes, Firestore store and paired listener together. Each HQ
+supplies verified identity, membership, origins, storage and local enrollment.
+Human decisions record outcomes. They never grant access or execute requests.
+
 An opt-in [gstack pilot](docs/runbooks/gstack-lifecycle.md) maps planning, review preparation,
 verification and release observation to gstack playbooks. The first opted-in lookup installs a
 pinned release in a Morpheus-owned cache. The adapter returns the skill path and runtime settings
@@ -1894,6 +1902,12 @@ shape, whether it lands in a markdown file or a database row.**
 ## 9. Testing and QA
 
 Tests are first-class. Agents update tests in the same PR as the code, enforced by CI (§7.2).
+
+Shared PM, PR, agent review, heartbeat and iOS tooling checkouts recognize Morpheus by
+GitHub repository ID `1315563549`. Only that repository follows its current owner via
+`github.repository`. Other callers continue to fetch the released tool from `cpheinrich/morpheus`.
+The PR checker still uses the event base commit for Morpheus and protected main for consumers.
+Static workflow references must migrate separately before changing repository visibility.
 
 Morpheus's own PR CI selects expensive jobs from a verified cumulative diff;
 unknown inputs/comparisons and all main pushes run everything. PM and applicable
@@ -3731,6 +3745,9 @@ can feed. The hourly host-update tick no longer fetches its own code; a reinstal
 and its LaunchAgent installer keeps the previous service for rollback and never replaces a
 running tick. The external `agent-host-setup` repository stays separate; its reviewed ci-vm
 build/verify/activate/prune scripts are called by path from the private manifest.
+On shared Macs, that dispatcher owns the optional local five-minute load threshold for
+starting a second VM. Existing jobs finish normally. Agent instructions require an
+independent recovery path before a host reboot and verification from another machine afterward.
 
 The optional host package's `reporting/` directory adds strictly read-only observation and
 one-shot outbound HTTPS reporting. It reads desktop and explicitly registered unattended state
@@ -3864,8 +3881,9 @@ should revisit the architecture when the compressed index becomes materially lar
 Every section of an HQ page is addressable and shareable without any page opting in.
 `morpheus-kit/section-links/react` is mounted once in the HQ layout. It gives each `h2`–`h4` that
 lacks an `id` GitHub's slug of its text, the same address the heading has in the repository's
-Markdown, and leaves authored ids alone. Hovering a heading or its left gutter shows a link icon.
-Clicking it copies `page#section` and replaces the address-bar URL without adding a history entry.
+Markdown, and leaves authored ids alone. Hovering a heading or its left gutter, tapping the
+heading, or tabbing to its link shows a link icon. A separate link per visible heading keeps
+the action available before a pointer moves. Activating the link copies `page#section` and replaces the address-bar URL without adding a history entry.
 The behaviour is a property of the layout rather than of each page: a component every page had
 to use would cover only the pages someone remembered to change. The icon floats beside the
 heading instead of being injected into it, because React owns heading children and an injected node
@@ -4177,11 +4195,11 @@ two generic runner profiles:
 
 - **Serial** — unset or `1`: Xcode's parallel testing off. Swift Testing then runs one test at a
   time as well. The default for any host that has not been qualified for more.
-- **Parallel-capable** — `2`: Xcode's own parallel testing capped at two workers
-  (`-parallel-testing-enabled YES -maximum-parallel-testing-workers 2`). Xcode clones the job's
+- **Parallel-capable** — `2` or `4`: Xcode parallel testing capped at the declared number of workers
+  (`-parallel-testing-enabled YES -maximum-parallel-testing-workers N`, where N is the declaration). Xcode clones the job's
   prepared simulator for its workers, decides how to spread the selection (a small or unit-only
   selection may use one worker), and Swift Testing and XCTest parallelize inside each worker as they
-  would locally. Two is a cap the host was sized for, not a count Xcode must reach.
+  would locally. The host must qualify its guests at the selected cap.
 
 Any other value fails before the pre-test script or a test runs. The build is not affected: the
 `build-for-testing` step always uses every CPU the runner has; only test execution follows the
@@ -4550,6 +4568,16 @@ websites are optional. Morpheus no longer publishes these screenshots into a sta
 `nightly-ios-visual-qa` draft PR: that gallery never merged, lived permanently in each app's
 open-PR list, and was retired on 2026-09-28 (MO-26-09-28-18.35.26). Apps keep a contract test so
 a caller of the removed publisher does not return.
+
+`apple-clients.yml` runs iOS and tvOS launch tests and unsigned archives on isolated
+`xcode-27.2` guests. Callers provide a CI executable accepting platform and operation
+(`test` or `archive`) and an output root with per-platform `screens/` and zip files.
+Reviewed main runs select the same pool for release preflight. Only that gate supplies the
+SHA for the caller's signing job. The upload action defaults to iOS. Set `platform: tvOS`
+and supply a tvOS distribution profile for Apple TV. The destination, device metadata checks,
+build numbering, upload and processing lookup follow that platform. The optional
+`internal-only` group policy rejects external groups before upload and limits the export
+to internal testing.
 
 `ios-testflight-upload` uses a composite action because of the same constraint that shapes
 `ios-nightly-build`: a cross-repository reusable workflow receives none

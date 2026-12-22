@@ -45,6 +45,22 @@ def apple_token():
 
 
 def apple_request(path, body=None, *, timeout=REQUEST_TIMEOUT_SECONDS):
+    deadline = time.monotonic() + timeout
+    try:
+        return _send(path, body, timeout)
+    except urllib.error.HTTPError as error:
+        if body is not None or error.code != 401 or deadline - time.monotonic() <= 1:
+            raise
+        # Issue a new token in a later second without extending this read's budget.
+        time.sleep(1)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise
+        error.close()
+    return _send(path, None, remaining)
+
+
+def _send(path, body, timeout):
     request = urllib.request.Request(
         APPLE + path, data=json.dumps(body).encode() if body is not None else None,
         headers={"Authorization": "Bearer " + apple_token(), "Content-Type": "application/json"},

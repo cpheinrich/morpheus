@@ -122,7 +122,7 @@ jobs:
         run: &lint pnpm lint
 
       - name: Install Morpheus context search runtime
-        if: ${{ !inputs.parallel-static-checks && github.repository == 'cpheinrich/morpheus' && runner.os == 'Linux' }}
+        if: ${{ !inputs.parallel-static-checks && github.repository_id == '1315563549' && runner.os == 'Linux' }}
         run: &context_runtime |
           sudo apt-get update -q
           sudo apt-get install -y ripgrep
@@ -138,7 +138,7 @@ jobs:
         if: ${{ inputs.parallel-static-checks }}
         env:
           RUN_LINT: ${{ inputs.run-lint }}
-          RUN_CONTEXT_RUNTIME: ${{ github.repository == 'cpheinrich/morpheus' && runner.os == 'Linux' }}
+          RUN_CONTEXT_RUNTIME: ${{ github.repository_id == '1315563549' && runner.os == 'Linux' }}
           VERIFY_BUILD_CLEAN: ${{ inputs.verify-build-clean }}
           BUILD_SCRIPT: ${{ inputs.build-script }}
           BUILD_OUTPUT_DIRECTORY: ${{ inputs.build-output-directory }}
