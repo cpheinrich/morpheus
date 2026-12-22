@@ -1,21 +1,22 @@
 ---
 owner: cpheinrich
-date: 2026-12-14
+date: 2026-12-21
 agents:
   - codex
-previous: .agent/inbox-archive/2026-12-14-2132-cpheinrich.md
+previous: .agent/inbox-archive/2026-12-21-2030-cpheinrich.md
 ---
-# Inbox — 2026-12-14
+# Inbox — 2026-12-21
 
-The issue automation reconciled every open issue, comments, timelines and linked PRs with GitHub.
-[PR #866](https://github.com/cpheinrich/morpheus/pull/866) merged and closed #809: codebase-memory caps project listings
-at 100 rows, so Morpheus could miss an existing index beyond page one. Discovery now paginates;
-bootstrap also reports failed commands and skips redundant device activation. Fifteen focused tests
-and a live fresh-repository/MCP continuity smoke pass. The earlier full suite passed 4,944 tests.
-Independent review cleared the fix with no findings; required CI passed on final head `a9fd8232dd49`.
-The remote branch was deleted. The ledger records 100 of 108 tracked
-issues closed, including the owner's intervening #844 closure after merged PRs #853 and #855.
-Both unanswered items below are preserved; the previous inbox is archived.
+The issue automation reconciled all open issues, comments, timelines and linked PRs. The ledger
+now records 102 of 108 tracked issues closed: #771 shipped in [PR #871](https://github.com/cpheinrich/morpheus/pull/871)
+between runs. Its merge is on current main and its remote branch is deleted.
+
+[PR #884](https://github.com/cpheinrich/morpheus/pull/884) implements truthful recovery of incomplete
+legacy reviews for #628. It retains a committed historical archive, findings and spent review turns,
+and requires fresh measured independent clearance. It merged after independent review and final-head CI; #628 is closed and the remote branch is deleted.
+All186 review-validator tests passed. The local full suite had one context-index timing failure;
+that test passed alone and hosted Node suites passed.
+The previous inbox is archived and both unanswered items below are preserved.
 
 ## ❗ 1. Kairos certificate-chain evidence · `codex`
 
@@ -36,10 +37,8 @@ Both unanswered items below are preserved; the previous inbox is archived.
 
 ## ✅ 3. Remaining work is tracked · `codex`
 
-Source work remains for active Factory cache preservation (#481), legacy review provenance (#628),
-keyboard/touch section links (#771), and shared physical-phone leases across Fleet slots (#808).
-#791 needs a reproducible stale-rollup/REST discrepancy; #707 requires separately authorized live
-host qualification. #451 remains the intentional Manager log. Unrelated PRs and claims were preserved.
-
-Detailed evidence, review state and next actions remain in local/issue-triage/progress.json and progress.md.
-No production settings, credentials, enrollment or schedule were changed.
+Source work remains for active Factory cache preservation (#481) and shared physical-phone leases
+across Fleet slots (#808). #791 needs a reproduced stale-rollup/REST discrepancy. #707 needs separately
+authorized per-host live qualification; #451 remains the intentional Manager log. Unrelated claims
+and PRs were preserved. Operational details remain in local/issue-triage/progress.json and progress.md.
+No production, credential, enrollment or schedule changes were made.
