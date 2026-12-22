@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { isDeepStrictEqual } from "node:util";
 import matter from "@11ty/gray-matter";
 import { z } from "zod";
 import { visibleProse, visibleText } from "../check/pr.js";
@@ -23,17 +24,34 @@ const Timing = z.object({
     evidence: Text,
 }).strict();
 const FindingId = z.string().trim().min(3);
+const HumanAuthorization = z.object({
+    approvedBy: z.string().trim().min(1),
+    approvedAt: isoDatetimeWithOptionalSeconds({ offset: true }),
+    reason: Text,
+}).strict();
+/** Archival evidence only: these turns never supply clearance. Unknown facts stay null. */
+const LegacyTurn = z.object({
+    outcome: z.enum(["cleared", "incomplete", "blocked"]),
+    reviewerSession: ReviewerSession.nullable(),
+    elapsedMinutes: z.number().positive().nullable(),
+    timing: Timing.nullable(),
+    evidence: Text,
+    summary: Text,
+    humanAuthorization: HumanAuthorization.optional(),
+    findings: z.array(z.object({
+        id: FindingId,
+        severity: z.enum(["minor", "substantive", "incidental"]),
+        description: Text,
+        paths: z.array(Path).min(1),
+    }).strict()).max(200),
+}).strict();
 const FollowUp = z.object({
     reviewerSession: ReviewerSession,
     commit: Sha,
     base: Sha.optional(),
     scopeReason: Text.optional(),
     // A separate, explicit human decision is required for every ordinary turn beyond the automatic cap.
-    humanAuthorization: z.object({
-        approvedBy: z.string().trim().min(1),
-        approvedAt: isoDatetimeWithOptionalSeconds({ offset: true }),
-        reason: Text,
-    }).strict().optional(),
+    humanAuthorization: HumanAuthorization.optional(),
     /**
      * Recorded when this turn's reviewer is a different session from the turn before it: why the
      * earlier reviewer did not continue (timed out, crashed, session lost), and the ids of every
@@ -122,6 +140,15 @@ export const ReviewRecord = z.object({
      * records stay valid; a record without it, or with an empty list, is reported, never refused.
      */
     contextRead: z.array(Path).max(50).optional(),
+    /** A chronological prefix retained before the newly measured, whole-change review. */
+    legacyHistory: z.object({
+        archive: z.object({ commit: Sha, path: Path }).strict(),
+        reason: Text,
+        turns: z.array(LegacyTurn).min(1).max(20),
+        handoff: z.array(FindingId).max(200),
+    }).strict().optional(),
+    /** Needed when the new initial review is beyond the cap after counting the legacy prefix. */
+    humanAuthorization: HumanAuthorization.optional(),
     /**
      * Hand-resolved trunk merges after coverage. A merge Git reproduces exactly needs no entry;
      * one an author resolved by hand carries unreviewed edits, so it is accepted only when named.
@@ -147,6 +174,8 @@ export const ReviewRecord = z.object({
          * reads it, to know which findings existed before a fresh reviewer took over.
          */
         turn: z.number().int().min(1).optional(),
+        /** Original 1-based turn in legacyHistory; turn still numbers the measured review sequence. */
+        legacyTurn: z.number().int().min(1).optional(),
         severity: z.enum(["minor", "substantive", "incidental"]),
         description: Text,
         paths: z.array(Path).min(1),
@@ -332,17 +361,18 @@ export function validateReviewRecord(record, opts = {}) {
     const turns = followUpTurns(record);
     checkSessionAndOutcome(record, turns);
     checkFindings(record);
+    const historical = checkLegacyHistory(record);
     const substantive = record.findings.some(f => f.severity === "substantive");
     // A substantive finding the reviewer pre-cleared under a condition, and the author fixed
     // under it, needs no turn; any other substantive finding still does.
-    const unconditional = record.findings.some(f => f.severity === "substantive" && !(f.condition && f.disposition === "fixed" && f.conditionMet));
+    const unconditional = record.findings.some(f => f.severity === "substantive" && !historical.has(f.id) && !(f.condition && f.disposition === "fixed" && f.conditionMet));
     checkTurnTimings(record, turns);
     checkSubstantiveResolved(record, turns, unconditional);
     const budget = REVIEW_BUDGET_MINUTES[record.risk];
     const multiplier = record.extensionReason ? 1.5 : 1;
     if (overrun({ outcome: record.initialOutcome ?? record.outcome, elapsedMinutes: record.elapsedMinutes }, budget * multiplier))
         throw new Error("review exceeded its budget; record incomplete and escalate instead of claiming completion");
-    checkTurnCount(turns);
+    checkTurnCount(turns, (record.legacyHistory?.turns.length ?? 0) + 1, record.humanAuthorization);
     // An incomplete initial turn (timeout, crash, lost session, missing evidence) is followed by
     // another turn without anyone's approval: the same reviewer resumed, or a fresh one. It is not a
     // clearance, so that turn needs no late-correction scope reason. The verdict stays recorded.
@@ -411,8 +441,9 @@ function checkTurnTimings(record, turns) {
         }
     }
 }
-function checkTurnCount(turns) {
-    let ordinal = 1;
+function checkTurnCount(turns, ordinal = 1, authorization) {
+    if (ordinal > MAX_REVIEW_TURNS && !authorization)
+        throw new Error(`review turn ${ordinal} is beyond the ${MAX_REVIEW_TURNS} automatic turns; the recovery review needs explicit humanAuthorization`);
     for (const turn of turns) {
         if (turn.finalization)
             continue;
@@ -421,6 +452,69 @@ function checkTurnCount(turns) {
             throw new Error(`review turn ${ordinal} is beyond the ${MAX_REVIEW_TURNS} automatic turns (the initial review counts); each ordinary turn beyond the cap needs explicit humanAuthorization`);
         }
     }
+}
+/** Retain each original finding, then let the real new initial review verify its disposition. */
+function checkLegacyHistory(record) {
+    const history = record.legacyHistory;
+    const retained = new Set();
+    if (!history) {
+        if (record.findings.some(f => f.legacyTurn))
+            throw new Error("legacyTurn requires legacyHistory");
+        return retained;
+    }
+    if (record.version !== 2)
+        throw new Error("legacy recovery requires a version 2 measured review");
+    if (history.turns.at(-1).outcome === "cleared")
+        throw new Error("legacy recovery requires an unfinished historical review");
+    if (!history.turns.some(t => t.reviewerSession === null || t.elapsedMinutes === null || t.timing === null))
+        throw new Error("known legacy provenance must use the ordinary review sequence");
+    history.turns.forEach((turn, index) => {
+        checkLegacyTurn(record, turn, index);
+        for (const original of turn.findings) {
+            if (retained.has(original.id))
+                throw new Error("record each legacy finding once at its original turn");
+            retained.add(original.id);
+            const current = record.findings.find(f => f.id === original.id);
+            if (!current || current.legacyTurn !== index + 1 || (current.turn ?? 1) !== 1
+                || current.severity !== original.severity || current.description !== original.description
+                || JSON.stringify(current.paths) !== JSON.stringify(original.paths)) {
+                throw new Error(`legacy finding ${original.id} must retain its original turn, severity, description and paths`);
+            }
+        }
+    });
+    const handed = new Set(history.handoff);
+    if (handed.size !== history.handoff.length || handed.size !== retained.size || [...retained].some(id => !handed.has(id)))
+        throw new Error("legacy handoff must include every historical finding exactly once");
+    if (record.findings.some(f => f.legacyTurn && !retained.has(f.id)))
+        throw new Error("legacyTurn must name a retained historical finding");
+    // Historical clearance is never borrowed, and a later author-only fix is not the recovery.
+    if (record.reviewed !== record.covered && !followUpTurns(record).length)
+        throw new Error("legacy recovery requires whole-change clearance of the integrated covered commit");
+    return retained;
+}
+function checkLegacyTurn(record, turn, index) {
+    if (index >= MAX_REVIEW_TURNS && !turn.humanAuthorization)
+        throw new Error("legacy turns beyond the automatic cap require their original humanAuthorization");
+    if (turn.reviewerSession && sameReviewer(turn.reviewerSession, record.reviewerSession))
+        throw new Error("legacy recovery requires a fresh whole-change reviewer");
+    if (turn.timing && (turn.timing.durationMs === 0 || turn.elapsedMinutes !== turn.timing.durationMs / 60000))
+        throw new Error("legacy measured timing must agree with elapsedMinutes");
+    if (turn.elapsedMinutes !== null && overrun({ outcome: turn.outcome, elapsedMinutes: turn.elapsedMinutes }, REVIEW_BUDGET_MINUTES[record.risk] * 1.5))
+        throw new Error("known legacy verdict exceeded the initial-review ceiling including its extension");
+}
+/** Bind the migration to a committed archive the fresh reviewer actually received. */
+function checkLegacyArchive(root, record) {
+    if (!record.legacyHistory)
+        return;
+    const { archive, ...history } = record.legacyHistory;
+    if (!isAncestor(root, archive.commit, record.reviewed))
+        throw new Error("legacy archive must precede the fresh reviewed commit");
+    const mode = git(root, ["ls-tree", archive.commit, "--", archive.path]).split(" ")[0];
+    if (mode !== "100644")
+        throw new Error("legacy archive must be a regular committed JSON file");
+    const saved = JSON.parse(git(root, ["show", `${archive.commit}:${archive.path}`]));
+    if (!isDeepStrictEqual(saved, history))
+        throw new Error("legacy history differs from its committed archive; preserve every turn, verdict and finding");
 }
 /**
  * Normal and high risk require a measured initial pass of at least 30 seconds.
@@ -831,6 +925,7 @@ export function verifyReviewRecord(opts) {
     if (mode !== "100644")
         throw new Error("review worklog must be a regular committed file");
     const record = parseReviewRecord(git(opts.root, ["show", `${opts.head}:${path}`]));
+    checkLegacyArchive(opts.root, record);
     // The whole reviewed change, base to covered. A trunk merge inside it only adds lines, which errs
     // toward keeping the floor; a range that cannot be measured keeps it too.
     const waivers = validateReviewRecord(record, {
