@@ -19,6 +19,7 @@ Usage
   morpheus pm cleanup <ID> [--dry-run|--check] [--release-stale-sessions]
                                             prove a merge, then remove its idle task worktree
   morpheus pm worktrees [prune] [--dry-run]    inventory / prune only missing registrations
+  morpheus pm station                          show local Work Station enrollment and queue depth
   morpheus pm claims
   morpheus pm link-issue <RM-014> <123>
   morpheus pm block <MO-051> --needs "<what would unblock this>" [--owner <handle>]
