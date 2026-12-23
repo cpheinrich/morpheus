@@ -14,3 +14,4 @@ overrides:
   cross-spawn@7.1.0: 7.1.1
   minimatch@11.0.8: 11.0.10
   websocket-driver@0.8.2: 0.8.3
+  hono@4.13.17: 4.13.26
