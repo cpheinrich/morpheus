@@ -2740,6 +2740,12 @@ because a stylesheet built from a half-read token file still renders, which is h
 survives to production; and it **emits a TS module as well as CSS**, because a deleted custom
 property renders as nothing while a deleted key does not compile.
 
+Web consumers can pass `adaptiveColors: true` to `renderCss` from `morpheus-kit/design`.
+Set CSS `color-scheme: light dark` on the token selector and override that scheme for
+a manual preference. Matched color pairs follow the scheme on that selector.
+Unpaired primitives and unsupported browsers retain their original values.
+Default CLI and API output remains stable.
+
 **Swift is opt-in:** `morpheus tokens build --swift packages/shared/generated/ios/BrandPalette.swift`.
 Add `--css ''` for Swift-only generation; otherwise existing CSS defaults and explicit `--ts`
 outputs remain unchanged. Repeat the same options with `--check` in CI: missing or stale output
