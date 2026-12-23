@@ -90,6 +90,7 @@ fingerprint in HQ to revoke it. Run the listener only from a trusted checkout.
 node ops/agents.mjs list
 node ops/agents.mjs enroll /absolute/path/to/authorized/checkout
 node ops/agents.mjs flush
+morpheus pm station
 node ops/agents.mjs watch THREAD_UUID
 ```
 

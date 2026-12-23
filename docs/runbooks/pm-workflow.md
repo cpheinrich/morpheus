@@ -322,6 +322,14 @@ For an existing Next.js HQ, install the [optional kit](../../work-station/README
 and configure its server adapter before pairing. Enrollment shares task titles
 with the entire station. Never include credentials or private personal material.
 
+Run `morpheus pm station` from any linked worktree before changing setup.
+It checks local enrollment and counts ready JSON files without reading messages
+or keys. Pair only your own fingerprint in HQ. Verify agent access in the
+trusted client, then enroll the approved clone, flush and start one watcher
+for the designated thread. Recheck the count if delivery stalls. An empty
+queue alone cannot confirm pairing or live delivery. Confirm a real handoff
+in the same HQ thread before replacing any working listener.
+
 An enrolled checkout emits one local event after each successful `pm new roadmap`,
 actual `pm claim` or recorded `pm block`. Preparing a detached directory does
 not count as a claim. Explicit offline mode skips event emission. A failed

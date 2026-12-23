@@ -1,3 +1,4 @@
+import { stationStatus } from "../pm/work-station.js";
 import { sessionHookInput, startSession } from "./session-start.js";
 import { resolve } from "node:path";
 import {
@@ -591,6 +592,11 @@ const PM_COMMANDS: Record<string, (invocation: Invocation) => Promise<number> | 
     return cleanup(dir, rest[0] ?? "", process.cwd(), flags.dryRun || flags.check, rest.includes("--release-stale-sessions"));
   },
   worktrees: ({ rest, flags }) => worktrees(process.cwd(), rest[0], flags.dryRun || flags.check),
+  station: async ({ rest }) => {
+    if (rest.length) { console.error("Usage: morpheus pm station"); return 1; }
+    console.log(await stationStatus(process.cwd()));
+    return 0;
+  },
   claims: ({ dir }) => claims(dir, process.cwd()),
   tagged: ({ dir, rest, flags }) => tagged(dir, process.cwd(), rest, flags.json),
   "link-issue": async ({ dir, rest, flags }) => {
