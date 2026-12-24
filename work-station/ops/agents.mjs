@@ -228,6 +228,16 @@ async function watch(owner, thread) {
     }
   }
 }
+function requestBrief(args) {
+  const brief = {};
+  for (const key of ["source", "reason", "recommendation", "next", "fallback"]) {
+    if (args.shift() !== "--" + key || !args[0]?.trim() || args[0].trim().length > 600)
+      throw Error("Use --source TEXT --reason TEXT --recommendation TEXT --next TEXT --fallback TEXT followed by the question. Each field needs 1–600 characters.");
+    brief[key] = args.shift().trim();
+  }
+  return brief;
+}
+
 async function post() {
   const contextId = command === "reply" ? args.shift() : undefined;
   const metadata =
@@ -249,6 +259,8 @@ async function post() {
       data: readFileSync(path).toString("base64"),
     };
   }
+  if (["approval", "question", "blocker"].includes(metadata?.category))
+    metadata.brief = requestBrief(args);
   const text = args.join(" ").trim();
   if (!text || (command === "reply" && !contextId))
     throw Error("Missing message or context");

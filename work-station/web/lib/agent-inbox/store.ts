@@ -169,6 +169,40 @@ export async function resolveRequest(
     append(tx, entry);
   });
 }
+// Older enrolled watchers send only a task ID, phase and title. Keep this
+// payload stable on the wire so an interrupted flush can retry on upgrade.
+type Payload = Omit<Entry, "sequence" | "createdAt">;
+function withBlockerContext(row: Payload): Payload {
+  const w = row.work;
+  if (w?.category !== "blocker" || w.brief || !w.task || w.to !== "Either") return row;
+  const prefix = w.task + " blocked · ";
+  if (!row.text.startsWith(prefix) || !row.text.slice(prefix.length).trim()) return row;
+  return {
+    ...row,
+    text: "Who can help unblock “" + row.text.slice(prefix.length) + "”?",
+    work: { ...w, brief: {
+      source: "Roadmap · " + w.task,
+      reason: "The task was marked blocked. The reason stays in the roadmap.",
+      recommendation: "Check the blocker in the roadmap and identify who can help.",
+      next: "The task owner can follow up with the person you name.",
+      fallback: "The task stays blocked until the owner clears it in Git.",
+    } },
+  };
+}
+
+function prepareRequest(payload: Payload, existing?: Entry): Payload {
+  const request = payload.kind === "agent" ? withBlockerContext(payload) : payload;
+  if (existing) {
+    if (!samePayload(existing, payload) && !samePayload(existing, request))
+      throw new InboxError(-32602, "Message ID already used");
+    return existing;
+  }
+  const { work } = request;
+  if (request.kind === "agent" && work && needsInput(work.category) && !work.brief)
+    throw new InboxError(-32602, "Include work.brief with source, reason, recommendation, next and fallback");
+  return request;
+}
+
 export async function post(
   sender: Owner,
   {
@@ -215,13 +249,10 @@ export async function post(
         ? { ...payload, work: { ...payload.work, task: inherited } }
         : payload;
     const existing = (await tx.get(ref)).data() as Entry | undefined;
-    if (existing) {
-      if (!samePayload(existing, normalized))
-        throw new InboxError(-32602, "Message ID already used");
-      return existing;
-    }
+    const request = prepareRequest(normalized, existing);
+    if (existing) return existing;
     const entry: Entry = {
-      ...normalized,
+      ...request,
       sequence: await nextSequence(tx),
       createdAt: new Date().toISOString(),
     };

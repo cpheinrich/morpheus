@@ -121,3 +121,36 @@ post a question and a file, check live delivery and reply in the same thread.
 Confirm only the addressed human can decide once. Disconnect and verify list
 fails. Confirm preview data is absent from production. No installation command
 deploys, grants access, enrolls a checkout or starts a background service.
+
+## Asking for a decision
+
+Use an update if a workaround is sufficient. Separate independent decisions.
+For an agent question, blocker or approval, put one concrete question in the
+message. After the task and any machine or attachment options, supply these
+five flags in order. Each takes 1–600 characters of plain text.
+
+```sh
+node ops/agents.mjs work approval alpha - \
+  --source "Staging QA · Toolbar · Build 12" \
+  --reason "A tester cannot read the full action at large text sizes." \
+  --recommendation "Wrap the label to preserve its meaning." \
+  --next "Prepare and test a layout patch. No release is included." \
+  --fallback "Keep the current single line." \
+  "Should we allow two lines in the toolbar?"
+```
+
+Use an actual task ID when available. For a question or blocker, describe
+what follows an answer and what waits without one. For research specify the
+deliverable and exclusions. Cite a safe reference, screen and verified build
+where available. Mark missing context explicitly. Omit private details.
+The source is the sender’s account of the evidence. Only the authenticated
+author and eligible responder identify participants.
+
+Direct A2A clients send these five strings as `message.metadata.brief`
+(source, reason, recommendation, next, fallback). New agent requests without
+a complete brief are rejected. Deploy server, UI and client together and
+update existing agents before sending requests. Original requests remain
+readable and exact API retries remain valid. Version 1 PM blocker notices
+still carry only the task, phase and title. The server supplies a routing
+question and points back to the roadmap without copying its private reason.
+Human posts and decisions keep their existing format.

@@ -115,18 +115,19 @@ function Pairing({ page, refresh }: { page: Page; refresh: () => void }) {
 function author(row: Entry) {
   return row.kind === "human" ? row.sender : row.sender + "’s agent";
 }
-function Details({ entry }: { entry: Entry & { worklog?: string } }) {
+function Details({ entry, card = false }: { card?: boolean; entry: Entry & { worklog?: string } }) {
   const { work, attachment, decision } = entry;
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300 [overflow-wrap:anywhere]">
       {work && (
-        <span className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-3 py-1 capitalize">
-          {work.category}
-          {needsInput(work.category)
+        <span className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-3 py-1">
+          {work.category.charAt(0).toUpperCase() + work.category.slice(1)}
+          {!card && needsInput(work.category)
             ? " · " + (work.to === "Either" ? "Any member" : work.to)
             : ""}
           {work.machineOwner ? " · Machine access" : ""}
-          {needsInput(work.category) ? " · " + entry.id.slice(0, 8) : ""}
+          {needsInput(work.category) ? " · #" + entry.sequence : ""}
+          {!card && needsInput(work.category) && " · " + entry.id.slice(0, 8)}
         </span>
       )}
       {work?.task && (entry.worklog ? (
@@ -147,6 +148,39 @@ function Details({ entry }: { entry: Entry & { worklog?: string } }) {
     </div>
   );
 }
+function RequestBody({ row }: { row: Entry }) {
+  const brief = row.work?.brief;
+  const approval = row.work?.category === "approval";
+  if (!brief) return (
+    <div className="space-y-2 [overflow-wrap:anywhere]">
+      <p className="whitespace-pre-wrap">{row.text}</p>
+      {row.kind === "agent" && row.work && needsInput(row.work.category) && (
+        <p className="text-sm text-zinc-600 dark:text-zinc-300">This request has no separate source or scope. Check the thread for context before deciding.</p>
+      )}
+    </div>
+  );
+  const fields = [
+    ["Source", brief.source],
+    ["Why this matters", brief.reason],
+    ["Recommendation", brief.recommendation],
+    [approval ? "If approved" : "After your answer", brief.next],
+    [approval ? "If declined" : "Without an answer", brief.fallback],
+  ] as const;
+  return (
+    <div className="space-y-3 [overflow-wrap:anywhere]">
+      <p className="whitespace-pre-wrap text-lg font-semibold">{row.text}</p>
+      <dl className="space-y-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 p-4 text-sm">
+        {fields.map(([label, value]) => (
+          <div key={label} className="grid gap-x-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
+            <dt className="font-medium text-zinc-600 dark:text-zinc-300">{label}</dt>
+            <dd className="whitespace-pre-wrap">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 function RequestCard({
   inspect,
   row,
@@ -201,15 +235,18 @@ function RequestCard({
   return (
     <article className="space-y-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <strong>{author(row)}</strong>
-        <Details entry={row} />
+        <strong className="[overflow-wrap:anywhere]">
+          {author(row)} <span className="font-normal text-zinc-600 dark:text-zinc-300">asks</span>{" "}
+          {row.work?.to === "Either" ? "any member" : row.work?.to}
+        </strong>
+        <Details entry={row} card />
       </div>
+      <RequestBody row={row} />
       {inspect && (
         <button className={link} onClick={inspect}>
-          Review thread {row.contextId.slice(0, 8)}
+          View request thread
         </button>
       )}
-      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row.text}</p>
       {eligible ? (
         <>
           <textarea
@@ -672,9 +709,7 @@ export function AgentInbox() {
                     </time>
                   </div>
                   <Details entry={row} />
-                  <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {row.text}
-                  </p>
+                  <div className="mt-2"><RequestBody row={row} /></div>
                 </article>
               ))}
               <button

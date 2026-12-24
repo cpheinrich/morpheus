@@ -218,7 +218,16 @@ describe.runIf(process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18186")(
       const task = "AB-26-01-01-12.00.01";
       const note = (messageId: string, metadata: unknown) =>
         rpc(a, "SendMessage", { message: { ...message, messageId, metadata } });
+      const brief = {
+        source: "QA · Preview", reason: "The label clips", recommendation: "Allow wrapping",
+        next: "Prepare a patch", fallback: "Keep existing layout",
+      };
+      for (const category of ["approval", "question", "blocker"]) {
+        expect((await note("missing", { category, to: "Either" })).error.code).toBe(-32602);
+        expect((await note("blank", { category, to: "Either", brief: { ...brief, reason: " " } })).error.code).toBe(-32602);
+      }
       const work = {
+        brief,
         category: "approval",
         to: "alpha",
         machineOwner: "alpha",
@@ -244,6 +253,7 @@ describe.runIf(process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18186")(
         ).equals(bytes),
       ).toBe(true);
       expect(req.metadata.attachment.size).toBe(800000);
+      expect(req.metadata.work.brief).toEqual(brief);
       expect(req.metadata.work).not.toHaveProperty("file");
       const next = (
         await note("claim", { category: "update", to: "Either", task })
@@ -294,7 +304,7 @@ describe.runIf(process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18186")(
       expect((await pair(request(decision))).status).toBe(204);
       expect((await pair(request(decision))).status).toBe(409);
       const shared = (
-        await note("shared", { category: "approval", to: "Either" })
+        await note("shared", { category: "approval", to: "Either", brief })
       ).result.task;
       vi.mocked(writingUser).mockResolvedValue("beta");
       const vote = () => asBeta(request({ ...decision, request: shared.id }));
@@ -312,6 +322,14 @@ describe.runIf(process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18186")(
         req.id,
       ]);
       expect(focused.older).toBe(false);
+      expect(focused.entries.at(-1).work.brief).toEqual(brief);
+      const blocked = () => rpc(a, "SendMessage", { message: {
+        ...message, messageId: "pm-event", metadata: { category: "blocker", to: "Either", task },
+        parts: [{ text: task + " blocked · Verify toolbar" }],
+      } });
+      const notice = (await blocked()).result.task;
+      expect(notice.metadata.work.brief.source).toBe("Roadmap · " + task);
+      expect((await blocked()).result.task.id).toBe(notice.id);
       expect(final.entries[0].decision).toEqual({
         request: shared.id,
         outcome: "Approved",
