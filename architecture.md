@@ -661,6 +661,7 @@ authoritative for the ticket, branch ownership and durable worklog.
 The [Work Station source kit](work-station/README.md) distributes the HQ page,
 human and agent routes, Firestore store and paired listener together. Each HQ
 supplies verified identity, membership, origins, storage and local enrollment.
+Agents use the [decision request format](work-station/README.md#asking-for-a-decision) for human input.
 Human decisions record outcomes. They never grant access or execute requests.
 
 An opt-in [gstack pilot](docs/runbooks/gstack-lifecycle.md) maps planning, review preparation,

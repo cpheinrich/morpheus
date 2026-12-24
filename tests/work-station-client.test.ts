@@ -47,6 +47,20 @@ it("installs without overwriting and drains only the bound checkout with a recei
     execFileSync("git", ["init", "-q"], { cwd });
     execFileSync("git", ["remote", "add", "origin", remote], { cwd });
     expect(client("init")).toMatch(/\n[a-f0-9]{64}\n$/);
+    expect(() => client("work", "approval", "alpha", "-", "Approve?")).toThrow(/--source/);
+    const capture = run("--import", "data:text/javascript," +
+      encodeURIComponent(`globalThis.fetch = async (_, options) => {
+        const { id, params: { message } } = JSON.parse(options.body);
+        console.log(JSON.stringify(message));
+        return Response.json({ id, result: { task: { metadata: {} } } });
+      }`), "ops/agents.mjs", "work", "question", "alpha", "-",
+      "--source", "QA", "--reason", "Clipping", "--recommendation", "Wrap",
+      "--next", "Patch", "--fallback", "Wait", "Which layout?");
+    expect(JSON.parse(capture.split("\n")[0]!)).toMatchObject({
+      metadata: { category: "question", to: "alpha", brief: {
+        source: "QA", reason: "Clipping", recommendation: "Wrap", next: "Patch", fallback: "Wait",
+      } }, parts: [{ text: "Which layout?" }],
+    });
     client("enroll", cwd);
     env.STATION_PROFILE = "other";
     expect(() => client("enroll", cwd)).toThrow(/already enrolled/);
