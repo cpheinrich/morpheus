@@ -243,7 +243,7 @@ function RequestCard({
       </div>
       <RequestBody row={row} />
       {inspect && (
-        <button className={link} onClick={inspect}>
+        <button className={link} onClick={inspect} aria-label={"View request thread #" + row.sequence}>
           View request thread
         </button>
       )}
@@ -253,7 +253,7 @@ function RequestCard({
             className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 p-3"
             rows={2}
             maxLength={4000}
-            aria-label={"Response to " + row.id.slice(0, 8)}
+            aria-label={"Response to request #" + row.sequence}
             placeholder={approval ? "Add decision notes…" : "Give guidance…"}
             disabled={busy}
             value={text}

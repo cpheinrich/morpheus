@@ -237,7 +237,7 @@ describe.runIf(process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18186")(
         (await note("invalid", { ...work, to: "Either" })).error.code,
       ).toBe(-32602);
       expect((await note("wrong-project", { ...work, task: "ZZ-26-01-01-12.00.01" })).error.code).toBe(-32602);
-      expect((await note("unknown", { category: "question", to: "removed" })).error.code).toBe(-32602);
+      expect((await note("unknown", { category: "question", to: "removed", brief })).error.code).toBe(-32602);
       const bytes = Buffer.alloc(800000, 42);
       const req = (
         await note("ask", {
