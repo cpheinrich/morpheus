@@ -26,4 +26,4 @@ export declare function configure(cwd: string, repository: string, options?: {
     path?: string;
     command?: string;
 }): void;
-export declare function credentials(argv: string[], cwd?: string): number;
+export declare function credentials(argv: string[], cwd?: string): number | Promise<number>;

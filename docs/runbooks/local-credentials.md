@@ -4,9 +4,54 @@ Projects may keep low-risk, rotatable local credentials in a separate **private*
 repository. Sensitive secrets belong in Google Secret Manager. The companion is plaintext
 including its Git history; it is not a vault or an agent sandbox. A trusted child can print values.
 
-## Project contract
+## Google Secret Manager for local commands
 
-`.morpheus/credentials.json` is the only authoritative pointer:
+Use one Google Cloud project per group of trusted operators. Several repositories can name
+the same project and secret. Repository access grants no cloud permissions. An operator with
+project-wide Secret Manager Secret Accessor can read **every** secret there, even from another
+checkout. Use a separate project when the readers differ. Keep public principals and unrelated
+service accounts out of that group. Review inherited roles before enrollment.
+
+An owner enables the Secret Manager API once on a billing-enabled project and grants the
+trusted group Secret Manager Secret Accessor at the project level. Creation and rotation
+require separate write permissions. On each workstation install the Google Cloud CLI, use
+`gcloud auth login` if needed, and check the active account. No per-secret service account
+keys are required. These commands use gcloud's current identity and always pass the project ID.
+
+In a new trusted checkout, run `morpheus credentials init --gsm example-shared API_TOKEN SIGNING_KEY:file`.
+It writes only local metadata and refuses to overwrite an existing pointer. To switch an
+existing project, review and replace its pointer deliberately. Keep the old store available
+for rollback. Use the following shape in `.morpheus/credentials.json`.
+
+```json
+{
+  "provider": "google-secret-manager",
+  "project": "example-shared",
+  "credentials": ["API_TOKEN", { "file": "SIGNING_KEY" }]
+}
+```
+
+- `status` and `list` are offline and report the configured project or declared names.
+- `setup`, `doctor` and `sync` verify access to the latest version of every declaration.
+  They never log in, create resources or keep a cache. Confirm the project with `status`
+  before any write. Use only trusted checkouts, tools and commands.
+- To provision an absent secret, use `morpheus credentials set SIGNING_KEY --create < /private/path/key`.
+  For rotation, omit `--create` to add a version. Input is exactly 1–65536 bytes from a pipe
+  or redirected file, including trailing newlines. Never pass values as arguments. After a
+  write error check the cloud version history before retrying. A response can fail after a write.
+- `morpheus credentials run -- make release` loads only the declared cloud secrets. The child
+  inherits the calling environment. Text bindings require UTF-8 without NUL. File bindings
+  supply a path to a temporary 0600 file removed when the child returns or startup fails.
+  A hard kill may leave files in the system temporary directory. Children can print or
+  persist secrets, so avoid untrusted scripts and tracing. File delivery alone does not
+  install a certificate. The signing command owns temporary keychain import and cleanup.
+- Keep CI and existing Git companion projects unchanged unless separately migrated. This
+  local CLI provider does not enroll Factory workers. To roll back, restore the previous
+  pointer and verify it with `doctor`. Rotate any previously committed sensitive values.
+
+## Git companion project contract
+
+`.morpheus/credentials.json` is the only authoritative pointer for a checkout. Git companions use this shape.
 
 ```json
 {

@@ -3196,6 +3196,13 @@ the blanket no-Git storage rule, described in §13.0 below.
 
 ### 13.0 Private local credentials companions
 
+Local commands select one provider from the tracked pointer. With
+`provider: google-secret-manager`, the project names a Google Cloud project and a list of
+text or file bindings. A trusted operator can use the same cloud project across repositories.
+Google IAM controls access. The CLI resolves declared versions at invocation time through
+gcloud and never synchronizes values into Git. See [local credentials](docs/runbooks/local-credentials.md).
+Without a provider, the Git companion contract below remains the default.
+
 Low-risk, rotatable local credentials may live in a separate private `.credentials-<name>`
 repository. They remain plaintext in that repository and its history; sensitive secrets stay in
 GSM. The consuming project tracks `.morpheus/credentials.json` with `repository`, a relative

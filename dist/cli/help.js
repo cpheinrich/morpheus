@@ -1,6 +1,8 @@
 export const HELP = `Credentials companions:
   morpheus credentials init <repository-url> [--path <relative-path>] [--command bin/<wrapper>]
+  morpheus credentials init --gsm <project-id> <NAME[:file]> ...
   morpheus credentials setup [--create]
+  morpheus credentials set <NAME> [--create] < private-file  (Google Secret Manager)
   morpheus credentials status | sync | list | doctor
   morpheus credentials run -- <trusted-command> [args...]
 
