@@ -926,6 +926,8 @@ Capture final-build screens/states; author and reviewer inspect pixels. Refresh 
 \`allowedUrlPrefixes\`, without fetching them or judging the pixels. A repository may disable
 the rule only with \`enabled: false\` and a substantive \`reason\` in the manifest.
 
+Check App Store Connect icons via \`morpheus product guide vp-design\`.
+
 **Before opening a PR**, run \`morpheus pm index\` and commit any one-time roadmap README migration
 or generated goal/request index changes. CI runs the same check.
 
@@ -1565,6 +1567,9 @@ photography, illustrations, or textures in \`imagery.json\` with provenance, alt
 placements. In \`application.md\`, map every asset id to a public-web or product surface. The first
 homepage or app screen must visibly use the full selected package — messaging, tokens, type,
 layout, and mapped imagery — not tokens and copy alone.
+
+For Apple app icon changes, verify the App Store Connect Apps list for each affected app.
+Follow the icon check in \`morpheus product guide vp-design\`.
 
 Treat \`brand-vibes.md\` as a working scratchpad, not a final source to cite. Final canonical
 brand records should state the decisions directly without linking to or naming that file. Keep
