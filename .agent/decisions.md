@@ -2858,3 +2858,11 @@ finding forward unchanged and count all archived turns toward the cap. A Git-pin
 prevents a migration record from silently trimming its own history; original evidence and
 completeness remain reviewer-audited attestations. Reuse Zod, Git and Node structural equality
 for this domain-specific extension; no generic dependency or alternate review path.
+
+## 2026-12-24 — Share local Secret Manager access by trusted group
+
+Keep Git-backed credentials as the default. A Google pointer selects a Cloud project explicitly
+and only names the secrets a trusted local child needs. Use installed gcloud with its existing
+login and the project's Zod dependency. Considered @google-cloud/secret-manager 8.1.1 but its
+google-gax dependency and separate application default credential setup add friction for local
+CLI users. CI secret ownership and remote worker enrollment stay unchanged.
