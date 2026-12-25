@@ -884,8 +884,7 @@ Capture final-build screens/states; author and reviewer inspect pixels. Refresh 
 \`allowedUrlPrefixes\`, without fetching them or judging the pixels. A repository may disable
 the rule only with \`enabled: false\` and a substantive \`reason\` in the manifest.
 
-For Apple app icon changes, verify the App Store Connect Apps list for each affected app.
-Follow the icon check in \`morpheus product guide vp-design\`.
+Check App Store Connect icons via \`morpheus product guide vp-design\`.
 
 **Before opening a PR**, run \`morpheus pm index\` and commit any one-time roadmap README migration
 or generated goal/request index changes. CI runs the same check.
