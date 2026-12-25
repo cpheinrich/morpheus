@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { isatty } from "node:tty";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +61,7 @@ function validate(entry: Binding, data: Buffer): void {
 function setSecret(config: Config, args: string[]): number {
   const entry = config.credentials.find(item => nameOf(item) === args[0]);
   const create = args.length === 2 && args[1] === "--create";
-  if (!entry || (!create && args.length !== 1) || process.stdin.isTTY) {
+  if (!entry || (!create && args.length !== 1) || isatty(0)) {
     throw new CredentialsError("Use credentials set NAME [--create] with a declared name and redirected private input.");
   }
   const data = readFileSync(0);
@@ -71,15 +72,37 @@ function setSecret(config: Config, args: string[]): number {
   return 0;
 }
 
-function deliver(config: Config, command: string[], cwd: string): number {
+function deliver(config: Config, command: string[], cwd: string): number | Promise<number> {
+  // Never leave a file behind while a later synchronous cloud request can be interrupted.
+  const values = config.credentials.map(entry => {
+    const data = fetchBytes(config.project, nameOf(entry));
+    validate(entry, data);
+    return { entry, data };
+  });
+  if (!command.length) {
+    console.log("Verified declared secrets in " + config.project + ".");
+    return 0;
+  }
+  return runChild(values, command, cwd).catch(() => {
+    console.error("Could not run the trusted command or clean up temporary credentials.");
+    return 1;
+  });
+}
+
+async function runChild(values: { entry: Binding; data: Buffer }[], command: string[], cwd: string): Promise<number> {
   const env = { ...process.env };
   let directory: string | undefined;
+  let interrupted = false;
+  let child: ReturnType<typeof spawn> | undefined;
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const interrupt = (signal: NodeJS.Signals) => {
+    interrupted = true;
+    child?.kill(signal);
+  };
+  for (const signal of signals) process.on(signal, interrupt);
   try {
-    for (const entry of config.credentials) {
+    for (const { entry, data } of values) {
       const name = nameOf(entry);
-      const data = fetchBytes(config.project, name);
-      validate(entry, data);
-      if (!command.length) continue;
       if (typeof entry === "string") env[name] = data.toString();
       else {
         directory ??= mkdtempSync(join(tmpdir(), "morpheus-secrets-"));
@@ -88,19 +111,19 @@ function deliver(config: Config, command: string[], cwd: string): number {
         env[name] = path;
       }
     }
-    if (!command.length) {
-      console.log("Verified declared secrets in " + config.project + ".");
-      return 0;
-    }
-    const result = spawnSync(command[0]!, command.slice(1), { cwd, env, stdio: "inherit" });
-    if (result.error) throw new CredentialsError("Could not start the trusted command.");
-    return result.status ?? 1;
+    const code = await new Promise<number>((resolve, reject) => {
+      child = spawn(command[0]!, command.slice(1), { cwd, env, stdio: "inherit" });
+      child.once("error", reject);
+      child.once("exit", status => resolve(status ?? 1));
+    });
+    return interrupted ? 1 : code;
   } finally {
+    for (const signal of signals) process.off(signal, interrupt);
     if (directory) rmSync(directory, { recursive: true, force: true });
   }
 }
 
-export function googleCredentials(value: unknown, action: string, args: string[], cwd: string): number {
+export function googleCredentials(value: unknown, action: string, args: string[], cwd: string): number | Promise<number> {
   const config = parse(value);
   if (action === "set") return setSecret(config, args);
   if (action === "run") {

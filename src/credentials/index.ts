@@ -142,7 +142,7 @@ export function configure(cwd: string, repository: string, options: { path?: str
   if (!text.split(/\r?\n/).some((line) => line === "local/" || line === "/local/")) writeFileSync(ignore, text + "\n/local/\n");
 }
 
-export function credentials(argv: string[], cwd = process.cwd()): number {
+export function credentials(argv: string[], cwd = process.cwd()): number | Promise<number> {
   const previousMask = process.umask(0o077);
   try {
     const [action = "status", ...args] = argv;

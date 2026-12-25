@@ -57,10 +57,10 @@ it("checks only declared names on each call and always supplies the project", ()
   expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain("synthetic");
 });
 
-it("preserves bytes, arguments, exit status and cleans the private file on failure", () => {
+it("preserves bytes, arguments, exit status and cleans the private file on failure", async () => {
   init();
   vi.stubEnv("SAMPLE", "stale");
-  expect(run("run", "--", process.execPath, "-e", `
+  expect(await run("run", "--", process.execPath, "-e", `
     const fs = require("fs"), file = process.env.CERT;
     if (process.env.SAMPLE !== "synthetic\\n" || process.argv[1] !== "--help") process.exit(2);
     if (fs.readFileSync(file).toString("hex") !== "ff00" || (fs.statSync(file).mode & 0o777) !== 0o600) process.exit(3);
@@ -71,10 +71,10 @@ it("preserves bytes, arguments, exit status and cleans the private file on failu
   expect(process.env.SAMPLE).toBe("stale");
 });
 
-it("fails closed on a partial fetch without surfacing cloud stderr or running the child", () => {
+it("fails closed on a partial fetch without surfacing cloud stderr or running the child", async () => {
   run("init", "--gsm", "example-shared", "CERT:file", "MISSING");
   writeFileSync(join(root, "gcloud"), '#!/bin/sh\ncase "$*" in *--secret=CERT*) echo _wA=;; *) echo synthetic-sensitive >&2; exit 1;; esac\n');
-  expect(run("run", "--", "touch", "started")).toBe(1);
+  expect(await run("run", "--", "touch", "started")).toBe(1);
   expect(existsSync(join(root, "started"))).toBe(false);
   expect(readdirSync(root).filter(p => p.startsWith("morpheus-secrets-"))).toEqual([]);
   expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("synthetic-sensitive");
@@ -119,4 +119,30 @@ it("fails before invoking a provider for mixed or unrecognized configurations", 
     expect(run("setup")).toBe(1);
   }
   expect(existsSync(join(root, "calls"))).toBe(false);
+});
+
+function invocation(args: string[]): string[] {
+  const entry = resolve("src/credentials/index.ts");
+  return ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e",
+    `import {credentials} from "${entry}"; process.exitCode = await credentials(${JSON.stringify(args)})`];
+}
+
+it("reads a delayed pipe to EOF and writes exactly one complete version", () => {
+  init();
+  const result = spawnSync("/bin/sh", ["-c", '(printf a; sleep 0.8; printf b) | "$@"', "pipe",
+    process.execPath, ...invocation(["set", "SAMPLE"])], { cwd: root, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  expect(readFileSync(join(root, "received"), "utf8")).toBe("ab");
+  expect(readFileSync(join(root, "calls"), "utf8").trim().split("\n")).toHaveLength(1);
+});
+
+it.each(["SIGINT", "SIGTERM"])("removes private files after %s during the command", signal => {
+  init();
+  const result = spawnSync(process.execPath, invocation(["run", "--", process.execPath, "-e", `
+    require("fs").writeFileSync("path", process.env.CERT);
+    process.kill(process.ppid, "${signal}");
+    setTimeout(() => process.exit(0), 800);
+  `]), { cwd: root, timeout: 8000, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(1);
+  expect(existsSync(readFileSync(join(root, "path"), "utf8"))).toBe(false);
 });

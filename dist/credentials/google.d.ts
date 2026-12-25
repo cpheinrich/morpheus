@@ -10,5 +10,5 @@ declare const schema: z.ZodObject<{
 }, z.core.$strict>;
 type Config = z.infer<typeof schema>;
 export declare function googlePointer([project, ...names]: string[]): Config;
-export declare function googleCredentials(value: unknown, action: string, args: string[], cwd: string): number;
+export declare function googleCredentials(value: unknown, action: string, args: string[], cwd: string): number | Promise<number>;
 export {};
