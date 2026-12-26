@@ -6,6 +6,7 @@ public typealias ScreenQATranscription = @MainActor () async throws -> String
 
 @MainActor
 final class ScreenQADictationBridge: ObservableObject {
+    var operationID: String?
     @Published var finish: (@MainActor () throws -> ScreenQATranscription)?
 }
 
@@ -16,10 +17,12 @@ extension EnvironmentValues {
 private struct ScreenQASaveRegistration: ViewModifier {
     @Environment(\.screenQADictationBridge) var bridge
     let phase: String?
+    let operationID: String?
     let finish: @MainActor () throws -> ScreenQATranscription
 
     func body(content: Content) -> some View {
         content.onChange(of: phase, initial: true) {
+            bridge?.operationID = operationID
             if phase != nil { bridge?.finish = finish } else { bridge?.finish = nil }
         }
         .onDisappear { bridge?.finish = nil }
@@ -30,9 +33,9 @@ extension View {
     /// Set a distinct phase while recording or transcribing, nil otherwise. On Save stop the
     /// microphone synchronously and transfer ownership of the clip to the returned operation.
     public func screenQADictationSave(
-        phase: String?, finish: @escaping @MainActor () throws -> ScreenQATranscription
+        phase: String?, operationID: String? = nil, finish: @escaping @MainActor () throws -> ScreenQATranscription
     ) -> some View {
-        modifier(ScreenQASaveRegistration(phase: phase, finish: finish))
+        modifier(ScreenQASaveRegistration(phase: phase, operationID: operationID, finish: finish))
     }
 }
 
@@ -42,10 +45,13 @@ extension ScreenCommentSession {
 
     /// Publish the pending marker before releasing the editor. A relaunch can never turn an
     /// unfinished recording into a sendable empty (or partially typed) comment.
-    func queueRecording(id: String, message: String, finish: () throws -> ScreenQATranscription) throws {
+    func queueRecording(id: String, message: String, operationID: String? = nil, finish: () throws -> ScreenQATranscription) throws {
         guard let draft = pendingDraft, draft.id == id, let uid = userID,
             !batchBusy, handoffOption == nil, !draftStorageUnavailable
         else { throw ScreenCommentSessionError.draftUnavailable }
+        guard draft.pendingOperations == (operationID.map { [$0] } ?? []) else {
+            throw ScreenCommentSessionError.accessoryPending
+        }
         try textLimits.validate(comment: message)
         var saved = draft
         saved.message = message
@@ -54,6 +60,7 @@ extension ScreenCommentSession {
             guard draft.editsSavedComment == true, canEdit(records[index]) else {
                 throw ScreenCommentSessionError.draftUnavailable
             }
+            records[index].qa = nil
             records[index].message = message
             records[index].photoIDs = draft.photoIDs
             records[index].queuedDraft = saved
@@ -72,6 +79,7 @@ extension ScreenCommentSession {
         }
         reviewTasks.removeValue(forKey: id)?.cancel()
         reviewTaskTokens.removeValue(forKey: id)
+        retryClips[id] = nil
         do {
             retryClips[id] = try finish()
             retryTranscription(id)

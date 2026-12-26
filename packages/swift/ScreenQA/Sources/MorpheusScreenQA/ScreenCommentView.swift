@@ -644,7 +644,7 @@ struct ScreenCommentEditor: View {
                         do {
                             let value = message.trimmingCharacters(in: .whitespacesAndNewlines)
                             if let finish = bridge.finish, let recordingSession {
-                                try recordingSession.queueRecording(id: metadataID, message: value, finish: finish)
+                                try recordingSession.queueRecording(id: metadataID, message: value, operationID: bridge.operationID, finish: finish)
                             } else {
                                 try onSave(value)
                             }
@@ -909,7 +909,8 @@ struct ScreenCommentReview: View {
             } else {
                 uploadError
             }
-            if !session.batchBusy && !session.records.isEmpty {
+            if session.isSendingInBackground { uploadError }
+            if !session.isUploading && !session.records.isEmpty {
                 if session.isHandoffPending { handoffReceipt }
                 Button(sendTitle, action: send)
                     .buttonStyle(.borderedProminent)

@@ -1012,3 +1012,42 @@ struct ScreenQAClipTests {
         #expect(calls == 1)
     }
 }
+
+@MainActor
+struct ScreenQARecoveryQueueTests {
+    @Test func onlyTheRegisteredOperationTransfersAndReopeningRevokesEditors() async throws {
+        let session = makeSession()
+        session.useAccount(UUID().uuidString)
+        defer { try? session.discard() }
+        let pin = try syntheticCandidate()
+        let id = pin.id.uuidString
+        try session.stage(pin)
+        let scope = try #require(session.pendingDraftScope)
+        let old = session.pendingTextBinding
+        try session.beginAccessoryOperation("A", scope: scope)
+        #expect(throws: ScreenCommentSessionError.accessoryPending) {
+            try session.queueRecording(id: id, message: "", operationID: "B") { { "wrong" } }
+        }
+        #expect(session.pendingDraft?.pendingOperations == ["A"])
+        try session.queueRecording(id: id, message: "typed", operationID: "A") {
+            { throw ScreenCommentSessionError.draftUnavailable }
+        }
+        try await waitUntil { !session.transcribing }
+        try session.stageEdit(of: id)
+        let edit = session.pendingTextBinding
+        old.wrappedValue = "late"
+        #expect(edit.wrappedValue == "typed")
+        try session.discardPendingDraft()
+        try session.stageEdit(of: id)
+        edit.wrappedValue = "discarded"
+        #expect(session.pendingDraft?.message == "typed")
+        #expect(throws: ScreenCommentSessionError.draftUnavailable) { try session.beginAccessoryOperation("A", scope: scope) }
+        session.records[0].qa = ScreenCommentReviewState()
+        try session.queueRecording(id: id, message: "replacement", operationID: "A") {
+            throw ScreenCommentSessionError.draftUnavailable
+        }
+        #expect(session.retryClips[id] == nil)
+        #expect(session.records[0].qa == nil)
+        #expect(session.records[0].queuedDraft != nil)
+    }
+}

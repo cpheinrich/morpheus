@@ -183,7 +183,7 @@ The context has the same `text`, `isBusy` and `endEditing` values as Dictation, 
 |---|---|
 | `scope` | `ownerID` (configured account ID), `draftID` (the comment ID), `fieldID` (`"comment"`) and `draftRevision` identify the editor draft. A new edit of the same saved comment has a new revision. `batchID` is informational because sending other comments can move a new pin to another batch. |
 | `text` | The scope's draft text. It reads and writes only this owner, draft and revision. After an account switch, Save, Discard or a reopened edit it reads `""` and ignores writes. The editor's own text binding is scoped the same way. |
-| `artifactDirectory` | `accessories/<draftID>/<draftRevision>/` in the account folder. It is protected, excluded from backup, and the same after relaunch. It belongs to the pending draft revision only, never to the saved comment. The package deletes it on Save, Discard, comment removal, session discard and exit discard. A new edit of the same saved comment starts with an empty directory. |
+| `artifactDirectory` | `accessories/<draftID>/<draftRevision>/` in the account folder. It is protected, excluded from backup, and the same after relaunch. A queued recording keeps its files through recovery until the transcript commits. Each recovery editor gets a fresh scope even when the artifact directory is reused. Otherwise the package deletes files on Save, Discard, comment removal, session discard and exit discard. A new edit of the same saved comment starts with an empty directory. |
 | `pendingOperations` | Operation IDs begun and not yet resolved, including after relaunch |
 | `begin(operationID:)` | Persists an unresolved operation. Save fails with `accessoryPending` until it is committed or cancelled, or the tester discards the draft. Replaying `begin` for a cancelled ID throws `accessoryOperationUnknown`. |
 | `commit(text:operationID:)` | Appends text for a begun operation and records the ID in the same atomic write. It returns `.inserted`, or `.alreadyApplied` for a replay. A cancelled or unknown operation is rejected. |
@@ -203,7 +203,7 @@ storage is unavailable, files can be unreadable or hidden. Decide from the callb
 
 Cleanup is best effort after the manifest write that disposes a draft. If the app stops before the
 accessory files are deleted, the next load of that account removes the UUID-named accessory folders
-of any draft ID other than the pending draft, and the pending draft's UUID-named folders for other
+of any draft ID other than the pending draft or queued recordings, and the pending draft's UUID-named folders for other
 revisions. Saved comments and the pending draft keep their JPEGs. Entries without a UUID name
 directly in the account folder, `accessories/` or the pending draft's ID folder are left alone. The host owns recording, device failures and transcription.
 
@@ -234,7 +234,7 @@ Use `ScreenQADictationControl` for both comments and notes. Pass the microphone 
 start and stop actions and optionally elapsed seconds. The control supplies the red waveform,
 clock, stop button, reduced motion support and transcription progress. The host owns microphone
 permission, capture, account checks and service credentials. In the pin editor register
-`screenQADictationSave(phase:finish:)` with distinct recording and transcribing phases, otherwise
+`screenQADictationSave(phase:finish:)` with the sole pending accessory operation ID (if any) and distinct recording and transcribing phases, otherwise
 nil. Finish stops capture and returns a repeatable async operation yielding only the transcript.
 Transfer any existing `ScreenQAClip` to share a request started by Stop. Do not cancel transferred
 work on disappearance or write to the old editor binding. The session appends the result to
