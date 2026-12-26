@@ -168,7 +168,10 @@ it("imports modern and Apple-compatible PKCS#12 identities only with their passw
     const result = spawnSync("bash", ["-eu", "-c", `
       umask 077
       if [[ "$(uname)" == Darwin ]]; then
-        OPENSSL_BINARY="\${OPENSSL_BINARY:-$(brew --prefix openssl)/bin/openssl}"
+        if [[ -z "\${OPENSSL_BINARY:-}" ]]; then
+          OPENSSL_BINARY="$(brew --prefix openssl@3)/bin/openssl"
+          if [[ ! -x "$OPENSSL_BINARY" ]]; then OPENSSL_BINARY="$(brew --prefix openssl)/bin/openssl"; fi
+        fi
       else
         OPENSSL_BINARY=openssl
       fi
