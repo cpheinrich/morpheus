@@ -133,6 +133,9 @@ function jpegScanMatches(bytes, end, value) {
     }
     return false;
 }
+export const WebQaPhoto = z.strictObject({
+    jpegBase64: z.string().min(1).max(WEB_QA_JPEG_MAX_CHARS), width: ImageEdge, height: ImageEdge,
+}).refine(jpegMatches);
 export const WebQaEvidenceStatus = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("captured"), jpegBase64: z.string().min(1).max(WEB_QA_JPEG_MAX_CHARS), width: ImageEdge, height: ImageEdge }),
     z.strictObject({ kind: z.literal("unavailable"), reason: WebQaEvidenceReason }),
@@ -161,6 +164,7 @@ export const WebQaComment = z.strictObject({
     scrollX: Scroll.optional(),
     scrollY: Scroll.optional(),
     anchor: z.string().max(WEB_QA_LIMITS.anchorChars).regex(WEB_QA_ANCHOR).optional(),
+    photo: WebQaPhoto.optional(),
     evidence: WebQaEvidence.optional(),
 });
 export const WebQaBatch = z.strictObject({
@@ -169,7 +173,7 @@ export const WebQaBatch = z.strictObject({
     comments: z.array(WebQaComment).min(1).max(WEB_QA_LIMITS.comments),
     buildAndDeploy: z.boolean(),
     makeFeatureFlag: z.boolean(),
-}).refine(batch => batch.buildAndDeploy || !batch.makeFeatureFlag, {
+}).refine(batch => batch.comments.filter(c => c.photo).length <= 4, { message: "At most four photos per batch" }).refine(batch => batch.buildAndDeploy || !batch.makeFeatureFlag, {
     message: "makeFeatureFlag requires buildAndDeploy",
     path: ["makeFeatureFlag"],
 });

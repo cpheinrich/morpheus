@@ -9,7 +9,7 @@
  */
 import { z } from "zod";
 import {
-  WEB_QA_ANCHOR, WEB_QA_LIMITS, WebQaBatch, WebQaEvidence, WebQaScope, parseWebQaReceipt, webQaPathIssue,
+  WEB_QA_ANCHOR, WEB_QA_LIMITS, WebQaBatch, WebQaEvidence, WebQaPhoto, WebQaScope, parseWebQaReceipt, webQaPathIssue,
   type WebQaComment, type WebQaReceipt,
 } from "./schema.js";
 
@@ -26,6 +26,7 @@ const WebQaDraft = z.object({
   scrollX: z.number().int().min(0).max(WEB_QA_LIMITS.scrollMax).optional(),
   scrollY: z.number().int().min(0).max(WEB_QA_LIMITS.scrollMax).optional(),
   anchor: z.string().max(WEB_QA_LIMITS.anchorChars).regex(WEB_QA_ANCHOR).optional(),
+  photo: WebQaPhoto.optional(),
   evidence: WebQaEvidence.optional(),
   // Local-only, never sent: where to redraw the marker after scrolling.
   pageX: z.number().finite(),
@@ -182,7 +183,7 @@ export function markerPoint(draft: WebQaDraft, win: PinWindow, doc: Pick<Documen
 
 function comment(draft: WebQaDraft): WebQaComment {
   const { text, path, scope, x, y, viewportWidth, viewportHeight, scrollX, scrollY, anchor, evidence } = draft;
-  return { text: text.trim(), path, scope, x, y, viewportWidth, viewportHeight, scrollX, scrollY, ...(anchor ? { anchor } : {}), ...(evidence ? { evidence } : {}) };
+  return { text: text.trim(), path, scope, x, y, viewportWidth, viewportHeight, scrollX, scrollY, ...(draft.photo ? { photo: draft.photo } : {}), ...(anchor ? { anchor } : {}), ...(evidence ? { evidence } : {}) };
 }
 
 /**

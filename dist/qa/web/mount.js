@@ -11,6 +11,7 @@
  * `schema.ts`. Leave the site’s ordinary clicks and keys alone. Only a right-click initiates a pin.
  */
 import { canPin, freeze, loadSession, outcomeMessage, pinAt, markerPoint, reopenPending, saveSession, sessionKey, settle, skipBuild, } from "./drafts.js";
+import { dictate, readPhoto } from "./media.js";
 import { captureViewport, evidenceMetadata } from "./evidence.js";
 import { WEB_QA_COUNT_MAX, WEB_QA_LIMITS } from "./schema.js";
 import { QA_COLUMN_PX, QA_PIN_COLOR, siteTheme, themeVariables } from "./visuals.js";
@@ -33,6 +34,10 @@ li .meta{display:block;color:var(--qa-muted);font-size:11px}.empty{color:var(--q
 .pending-box{margin:0 12px;padding:8px;border:1px solid ${QA_PIN_COLOR};border-radius:6px;display:flex;flex-direction:column;gap:6px}
 .composer{padding:12px 16px 16px;border-top:1px solid var(--qa-rule);display:flex;flex-direction:column;gap:8px}
 textarea{width:100%;min-height:80px;resize:vertical;font:inherit;color:var(--qa-fg);background:var(--qa-field);border:1px solid var(--qa-rule);border-radius:8px;padding:8px}
+.tools{display:flex;align-items:center;gap:6px;margin-top:-4px}
+.tools button{min-width:36px;min-height:36px;padding:4px;display:flex;align-items:center;justify-content:center}
+.tools svg{width:19px;height:19px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.tools img{object-fit:contain}.tools p{margin-left:auto}.tools [aria-pressed=true]{background:#ac3018;color:white}
 textarea:disabled{opacity:.5}select{font:inherit}
 label{display:flex;align-items:center;gap:6px}
 .batch-notes{display:grid;gap:5px;padding:12px 16px 0;font-weight:600}.batch-notes textarea{min-height:58px;font-weight:400}
@@ -136,7 +141,123 @@ export function mountWebQa(options) {
     const statusEl = h("p", { class: "status", role: "status", "aria-live": "polite" });
     const sendBtn = h("button", { type: "button", class: "primary" }, "Send");
     const pinsEl = h("div", { class: "pins" });
-    const panel = h("aside", { class: "panel", "aria-label": `QA comments for ${project}` }, h("header", {}, h("div", { class: "row" }, h("strong", {}, `QA · ${project}`), closeBtn), h("p", { class: "hint" }, "Right-click the page to add a comment. Shift+right-click opens the browser menu.")), h("label", { class: "batch-notes" }, "Notes", notesEl), list, pendingBox, h("div", { class: "composer" }, h("label", {}, "Applies to", scopeEl), textEl, countEl, h("p", { class: "keys" }, "Enter saves · Shift+Enter newline · Esc Esc deletes · ⌘Enter sends"), buildRow, statusEl, sendBtn));
+    function tool(label, path) {
+        const button = h("button", { type: "button", "aria-label": label, title: label });
+        const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        icon.setAttribute("viewBox", "0 0 24 24");
+        const line = document.createElementNS(icon.namespaceURI, "path");
+        line.setAttribute("d", path);
+        icon.append(line);
+        button.append(icon);
+        return button;
+    }
+    const mic = tool("Dictate comment", "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6");
+    const photo = tool("Attach photo", "M3 4h18v16H3ZM3 17l6-6 5 5 3-3 4 4M16 8a1 1 0 1 0 2 0 1 1 0 1 0-2 0");
+    const picker = h("input", { type: "file", accept: "image/*", hidden: true });
+    const preview = h("img", { alt: "Selected photo", width: "40", height: "36" });
+    const clearPhoto = h("button", { type: "button", "aria-label": "Remove photo", title: "Remove photo" }, preview, " ×");
+    let task;
+    let taskPin;
+    let stopRecording;
+    function finishTask() {
+        task = undefined;
+        taskPin = undefined;
+        stopRecording = undefined;
+        mic.setAttribute("aria-pressed", "false");
+        mic.title = "Dictate comment";
+        mic.setAttribute("aria-label", mic.title);
+        render();
+    }
+    mic.onclick = async () => {
+        if (stopRecording) {
+            stopRecording();
+            mic.disabled = true;
+            return;
+        }
+        const pin = focused();
+        if (!pin || task)
+            return;
+        taskPin = pin.id;
+        const { signal } = task = new AbortController();
+        render();
+        setStatus("Preparing microphone…");
+        try {
+            const transcript = await dictate(options.dictationUrl ?? "", accountKey, signal, stop => {
+                stopRecording = stop;
+                mic.disabled = false;
+                mic.title = "Stop recording";
+                mic.setAttribute("aria-label", mic.title);
+                mic.setAttribute("aria-pressed", "true");
+                setStatus("Recording · tap again to transcribe (2 minutes max)");
+            }, () => {
+                stopRecording = undefined;
+                mic.disabled = true;
+                mic.setAttribute("aria-pressed", "false");
+                mic.title = "Dictate comment";
+                mic.setAttribute("aria-label", mic.title);
+                setStatus("Transcribing…");
+            });
+            if (signal.aborted)
+                return;
+            const drafts = session.drafts.map(d => {
+                if (d.id !== pin.id)
+                    return d;
+                const text = [d.text, transcript].filter(Boolean).join(" ");
+                if (text.length > WEB_QA_LIMITS.textChars)
+                    throw new Error("Comment too long. Try a shorter recording.");
+                return { ...d, text };
+            });
+            update({ ...session, drafts });
+            setStatus("Dictation added. Review before sending.");
+        }
+        catch (error) {
+            if (!signal.aborted)
+                setStatus(error instanceof Error ? error.message : "Dictation failed.", "err");
+        }
+        finally {
+            if (!signal.aborted)
+                finishTask();
+        }
+    };
+    photo.onclick = () => picker.click();
+    clearPhoto.onclick = () => {
+        const pin = focused();
+        if (!pin)
+            return;
+        const { photo: _removed, ...rest } = pin;
+        update({ ...session, drafts: session.drafts.map(d => d === pin ? rest : d) });
+        setStatus("Photo removed.");
+    };
+    picker.onchange = async () => {
+        const pin = focused();
+        const file = picker.files?.[0];
+        picker.value = "";
+        if (!pin || !file || task)
+            return;
+        if (!pin.photo && session.drafts.filter(d => d.photo).length >= 4) {
+            setStatus("Send these four photos before adding more.", "err");
+            return;
+        }
+        taskPin = pin.id;
+        const { signal } = task = new AbortController();
+        render();
+        try {
+            const image = await readPhoto(file);
+            if (signal.aborted)
+                return;
+            setStatus("Photo attached. Add a comment to send it.");
+            update({ ...session, drafts: session.drafts.map(d => d.id === pin.id ? { ...d, photo: image } : d) });
+        }
+        catch {
+            if (!signal.aborted)
+                setStatus("Choose a supported photo up to 20 MB.", "err");
+        }
+        finally {
+            if (!signal.aborted)
+                finishTask();
+        }
+    };
+    const panel = h("aside", { class: "panel", "aria-label": `QA comments for ${project}` }, h("header", {}, h("div", { class: "row" }, h("strong", {}, `QA · ${project}`), closeBtn), h("p", { class: "hint" }, "Right-click the page to add a comment. Shift+right-click opens the browser menu.")), h("label", { class: "batch-notes" }, "Notes", notesEl), list, pendingBox, h("div", { class: "composer" }, h("label", {}, "Applies to", scopeEl), textEl, h("div", { class: "tools" }, mic, photo, picker, clearPhoto, countEl), h("p", { class: "keys" }, "Enter saves · Shift+Enter newline · Esc Esc deletes · ⌘Enter sends"), buildRow, statusEl, sendBtn));
     buildRow.hidden = !canBuild;
     root.append(pinsEl, panel);
     // ---- state helpers ----------------------------------------------------------------------------
@@ -164,7 +285,7 @@ export function mountWebQa(options) {
         statusEl.className = `status ${kind}`.trim();
     }
     function update(next) { session = next; persist(); render(); }
-    const sendDisabled = () => busy || captures.size > 0 || (!session.pending && !session.drafts.some(d => d.text.trim()));
+    const sendDisabled = () => busy || !!task || captures.size > 0 || (!session.pending && !session.drafts.some(d => d.text.trim()));
     // ---- rendering --------------------------------------------------------------------------------
     function render() {
         renderList();
@@ -174,6 +295,14 @@ export function mountWebQa(options) {
         if (notesEl.value !== notes)
             notesEl.value = notes;
         const d = focused();
+        mic.disabled = !stopRecording && (!d || !!task);
+        photo.disabled = !d || !!task;
+        clearPhoto.hidden = !d?.photo;
+        clearPhoto.disabled = !!task;
+        if (d?.photo)
+            preview.src = "data:image/jpeg;base64," + d.photo.jpegBase64;
+        else
+            preview.removeAttribute("src");
         textEl.disabled = scopeEl.disabled = !d;
         if (!d)
             textEl.value = "";
@@ -194,7 +323,7 @@ export function mountWebQa(options) {
             const del = h("button", { type: "button", class: "x", "aria-label": `Delete comment ${i + 1}` }, "✕");
             del.addEventListener("click", () => remove(d.id));
             const evidence = evidenceLabel(d.evidence, captures.has(d.id));
-            const open = h("button", { type: "button", class: "open" }, d.text.trim() ? d.text : h("span", { class: "empty" }, "No text yet"), h("span", { class: "meta" }, `${SCOPES.find(s => s[0] === d.scope)[1]} · ${d.path}`), ...(evidence ? [h("span", { class: "meta" }, evidence)] : []));
+            const open = h("button", { type: "button", class: "open" }, d.text.trim() ? d.text : h("span", { class: "empty" }, "No text yet"), h("span", { class: "meta" }, `${SCOPES.find(s => s[0] === d.scope)[1]} · ${d.path}`), ...(d.photo ? [h("span", { class: "meta" }, "Photo attached")] : []), ...(evidence ? [h("span", { class: "meta" }, evidence)] : []));
             open.addEventListener("click", () => select(d.id));
             return h("li", { class: d.id === focusedId ? "focused" : "" }, h("span", { class: "num", "aria-hidden": "true" }, String(i + 1)), open, del);
         });
@@ -303,6 +432,10 @@ export function mountWebQa(options) {
         textEl.focus();
     }
     function remove(id) {
+        if (task && taskPin === id) {
+            task.abort();
+            finishTask();
+        }
         captures.get(id)?.abort();
         captures.delete(id);
         deleteArm = null;
@@ -328,7 +461,7 @@ export function mountWebQa(options) {
         render();
     }
     function sendBlocked() {
-        if (busy)
+        if (busy || task)
             return true;
         if (!captures.size)
             return false;
@@ -473,6 +606,7 @@ export function mountWebQa(options) {
         if (!mounted)
             return;
         mounted = false;
+        task?.abort();
         window.removeEventListener("contextmenu", onContextMenu, true);
         window.clearInterval(timer);
         if (frame)
@@ -487,17 +621,23 @@ export function mountWebQa(options) {
         pageStyle.marginInlineEnd = priorMargin;
         host.remove();
     }
-    document.body.append(host);
-    if (captureEvidence) {
-        window.addEventListener("error", countError, true);
-        window.addEventListener("unhandledrejection", countError);
+    try {
+        document.body.append(host);
+        if (captureEvidence) {
+            window.addEventListener("error", countError, true);
+            window.addEventListener("unhandledrejection", countError);
+        }
+        layout();
+        applyTheme();
+        window.addEventListener("contextmenu", onContextMenu, true);
+        render();
+        if (session.pending)
+            setStatus(outcomeMessage(session.pending.state === "build-retry" ? "build-retry" : "unconfirmed", session.pending.batch.comments.length), "err");
+        return unmount;
     }
-    layout();
-    applyTheme();
-    window.addEventListener("contextmenu", onContextMenu, true);
-    render();
-    if (session.pending)
-        setStatus(outcomeMessage(session.pending.state === "build-retry" ? "build-retry" : "unconfirmed", session.pending.batch.comments.length), "err");
-    return unmount;
+    catch (error) {
+        unmount();
+        throw error;
+    }
 }
 //# sourceMappingURL=mount.js.map

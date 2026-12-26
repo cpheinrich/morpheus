@@ -45,6 +45,7 @@
     "./product-research/server": "./dist/product-research/server.js",
     "./product-research/react": "./dist/product-research/react.js",
     "./product-research/styles.css": "./dist/product-research/styles.css",
+    "./qa/web/dictation": "./dist/qa/web/dictation.js",
     "./qa/web": "./dist/qa/web/mount.js",
     "./qa/web/schema": "./dist/qa/web/schema.js"
   },

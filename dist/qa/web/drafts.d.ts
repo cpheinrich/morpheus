@@ -25,6 +25,11 @@ declare const WebQaDraft: z.ZodObject<{
     scrollX: z.ZodOptional<z.ZodNumber>;
     scrollY: z.ZodOptional<z.ZodNumber>;
     anchor: z.ZodOptional<z.ZodString>;
+    photo: z.ZodOptional<z.ZodObject<{
+        jpegBase64: z.ZodString;
+        width: z.ZodNumber;
+        height: z.ZodNumber;
+    }, z.core.$strict>>;
     evidence: z.ZodOptional<z.ZodObject<{
         schemaVersion: z.ZodLiteral<1>;
         capturedAt: z.ZodISODateTime;
@@ -186,6 +191,11 @@ declare const WebQaSession: z.ZodObject<{
         scrollX: z.ZodOptional<z.ZodNumber>;
         scrollY: z.ZodOptional<z.ZodNumber>;
         anchor: z.ZodOptional<z.ZodString>;
+        photo: z.ZodOptional<z.ZodObject<{
+            jpegBase64: z.ZodString;
+            width: z.ZodNumber;
+            height: z.ZodNumber;
+        }, z.core.$strict>>;
         evidence: z.ZodOptional<z.ZodObject<{
             schemaVersion: z.ZodLiteral<1>;
             capturedAt: z.ZodISODateTime;
@@ -350,6 +360,11 @@ declare const WebQaSession: z.ZodObject<{
                 scrollX: z.ZodOptional<z.ZodNumber>;
                 scrollY: z.ZodOptional<z.ZodNumber>;
                 anchor: z.ZodOptional<z.ZodString>;
+                photo: z.ZodOptional<z.ZodObject<{
+                    jpegBase64: z.ZodString;
+                    width: z.ZodNumber;
+                    height: z.ZodNumber;
+                }, z.core.$strict>>;
                 evidence: z.ZodOptional<z.ZodObject<{
                     schemaVersion: z.ZodLiteral<1>;
                     capturedAt: z.ZodISODateTime;
@@ -507,6 +522,11 @@ declare const WebQaSession: z.ZodObject<{
             scrollX: z.ZodOptional<z.ZodNumber>;
             scrollY: z.ZodOptional<z.ZodNumber>;
             anchor: z.ZodOptional<z.ZodString>;
+            photo: z.ZodOptional<z.ZodObject<{
+                jpegBase64: z.ZodString;
+                width: z.ZodNumber;
+                height: z.ZodNumber;
+            }, z.core.$strict>>;
             evidence: z.ZodOptional<z.ZodObject<{
                 schemaVersion: z.ZodLiteral<1>;
                 capturedAt: z.ZodISODateTime;

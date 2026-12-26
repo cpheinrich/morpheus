@@ -2866,3 +2866,7 @@ and only names the secrets a trusted local child needs. Use installed gcloud wit
 login and the project's Zod dependency. Considered @google-cloud/secret-manager 8.1.1 but its
 google-gax dependency and separate application default credential setup add friction for local
 CLI users. CI secret ownership and remote worker enrollment stay unchanged.
+
+## 2026-12-25 — Embedded comment media
+
+Use browser MediaRecorder, canvas and the existing bounded JPEG checks. Considered openai 7.82.1 (updated December 23, no required dependencies). The single server-side transcription request fits fetch and FormData. Host authorization stays outside the shareable handler.

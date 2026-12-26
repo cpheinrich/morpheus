@@ -404,3 +404,17 @@ describe("mountWebQa", () => {
     unmount!();
   });
 });
+
+it("always shows both tools and explains missing dictation configuration without losing text", async () => {
+  mount();
+  const mic = q<HTMLButtonElement>('[aria-label="Dictate comment"]');
+  const photo = q<HTMLButtonElement>('[aria-label="Attach photo"]');
+  expect([mic.disabled, photo.disabled]).toEqual([true, true]);
+  pin(document.getElementById("card")!);
+  type("Keep this");
+  expect([mic.disabled, photo.disabled]).toEqual([false, false]);
+  mic.click();
+  await flush();
+  expect(q(".status").textContent).toContain("OpenAI API key");
+  expect(q<HTMLTextAreaElement>('[aria-label="Comment"]').value).toBe("Keep this");
+});
