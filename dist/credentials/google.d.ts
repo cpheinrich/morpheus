@@ -9,6 +9,13 @@ declare const schema: z.ZodObject<{
     }, z.core.$strict>]>>;
 }, z.core.$strict>;
 type Config = z.infer<typeof schema>;
+type Binding = Config["credentials"][number];
 export declare function googlePointer([project, ...names]: string[]): Config;
+export declare function validate(entry: Binding, data: Buffer): void;
+export declare function runChild(values: {
+    entry: Binding;
+    data: Buffer;
+    aliases?: string[];
+}[], command: string[], cwd: string, clear?: string[]): Promise<number>;
 export declare function googleCredentials(value: unknown, action: string, args: string[], cwd: string): number | Promise<number>;
 export {};

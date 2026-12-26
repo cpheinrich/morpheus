@@ -1,0 +1,173 @@
+import { isUtf8 } from "node:buffer";
+import { z } from "zod";
+import { catalog, googleStore, item, key, slug, week } from "./catalog.js";
+const input = z.strictObject({ name: key, aliases: z.array(key).max(6).optional(), file: z.boolean(), data: z.base64().min(4).max(87384).optional() });
+const change = z.discriminatedUnion("op", [
+    z.strictObject({ op: z.literal("save"), id: z.uuid().optional(), title: item.shape.title,
+        projects: item.shape.projects, fields: z.array(input).min(1).max(12) }),
+    ...["delete", "restore", "retry"].map(op => z.strictObject({ op: z.literal(op), id: z.uuid() })),
+]);
+export class Invalid extends Error {
+}
+function check(ok) {
+    if (!ok)
+        throw new Invalid();
+}
+function decode(f) {
+    if (f.data === undefined)
+        return;
+    const bytes = Buffer.from(f.data, "base64");
+    check(bytes.length <= 65536 && bytes.length && (f.file || (isUtf8(bytes) && !bytes.includes(0))));
+}
+async function publish(store, items, etag, locked = false) {
+    const entries = JSON.stringify(catalog.parse(items));
+    check(Buffer.byteLength(entries) < 16320);
+    const result = await store.request("/" + store.base + "catalog?updateMask=annotations", "PATCH", { etag, annotations: { entries, until: String(locked ? Date.now() + 90000 : 0) } });
+    return z.string().min(1).parse(result.etag);
+}
+async function stage(store, v, previous, items) {
+    const id = previous?.id ?? crypto.randomUUID();
+    const fields = v.fields.map(f => {
+        decode(f);
+        const old = previous?.fields.find(a => a.name === f.name);
+        check(old ? old.file === f.file : f.data !== undefined);
+        return { name: f.name, aliases: old ? old.aliases : f.aliases, file: f.file, version: old?.version ?? "1" };
+    });
+    // Bindings are stable. Changing their names would silently break scripts.
+    check(previous?.fields.every(a => fields.some(f => f.name === a.name)) ?? true);
+    const next = { id, title: v.title, projects: v.projects, updated: Date.now(), fields };
+    const result = catalog.safeParse([...items, next]);
+    check(result.success && Buffer.byteLength(JSON.stringify(result.data)) + fields.length * 20 + 64 < 16320);
+    const path = store.base + id;
+    if (!previous) {
+        await store.request("?secretId=" + path, "POST", { replication: { automatic: {} }, ttl: "604800s" });
+    }
+    for (const [index, f] of v.fields.entries()) {
+        if (!f.data)
+            continue;
+        const response = await store.request("/" + path + ":addVersion", "POST", { payload: { data: f.data } });
+        fields[index].version = z.string().regex(/^[1-9]\d*$/).parse(response.name.split("/").pop());
+    }
+    if (!previous)
+        next.pending = "activate";
+    return next;
+}
+async function setEnabled(store, path, version, enabled) {
+    const target = path + "/versions/" + version;
+    const { state, etag } = await store.request(target);
+    if (state === (enabled ? "ENABLED" : "DISABLED"))
+        return;
+    await store.request(target + (enabled ? ":enable" : ":disable"), "POST", { etag });
+}
+async function retire(store, path, entry) {
+    // Include superseded and abandoned staged versions in deletion.
+    const keep = new Set(entry.deleted ? [] : entry.fields.map(f => f.version));
+    let token = "";
+    do {
+        const page = await store.request(path + "/versions?pageSize=100&pageToken=" + encodeURIComponent(token));
+        for (const v of page.versions ?? []) {
+            const version = v.name.split("/").pop();
+            if (!keep.has(version) && v.state === "ENABLED")
+                await setEnabled(store, path, version, false);
+        }
+        token = page.nextPageToken ?? "";
+    } while (token);
+}
+async function finish(store, entry, others, etag) {
+    const path = "/" + store.base + entry.id;
+    if (entry.pending === "activate" || entry.pending === "restore") {
+        await store.request(path + "?updateMask=expire_time", "PATCH", {});
+        if (entry.deleted) {
+            for (const f of entry.fields)
+                await setEnabled(store, path, f.version, true);
+        }
+        delete entry.deleted;
+    }
+    else {
+        await retire(store, path, entry);
+        if (entry.deleted)
+            await store.request(path + "?updateMask=expire_time", "PATCH", {
+                expireTime: new Date(entry.deleted + week).toISOString(),
+            });
+    }
+    delete entry.pending;
+    await publish(store, [...others, entry], etag);
+}
+export async function update(store, projects, revision, raw) {
+    const { etag, items, until } = await store.read();
+    check(etag === revision && until <= Date.now());
+    const parsed = change.safeParse(raw);
+    check(parsed.success);
+    const cmd = parsed.data;
+    const old = items.find(i => i.id === cmd.id);
+    const others = items.filter(i => i !== old && !(i.deleted && i.deleted + week <= Date.now() && !i.pending));
+    if (cmd.op === "retry") {
+        check(old?.pending);
+        return finish(store, old, others, await publish(store, items, etag, true));
+    }
+    check(!items.some(i => i.pending));
+    if (cmd.op === "save") {
+        check((!cmd.id || old) && !old?.deleted);
+        check(cmd.projects === "*" || cmd.projects.every(p => projects.includes(p)));
+        const lease = await publish(store, items, etag, true);
+        let next;
+        try {
+            next = await stage(store, cmd, old, others);
+        }
+        catch (error) {
+            await publish(store, items, lease);
+            throw error;
+        }
+        if (old && cmd.fields.some(f => f.data))
+            next.pending = "rotate";
+        const rev = await publish(store, [...others, next], lease, !!next.pending);
+        if (next.pending)
+            await finish(store, next, others, rev);
+        return;
+    }
+    check(old);
+    if (cmd.op === "delete") {
+        check(!old.deleted);
+        old.deleted = Date.now();
+    }
+    else
+        check(old.deleted && old.deleted + week > Date.now());
+    old.pending = cmd.op;
+    const rev = await publish(store, [...others, old], etag, true);
+    await finish(store, old, others, rev);
+}
+function validRequest(request, origin) {
+    if (request.method === "GET")
+        return true;
+    return request.method === "POST" && request.headers.get("origin") === origin &&
+        request.headers.get("content-type") === "application/json";
+}
+// The host resolves authenticated membership and the deployment configuration.
+// No project, manager, resource path or Google token comes from the browser.
+export async function secretsResponse(request, host) {
+    const send = (status, body = {}) => Response.json(body, {
+        status, headers: { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+    });
+    try {
+        const write = request.method === "POST";
+        if (!validRequest(request, host.origin))
+            return send(403);
+        if (!await host.authorize(request))
+            return send(403);
+        const projects = z.array(slug).min(1).parse(host.projects);
+        const store = googleStore(host.project, host.manager, await host.token());
+        if (write) {
+            const body = await request.text();
+            if (body.length > 1100000)
+                return send(413);
+            const { revision, change } = JSON.parse(body);
+            await update(store, projects, revision, change);
+        }
+        const { etag, items } = await store.read();
+        return send(200, { projects, revision: etag, items: items.filter(i => i.pending || !i.deleted || i.deleted + week > Date.now()) });
+    }
+    catch (error) {
+        return send(error instanceof Invalid ? 409 : 503);
+    }
+}
+//# sourceMappingURL=server.js.map
