@@ -195,3 +195,68 @@ it("can delete and restore every entry when no further saves fit", async () => {
   for (const id of ids) await s.save({op:"restore",id});
   expect((await s.store.read()).items.map(i=>i.id)).toEqual(ids);
 }, 20000);
+
+const alice = "alice@example.org";
+const bob = "bob@example.org";
+const team = { actor: alice, admins: [alice, bob] };
+
+function teamStore() {
+  const s = mockStore();
+  const policies:string[][] = [];
+  const request = s.store.request.bind(s.store);
+  s.store.request = async (path, method, body) => {
+    if (path.includes(":getIamPolicy")) return {etag:"policy-etag"};
+    if (path.endsWith(":setIamPolicy")) {
+      const {policy} = body as {policy:{etag:string;bindings:{members:string[]}[]}};
+      expect(policy.etag).toBe("policy-etag");
+      policies.push(policy.bindings[0]?.members ?? []);
+      return {};
+    }
+    return request(path,method,body);
+  };
+  async function write(value:unknown, actor=alice) {
+    const {etag}=await s.store.read();
+    await update(s.store,host.projects,etag,value,{...team,actor});
+    return (await s.store.read()).items[0]!;
+  }
+  return {...s,policies,write};
+}
+
+it("applies all-admin Google grants by default and limits both editing and injection after narrowing", async () => {
+  const s = teamStore();
+  const first = await s.write(change);
+  expect(first.readers).toBe("*");
+  expect(s.policies).toEqual([["user:"+alice,"user:"+bob]]);
+  const id=first.id;
+  const narrow={...change,id,readers:[alice],fields:change.fields.map(({name,file})=>({name,file}))};
+  await expect(s.write({...narrow,readers:[alice,"unknown@example.org"]})).rejects.toThrow(Invalid);
+  await expect(s.write({...narrow,readers:[bob]})).rejects.toThrow(Invalid);
+  await expect(s.write({...narrow,fields:change.fields})).rejects.toThrow(Invalid);
+  const only = await s.write(narrow);
+  expect(s.policies.at(-1)).toEqual(["user:"+alice]);
+  expect(s.versions).toHaveLength(2);
+  const {canUse}=await import("../src/credentials/catalog.js");
+  expect(canUse(only,bob)).toBe(false);
+  expect(canUse(only,alice)).toBe(true);
+  await expect(s.write({op:"delete",id},bob)).rejects.toThrow(Invalid);
+  await expect(s.write({...narrow,readers:"*"},bob)).rejects.toThrow(Invalid);
+  await s.write({...narrow,readers:"*"});
+  expect(s.policies.at(-1)).toEqual(["user:"+alice,"user:"+bob]);
+});
+
+it("hides private entries and fails closed outside the approved team",async()=>{
+  const s=teamStore();
+  await s.write({...change,readers:[alice]});
+  const res = await secretsResponse(new Request(origin),{...host,team:{...team,actor:bob}});
+  expect((await res.json()).items).toEqual([]);
+  await expect(s.write(change,"unknown@example.org")).rejects.toThrow();
+  await expect(s.save({...change,readers:"*"})).rejects.toThrow(Invalid);
+});
+
+it("reconciles the admin roster without retaining former readers",async()=>{
+  const {reconcileRoster}=await import("../src/credentials/team.js");
+  const s=teamStore();
+  await s.write(change);
+  await reconcileRoster(s.store,[bob]);
+  expect(s.policies.slice(-2)).toEqual([["user:"+bob],["user:"+bob]]);
+});

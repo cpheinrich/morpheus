@@ -12,7 +12,8 @@ export declare function localStore(config: Manager): {
                 aliases?: string[] | undefined;
             }[];
             updated: number;
-            pending?: "activate" | "rotate" | "delete" | "restore" | undefined;
+            readers?: string[] | "*" | undefined;
+            pending?: "grant" | "activate" | "rotate" | "delete" | "restore" | undefined;
             deleted?: number | undefined;
         }[];
         etag: string;

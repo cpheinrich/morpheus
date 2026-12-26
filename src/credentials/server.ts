@@ -1,10 +1,11 @@
+import { applyReaders, authorized, teamSchema, type Team } from "./team.js";
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
-import { MissingResource, catalog, googleStore, item, key, slug, week, type Item, type Store } from "./catalog.js";
+import { canUse, readers, MissingResource, catalog, googleStore, item, key, slug, week, type Item, type Store } from "./catalog.js";
 
 const input = z.strictObject({ name: key, aliases: z.array(key).max(6).optional(), file: z.boolean(), data: z.base64().min(4).max(87384).optional() });
 const change = z.discriminatedUnion("op", [
-  z.strictObject({ op: z.literal("save"), id: z.uuid().optional(), title: item.shape.title,
+  z.strictObject({ op: z.literal("save"), id: z.uuid().optional(), title: item.shape.title, readers: readers.optional(),
     projects: item.shape.projects, fields: z.array(input).min(1).max(12) }),
   ...(["delete", "restore", "retry"] as const).map(op => z.strictObject({ op: z.literal(op), id: z.uuid() })),
 ]);
@@ -47,7 +48,7 @@ async function stage(store: Store, v: Save, previous: Item | undefined, items: I
   });
   // Bindings are stable. Changing their names would silently break scripts.
   check(previous?.fields.every(a => fields.some(f => f.name === a.name)) ?? true);
-  const next: Item = { id, title: v.title, projects: v.projects, updated: Date.now(), fields };
+  const next: Item = { id, readers: v.readers, title: v.title, projects: v.projects, updated: Date.now(), fields };
   const result = catalog.safeParse([...items, next]);
   check(result.success && fitsRecovery(result.data, next));
   const path = store.base + id;
@@ -60,6 +61,7 @@ async function stage(store: Store, v: Save, previous: Item | undefined, items: I
     fields[index]!.version = z.string().regex(/^[1-9]\d*$/).parse(response.name.split("/").pop());
   }
   if (!previous) next.pending = "activate";
+  else if (JSON.stringify(previous.readers) !== JSON.stringify(next.readers)) next.pending = "grant";
   return next;
 }
 
@@ -84,15 +86,18 @@ async function retire(store: Store, path: string, entry: Item) {
     } while (token);
 }
 
-async function finish(store: Store, entry: Item, others: Item[], etag: string) {
+async function finish(store: Store, entry: Item, others: Item[], etag: string, team?: Team) {
   const path = "/" + store.base + entry.id;
+  if (entry.pending === "grant" || entry.pending === "activate" || entry.pending === "restore") {
+    await applyReaders(store, entry, team);
+  }
   if (entry.pending === "activate" || entry.pending === "restore") {
     await store.request(path + "?updateMask=expire_time", "PATCH", {});
     if (entry.deleted) {
       for (const f of entry.fields) await setEnabled(store, path, f.version, true);
     }
     delete entry.deleted;
-  } else {
+  } else if (entry.pending !== "grant") {
     await retire(store, path, entry);
     if (entry.deleted) await store.request(path + "?updateMask=expire_time", "PATCH", {
       expireTime: new Date(Math.max(entry.deleted + week, Date.now() + 3600000)).toISOString(),
@@ -102,9 +107,9 @@ async function finish(store: Store, entry: Item, others: Item[], etag: string) {
   await publish(store, [...others, entry], etag);
 }
 
-async function resume(store: Store, entry: Item, others: Item[], lease: string) {
+async function resume(store: Store, entry: Item, others: Item[], lease: string, team?: Team) {
   const expired = (entry.deleted ?? entry.updated) + week <= Date.now();
-  if (expired && entry.pending !== "rotate") {
+  if (expired && entry.pending !== "rotate" && entry.pending !== "grant") {
     try {
       await store.request("/" + store.base + entry.id);
     } catch (error) {
@@ -117,25 +122,20 @@ async function resume(store: Store, entry: Item, others: Item[], lease: string) 
     // Honor the original deadline even if an interrupted restore cleared the TTL.
     if (entry.deleted) entry.pending = "delete";
   }
-  await finish(store, entry, others, lease);
+  await finish(store, entry, others, lease, team);
 }
 
-export async function update(store: Store, projects: string[], revision: string, raw: unknown) {
-  const { etag, items, until } = await store.read();
-  check(etag === revision && until <= Date.now());
-  const parsed = change.safeParse(raw);
-  check(parsed.success);
-  const cmd = parsed.data;
-  const old = items.find(i => i.id === cmd.id);
-  const others = items.filter(i => i !== old && !(i.deleted && i.deleted + week <= Date.now() && !i.pending));
-  if (cmd.op === "retry") {
-    check(old?.pending);
-    return resume(store, old, others, await publish(store, items, etag, true));
-  }
-  check(!items.some(i => i.pending));
-  if (cmd.op === "save") {
+async function saveEntry({store,projects,items,others,etag,cmd,old,team}: {
+  store:Store; projects:string[]; items:Item[]; others:Item[]; etag:string; cmd:Save; old?:Item; team?:Team;
+}) {
     check((!cmd.id || old) && !old?.deleted);
     check(cmd.projects === "*" || cmd.projects.every(p => projects.includes(p)));
+    if (team) {
+      cmd.readers ??= old?.readers ?? "*";
+      if (old && JSON.stringify(old.readers) !== JSON.stringify(cmd.readers)) {
+        check(!cmd.fields.some(f => f.data));
+      }
+    }
     const lease = await publish(store, items, etag, true);
     let next: Item;
     try {
@@ -146,8 +146,26 @@ export async function update(store: Store, projects: string[], revision: string,
     }
     if (old && cmd.fields.some(f => f.data)) next.pending = "rotate";
     const rev = await publish(store, [...others, next], lease, !!next.pending);
-    if (next.pending) await finish(store, next, others, rev);
-    return;
+    if (next.pending) await finish(store, next, others, rev, team);
+}
+
+export async function update(store: Store, projects: string[], revision: string, raw: unknown, context?: Team) {
+  const team = context ? teamSchema.parse(context) : undefined;
+  const { etag, items, until } = await store.read();
+  check(etag === revision && until <= Date.now());
+  const parsed = change.safeParse(raw);
+  check(parsed.success);
+  const cmd = parsed.data;
+  const old = items.find(i => i.id === cmd.id);
+  check(authorized(team, old, cmd.op === "save" ? cmd.readers : undefined));
+  const others = items.filter(i => i !== old && !(i.deleted && i.deleted + week <= Date.now() && !i.pending));
+  if (cmd.op === "retry") {
+    check(old?.pending);
+    return resume(store, old, others, await publish(store, items, etag, true), team);
+  }
+  check(!items.some(i => i.pending));
+  if (cmd.op === "save") {
+    return saveEntry({store, projects, items, others, etag, cmd, old, team});
   }
   check(old);
   if (cmd.op === "delete") {
@@ -156,11 +174,11 @@ export async function update(store: Store, projects: string[], revision: string,
   } else check(old.deleted && old.deleted + week > Date.now());
   old.pending = cmd.op;
   const rev = await publish(store, [...others, old], etag, true);
-  await finish(store, old, others, rev);
+  await finish(store, old, others, rev, team);
 }
 
 export type Host = {
-  origin: string; project: string; manager: string; projects: string[];
+  team?: Team; origin: string; project: string; manager: string; projects: string[];
   authorize: (request: Request) => Promise<boolean>;
   token: () => Promise<string>;
 };
@@ -181,16 +199,18 @@ export async function secretsResponse(request: Request, host: Host) {
     const write = request.method === "POST";
     if (!validRequest(request, host.origin)) return send(403);
     if (!await host.authorize(request)) return send(403);
+    const team = host.team ? teamSchema.parse(host.team) : undefined;
     const projects = z.array(slug).min(1).parse(host.projects);
     const store = googleStore(host.project, host.manager, await host.token());
     if (write) {
       const body = await request.text();
       if (body.length > 1100000) return send(413);
       const { revision, change } = JSON.parse(body);
-      await update(store, projects, revision, change);
+      await update(store, projects, revision, change, team);
     }
     const { etag, items } = await store.read();
-    return send(200, { projects, revision: etag, items: items.filter(i => i.pending || !i.deleted || i.deleted + week > Date.now()) });
+    const visible = items.filter(i => !!i.readers === !!team && canUse(i,team?.actor));
+    return send(200, { team, projects, revision: etag, items: visible.filter(i => i.pending || !i.deleted || i.deleted + week > Date.now()) });
   } catch (error) {
     return send(error instanceof Invalid ? 409 : 503);
   }

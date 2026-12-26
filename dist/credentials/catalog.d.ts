@@ -6,10 +6,13 @@ export declare const managerSchema: z.ZodObject<{
     project: z.ZodString;
     manager: z.ZodString;
     consumer: z.ZodString;
+    account: z.ZodOptional<z.ZodEmail>;
 }, z.core.$strict>;
 export type Manager = z.infer<typeof managerSchema>;
 export declare const key: z.ZodString;
+export declare const readers: z.ZodUnion<readonly [z.ZodLiteral<"*">, z.ZodArray<z.ZodEmail>]>;
 export declare const item: z.ZodObject<{
+    readers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"*">, z.ZodArray<z.ZodEmail>]>>;
     id: z.ZodUUID;
     title: z.ZodString;
     projects: z.ZodUnion<readonly [z.ZodLiteral<"*">, z.ZodArray<z.ZodString>]>;
@@ -21,6 +24,7 @@ export declare const item: z.ZodObject<{
     }, z.core.$strict>>;
     updated: z.ZodNumber;
     pending: z.ZodOptional<z.ZodEnum<{
+        grant: "grant";
         activate: "activate";
         rotate: "rotate";
         delete: "delete";
@@ -31,6 +35,7 @@ export declare const item: z.ZodObject<{
 export type Item = z.infer<typeof item>;
 export declare function namesOf(field: Item["fields"][number]): string[];
 export declare const catalog: z.ZodArray<z.ZodObject<{
+    readers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"*">, z.ZodArray<z.ZodEmail>]>>;
     id: z.ZodUUID;
     title: z.ZodString;
     projects: z.ZodUnion<readonly [z.ZodLiteral<"*">, z.ZodArray<z.ZodString>]>;
@@ -42,6 +47,7 @@ export declare const catalog: z.ZodArray<z.ZodObject<{
     }, z.core.$strict>>;
     updated: z.ZodNumber;
     pending: z.ZodOptional<z.ZodEnum<{
+        grant: "grant";
         activate: "activate";
         rotate: "rotate";
         delete: "delete";
@@ -51,6 +57,7 @@ export declare const catalog: z.ZodArray<z.ZodObject<{
 }, z.core.$strict>>;
 export declare const week: number;
 export declare const prefix: (manager: string) => string;
+export declare const canUse: (i: Item, account?: string) => boolean;
 export declare const applies: (i: Item, project: string) => boolean;
 export declare class MissingResource extends Error {
 }
@@ -67,7 +74,8 @@ export declare function googleStore(project: string, manager: string, token: str
                 aliases?: string[] | undefined;
             }[];
             updated: number;
-            pending?: "activate" | "rotate" | "delete" | "restore" | undefined;
+            readers?: string[] | "*" | undefined;
+            pending?: "grant" | "activate" | "rotate" | "delete" | "restore" | undefined;
             deleted?: number | undefined;
         }[];
         etag: string;
