@@ -198,7 +198,7 @@ extension ScreenCommentSession {
 
     /// Persists a fresh pin and its screenshot before the editor opens. One pending pin at a time.
     func stage(_ candidate: ScreenCommentCandidate) throws {
-        guard handoffOption == nil, !isUploading else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
+        guard handoffOption == nil, !batchBusy else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
         guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
         guard pendingDraft == nil else { throw ScreenCommentSessionError.draftUnavailable }
@@ -228,6 +228,12 @@ extension ScreenCommentSession {
         guard pendingDraft == nil, userID != nil,
             let record = records.first(where: { $0.id == recordID }), canEdit(record)
         else { throw ScreenCommentSessionError.draftUnavailable }
+        if var recovery = record.queuedDraft {
+            recovery.editsSavedComment = true
+            pendingDraft = recovery
+            do { try persist() } catch { pendingDraft = nil; throw error }
+            return
+        }
         pendingDraft = ScreenQAPendingDraft(
             id: record.id, metadata: record.metadata, capturedAt: record.capturedAt,
             message: record.message, snapshot: nil, photoIDs: record.photoIDs, editsSavedComment: true)
@@ -259,7 +265,7 @@ extension ScreenCommentSession {
     /// Save: the pending pin becomes a saved comment with the same id and screenshot.
     func savePendingDraft(message: String, reviewAllowed: Bool = false) throws {
         guard let draft = pendingDraft else { throw ScreenCommentSessionError.draftUnavailable }
-        guard handoffOption == nil, !isUploading else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
+        guard handoffOption == nil, !batchBusy else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
         guard draft.pendingOperations.isEmpty else { throw ScreenCommentSessionError.accessoryPending }
         // Keep the text durable even when validation fails, so nothing is lost.
@@ -290,6 +296,7 @@ extension ScreenCommentSession {
         guard let index = records.firstIndex(where: { $0.id == draft.id }), canEdit(records[index])
         else { throw ScreenCommentSessionError.draftUnavailable }
         let original = records[index]
+        records[index].queuedDraft = nil
         records[index].photoIDs = draft.photoIDs
         pendingDraft = nil
         do {
@@ -303,6 +310,7 @@ extension ScreenCommentSession {
             pendingDraft = draft
             throw error
         }
+        retryClips[draft.id] = nil
         if let uid = userID { removeUnusedPhotos(original.photoIDs ?? [], uid: uid) }
     }
 
@@ -319,7 +327,9 @@ extension ScreenCommentSession {
             liveTargets.removeValue(forKey: draft.id)
             try? FileManager.default.removeItem(at: pendingImageURL(draft.id, uid: uid))
         }
-        removeAccessoryFiles(of: draft.id, uid: uid)
+        if !records.contains(where: { $0.id == draft.id && $0.queuedDraft != nil }) {
+            removeAccessoryFiles(of: draft.id, uid: uid)
+        }
         removeUnusedPhotos(draft.photoIDs ?? [], uid: uid)
     }
 
@@ -348,8 +358,9 @@ extension ScreenCommentSession {
         let ownedImages = Set(records.map(\.id) + [pendingDraft?.id].compactMap { $0 })
         let images = children(of: folder).filter { $0.pathExtension == "jpg" }
             .map { ($0, $0.deletingPathExtension().lastPathComponent, ownedImages) }
+        let owners = Set(records.filter { $0.queuedDraft != nil }.map(\.id) + [pendingDraft?.id].compactMap { $0 })
         let draftFolders = children(of: folder.appending(path: "accessories", directoryHint: .isDirectory))
-            .map { ($0, $0.lastPathComponent, Set([pendingDraft?.id].compactMap { $0 })) }
+            .map { ($0, $0.lastPathComponent, owners) }
         // A draft from before revisions keeps its files directly in its folder; leave them.
         let revisionFolders = pendingDraft.flatMap { draft in
             draft.revision.map { revision in

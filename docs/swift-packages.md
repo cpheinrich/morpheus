@@ -222,11 +222,27 @@ uses a canonically equivalent form with a different scalar count. The error expl
 `maximumMessageBytes`.
 
 For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.
-The same ID remains visible on retry and appears in the success alert, where **Copy Batch ID**
-copies it. The ID uses the first two groups of the batch UUID in uppercase, such as
+Send All dismisses Review, waits for every saved clip and locks new pins until upload finishes.
+The toolbar shows queue and upload progress. A failed transcription blocks the batch until
+you retry or edit it and send again. On success the active host copies the batch ID once
+and displays it in the confirmation. A background completion waits for the app to become active. The ID uses the first two groups of the batch UUID in uppercase, such as
 `QA-1ABC23EF-45DE`. The sender and optional handoff receive the full UUID. To look up a batch,
 match the two displayed groups against the stored session UUIDs in the relevant app, then fetch
 all reports with the matched full UUID.
+
+Use `ScreenQADictationControl` for both comments and notes. Pass the microphone phase,
+start and stop actions and optionally elapsed seconds. The control supplies the red waveform,
+clock, stop button, reduced motion support and transcription progress. The host owns microphone
+permission, capture, account checks and service credentials. In the pin editor register
+`screenQADictationSave(phase:finish:)` with distinct recording and transcribing phases, otherwise
+nil. Finish stops capture and returns a repeatable async operation yielding only the transcript.
+Transfer any existing `ScreenQAClip` to share a request started by Stop. Do not cancel transferred
+work on disappearance or write to the old editor binding. The session appends the result to
+the matching pin, preserving pin order. Legacy accessories keep their busy behavior.
+
+iOS grants limited background execution for dictation and upload. Host senders must be
+idempotent. If iOS terminates the process, reopen Review to retry. An unfinished pin stays
+blocked, and only hosts that persist their own audio can recover the recording after relaunch.
 
 Host-owned review screens can use `ScreenQAReviewNotes` with their own title, prompt, accessibility
 identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfiguration.Dictation`

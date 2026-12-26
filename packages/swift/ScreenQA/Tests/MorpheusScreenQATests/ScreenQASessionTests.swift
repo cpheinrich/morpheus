@@ -883,3 +883,132 @@ private final class SendGate {
         continuation = nil
     }
 }
+
+@MainActor
+struct ScreenQATranscriptionTests {
+    @Test func overlappingRecordingsDrainBeforeOneOrderedUpload() async throws {
+        let account = UUID().uuidString
+        let session = makeSession()
+        session.useAccount(account)
+        defer { try? session.discard() }
+        let first = SendGate()
+        let second = SendGate()
+        var stopped = 0
+        for (gate, text) in [(first, "First"), (second, "Second")] {
+            let pin = try syntheticCandidate()
+            try session.stage(pin)
+            try session.queueRecording(id: pin.id.uuidString, message: stopped == 0 ? "Typed" : "") {
+                stopped += 1
+                return { try await gate.wait(); return text }
+            }
+            #expect(session.pendingDraft == nil)
+        }
+        #expect(stopped == 2)
+        #expect(session.transcriptions.count == 2)
+        let reference = session.batchReference
+        var uploads: [String] = []
+        let send: ScreenCommentSession.Sender = { record, _, _, _, _, _ in uploads.append(record.message) }
+        let submission = Task { await session.submit(currentUserID: account, isAllowed: true, send: send) }
+        try await waitUntil { session.isUploading }
+        await session.submit(currentUserID: account, isAllowed: true, send: send)
+        #expect(throws: ScreenCommentSessionError.self) { try session.stage(syntheticCandidate()) }
+        second.open()
+        try await waitUntil { session.transcriptions.count == 1 }
+        #expect(session.transcribing)
+        #expect(session.records.map(\.message) == ["Typed", "Second"])
+        #expect(uploads.isEmpty)
+        first.open()
+        await submission.value
+        #expect(!session.transcribing)
+        #expect(uploads == ["Typed First", "Second"])
+        #expect(session.completedBatchReference == reference)
+        #expect(session.didComplete)
+        #expect(!session.batchBusy)
+    }
+
+    @Test func failedClipNeverUploadsPartialTextAndCanRetry() async throws {
+        let account = UUID().uuidString
+        let session = makeSession()
+        session.useAccount(account)
+        defer { try? session.discard() }
+        let pin = try syntheticCandidate()
+        let id = pin.id.uuidString
+        try session.stage(pin)
+        var attempts = 0
+        try session.queueRecording(id: id, message: "Typed") {
+            return {
+                attempts += 1
+                if attempts == 1 { throw CancellationError() }
+                return "Spoken"
+            }
+        }
+        var sent = [String]()
+        let send: ScreenCommentSession.Sender = { record, _, _, _, _, _ in sent.append(record.message) }
+        await session.submit(currentUserID: account, isAllowed: true, send: send)
+        #expect(sent.isEmpty)
+        #expect(session.failedRecordID == id)
+        let restored = makeSession()
+        restored.useAccount(account)
+        await restored.submit(currentUserID: account, isAllowed: true, send: send)
+        #expect(sent.isEmpty)
+        #expect(restored.failedRecordID == id)
+        session.retryTranscription(id)
+        session.retryTranscription(id)
+        await session.submit(currentUserID: account, isAllowed: true, send: send)
+        #expect(sent == ["Typed Spoken"])
+        #expect(attempts == 2)
+    }
+
+    @Test func accountChangeDetachesQueuedSendAndLateTranscript() async throws {
+        let session = makeSession()
+        let account = UUID().uuidString
+        session.useAccount(account)
+        let gate = SendGate()
+        let pin = try syntheticCandidate()
+        try session.stage(pin)
+        try session.queueRecording(id: pin.id.uuidString, message: "") {
+            return { try await gate.wait(); return "Old account" }
+        }
+        let task = Task {
+            await session.submit(currentUserID: account, isAllowed: true) { _, _, _, _, _, _ in
+                Issue.record("Detached batch sent")
+            }
+        }
+        try await waitUntil { session.isUploading }
+        session.useAccount(UUID().uuidString)
+        try addComments(1, to: session)
+        gate.open()
+        await task.value
+        #expect(session.records.map(\.message) == ["Comment 1"])
+        #expect(!session.transcribing && !session.batchBusy)
+        try session.discard()
+        session.useAccount(account)
+        #expect(session.records.first?.queuedDraft != nil)
+        try session.discard()
+    }
+}
+
+@MainActor
+struct ScreenQAClipTests {
+    @Test func savingDuringStopSharesOneRequest() async throws {
+        var calls = 0
+        let gate = SendGate()
+        let work = ScreenQAClip {
+            calls += 1
+            try await gate.wait()
+            return "Done"
+        }
+        let editor = Task { try await work.transcript() }
+        try await waitUntil { calls == 1 }
+        editor.cancel()
+        let saved = Task { try await work.transcript() }
+        await Task.yield()
+        gate.open()
+        _ = await editor.result
+        _ = await saved.result
+        #expect(calls == 1)
+        let words = try await work.transcript()
+        #expect(words == "Done")
+        #expect(calls == 1)
+    }
+}
