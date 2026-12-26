@@ -224,14 +224,33 @@ build can still be edited. Text keeps its exact Unicode representation, includin
 uses a canonically equivalent form with a different scalar count. The error explains the active limit. The separate handoff uses
 `maximumMessageBytes`.
 
-For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.
-Send All dismisses Review, waits for every saved clip and locks new pins until upload finishes.
-The toolbar shows queue and upload progress. A failed transcription blocks the batch until
-you retry or edit it and send again. On success the active host copies the batch ID once
-and displays it in the confirmation. A background completion waits for the app to become active. The ID uses the first two groups of the batch UUID in uppercase, such as
-`QA-1ABC23EF-45DE`. The sender and optional handoff receive the full UUID. To look up a batch,
-match the two displayed groups against the stored session UUIDs in the relevant app, then fetch
-all reports with the matched full UUID.
+For manually pinned iOS comments, Send All dismisses Review, waits for saved clips and locks
+new pins until upload finishes. A failed transcription blocks the batch until you retry or
+edit it and send again. On success the active host copies the batch ID once. The alert title
+emphasizes the clipboard confirmation. Background completion waits for the app to become active.
+
+For new integrations pass the project's roadmap prefix from `morpheus.json` and a durable
+reservation callback. The full session UUID remains the sender and handoff identifier.
+
+```swift
+let references = ScreenQABatchReferences(projectPrefix: "DW") { account, sessionID, candidate in
+    try await registry.reserve(account: account, sessionID: sessionID, candidate: candidate)
+}
+let session = ScreenCommentSession(appName: "Example", batchReferences: references)
+```
+
+The host owns the authenticated registry. In one transaction return any existing binding for
+the account and UUID, otherwise claim the proposed ID only if unused project-wide and store
+both directions. Return nil only for a collision. Throw on other failures. A candidate such as
+`DW-QA-A7B` uses three uppercase letters or digits (46,656 possibilities). The package tries
+up to eight candidates per Send before asking for a retry. It reserves before uploading,
+so an unissued candidate never appears in Review or on the clipboard. The registry must
+return the same binding after a lost response, partial upload or relaunch. Never recycle IDs.
+Look up the exact receipt in that registry, check access and fetch all pins by full UUID.
+
+Apps without a registry retain the legacy Review and receipt format. Existing references such
+as `QA-1ABC23EF-45DE` remain searchable by the first two groups of the stored session UUID.
+No backfill is needed. Keep this lookup available when adopting short IDs.
 
 Use `ScreenQADictationControl` for both comments and notes. Pass the microphone phase,
 start and stop actions and optionally elapsed seconds. The control supplies the red waveform,
