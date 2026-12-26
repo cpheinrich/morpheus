@@ -237,6 +237,8 @@ Missing controls show setup alerts without requesting permissions or changing te
 For OpenAI transcription, keep the API key on the host’s server. The package cannot inspect that
 key. A supplied accessory owns its own service errors. Photo attachment needs a photo sender,
 independent of transcription. Read-only notes hide input actions.
+Standalone `ScreenQAReviewNotes` has no public photo binding and always shows photo setup help
+when editable. The built-in durable editor and batch Notes can use the configured photo sender.
 
 ### Photos attached to Screen Comments
 
