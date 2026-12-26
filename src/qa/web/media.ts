@@ -21,7 +21,7 @@ export async function readPhoto(file: File): Promise<WebQaPhoto> {
 }
 
 const setup = "Set up this project's OpenAI API key on the server to dictate comments.";
-export async function dictate(endpoint: string, accountKey: string, signal: AbortSignal, ready: (stop: () => void) => void): Promise<string> {
+export async function dictate(endpoint: string, accountKey: string, signal: AbortSignal, ready: (stop: () => void) => void, stopped: () => void): Promise<string> {
   const request = async (body?: Blob) => {
     const result = await fetch(endpoint, {
       method: "POST", signal, body, mode: "same-origin", redirect: "error",
@@ -59,5 +59,6 @@ export async function dictate(endpoint: string, accountKey: string, signal: Abor
     stream.getTracks().forEach(track => track.stop());
   }
   signal.throwIfAborted();
+  stopped();
   return (await (await request(new Blob(parts, { type: mimeType }))).json()).text;
 }

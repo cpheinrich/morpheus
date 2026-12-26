@@ -1,3 +1,19 @@
+async function readAudio(request: Request, type: string) {
+  const max = 4_000_000;
+  const reader = request.body?.getReader();
+  if (!reader || Number(request.headers.get("content-length")) > max) return 413;
+  const parts: ArrayBuffer[] = [];
+  let length = 0;
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    length += chunk.value.byteLength;
+    if (length > max) { await reader.cancel(); return 413; }
+    parts.push(new Uint8Array(chunk.value).buffer);
+  }
+  return length ? new Blob(parts, { type }) : 400;
+}
+
 /** Server only. The host must check origin, QA access and account before calling. */
 export async function dictateWebQa(request: Request, key = process.env.OPENAI_API_KEY?.trim() || process.env.OPENAI_DEFAULT_API_KEY?.trim()): Promise<Response> {
   const reply = (status: number, text = "") => Response.json({ text }, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -5,22 +21,11 @@ export async function dictateWebQa(request: Request, key = process.env.OPENAI_AP
   if (request.headers.get("x-qa-check") === "1") return reply(200);
   const type = request.headers.get("content-type")?.split(";")[0]?.trim();
   if (type !== "audio/mp4" && type !== "audio/webm") return reply(415);
-  const max = 4_000_000;
-  const reader = request.body?.getReader();
-  if (!reader || Number(request.headers.get("content-length")) > max) return reply(413);
-  const parts: ArrayBuffer[] = [];
-  let length = 0;
   try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      length += chunk.value.byteLength;
-      if (length > max) { await reader.cancel(); return reply(413); }
-      parts.push(chunk.value.slice().buffer);
-    }
-    if (!length) return reply(400);
+    const audio = await readAudio(request, type);
+    if (typeof audio === "number") return reply(audio);
     const form = new FormData();
-    form.set("file", new Blob(parts, { type }), type === "audio/mp4" ? "pin.m4a" : "pin.webm");
+    form.set("file", audio, type === "audio/mp4" ? "pin.m4a" : "pin.webm");
     form.set("model", "gpt-4o-mini-transcribe");
     const result = await fetch("https://api.openai.com/v1/audio/transcriptions", {
       method: "POST", headers: { Authorization: "Bearer " + key }, body: form, signal: AbortSignal.timeout(45000), redirect: "error",

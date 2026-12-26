@@ -235,7 +235,7 @@ test("makes a pin's capture failure visible and still sends the feedback", async
   expect(posted[0]?.comments[0]).toMatchObject({ text: "Feedback without a screenshot", scope: "page", evidence: { input: "right-click", status: { kind: "unavailable", reason: "snapshot-limit" } } });
 });
 
-test("selected photo survives reload separately from automatic evidence", async ({ page }) => {
+test("selected photo survives reload separately from automatic evidence", async ({ page }, testInfo) => {
   await page.route("https://qa.example.test/", route => route.fulfill({ contentType: "text/html", body: "<h1>Sample</h1>" }));
   await page.goto("https://qa.example.test/");
   const script = await productionBundle() + `
@@ -253,8 +253,48 @@ test("selected photo survives reload separately from automatic evidence", async 
   await page.getByLabel("Comment", {exact:true}).fill("Selected example");
   await page.locator('input[type=file]').setInputFiles({ name: "input.png", mimeType: "image/png", buffer });
   await expect(page.getByRole("button", { name: "Remove photo" })).toBeVisible();
+  if (process.env.QA_EVIDENCE_DIR) await page.screenshot({path: join(process.env.QA_EVIDENCE_DIR, "photo-" + testInfo.project.name + ".png")});
   await page.reload();
   await page.addScriptTag({ content: script });
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator("body")).toHaveAttribute("data-photo", "/9j/");
+});
+
+test("checks setup, records and shows progress on automatic stop", async ({ page }, testInfo) => {
+  await page.route("https://qa.example.test/", route => route.fulfill({ contentType: "text/html", body: "<h1>Sample</h1>" }));
+  let configured = false;
+  let finish!: () => void;
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  await page.route("**/dictate", async route => {
+    if (!configured) return route.fulfill({ status: 503 });
+    if (!route.request().headers()["x-qa-check"]) await hold;
+    return route.fulfill({ json: { text: "Dictated words" } });
+  });
+  await page.goto("https://qa.example.test/");
+  await page.addScriptTag({ content: await productionBundle() + `
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: async () => ({getTracks: () => []}) } });
+    window.MediaRecorder = class {
+      static isTypeSupported(){return true}
+      start(){this.state = "recording";window.autoStop = () => this.stop()}
+      stop(){this.state = "inactive";this.ondataavailable({data:new Blob(["sample"])});this.onstop()}
+    };
+    ProductionQA.mountWebQa({ project:"Fixture",accountKey:"test",canBuild:false,onClose(){},dictationUrl:"/dictate" });` });
+  const capture = async (state: string) => {
+    if (process.env.QA_EVIDENCE_DIR) await page.screenshot({path: join(process.env.QA_EVIDENCE_DIR, state + "-" + testInfo.project.name + ".png")});
+  };
+  await page.getByRole("heading").click({button:"right"});
+  const mic = page.getByLabel("Dictate comment");
+  await mic.click();
+  await expect(page.getByText(/OpenAI API key/)).toBeVisible();
+  await capture("setup");
+  configured = true;
+  await mic.click();
+  await expect(page.getByLabel("Stop recording")).toBeVisible();
+  await capture("recording");
+  await page.evaluate("window.autoStop()");
+  await expect(mic).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText("Transcribing…")).toBeVisible();
+  await capture("transcribing");
+  finish();
+  await expect(page.getByLabel("Comment", {exact:true})).toHaveValue("Dictated words");
 });

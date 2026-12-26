@@ -171,9 +171,7 @@ export function mountWebQa(options) {
     mic.onclick = async () => {
         if (stopRecording) {
             stopRecording();
-            stopRecording = undefined;
             mic.disabled = true;
-            setStatus("Transcribing…");
             return;
         }
         const pin = focused();
@@ -191,6 +189,13 @@ export function mountWebQa(options) {
                 mic.setAttribute("aria-label", mic.title);
                 mic.setAttribute("aria-pressed", "true");
                 setStatus("Recording · tap again to transcribe (2 minutes max)");
+            }, () => {
+                stopRecording = undefined;
+                mic.disabled = true;
+                mic.setAttribute("aria-pressed", "false");
+                mic.title = "Dictate comment";
+                mic.setAttribute("aria-label", mic.title);
+                setStatus("Transcribing…");
             });
             if (signal.aborted)
                 return;

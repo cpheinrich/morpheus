@@ -188,7 +188,7 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
     render();
   }
   mic.onclick = async () => {
-    if (stopRecording) { stopRecording(); stopRecording = undefined; mic.disabled = true; setStatus("Transcribing…"); return; }
+    if (stopRecording) { stopRecording(); mic.disabled = true; return; }
     const pin = focused();
     if (!pin || task) return;
     taskPin = pin.id;
@@ -203,6 +203,13 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
         mic.setAttribute("aria-label", mic.title);
         mic.setAttribute("aria-pressed", "true");
         setStatus("Recording · tap again to transcribe (2 minutes max)");
+      }, () => {
+        stopRecording = undefined;
+        mic.disabled = true;
+        mic.setAttribute("aria-pressed", "false");
+        mic.title = "Dictate comment";
+        mic.setAttribute("aria-label", mic.title);
+        setStatus("Transcribing…");
       });
       if (signal.aborted) return;
       const drafts = session.drafts.map(d => {
