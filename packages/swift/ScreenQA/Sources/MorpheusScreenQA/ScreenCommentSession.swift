@@ -259,6 +259,7 @@ public struct ScreenCommentRecord: Codable, Identifiable {
     public var qa: ScreenCommentReviewState?
     public var snapshot: QASnapshot? = nil
     var photoIDs: [UUID]? = nil
+    var queuedDraft: ScreenQAPendingDraft? = nil
 
     /// An existing report only confirms a retry if it contains the text being sent. Older drafts
     /// may have lost the original send's acknowledgment before the app recorded it locally.
@@ -425,11 +426,12 @@ public final class ScreenCommentSession: ObservableObject {
     @Published public private(set) var uploadProgress = 0.0
     @Published public var uploadError: String?
     @Published public var didComplete = false
+    var copiedReference: String?
     /// The batch that completed, available after its draft has been cleared.
     private(set) var completedBatchReference: String?
     /// The comment being sent right now, for its row's status.
     @Published public private(set) var sendingRecordID: String?
-    private(set) var failedRecordID: String?
+    var failedRecordID: String?
 
     var savedCount: Int { records.filter(\.uploaded).count }
     var remainingCount: Int { records.count - savedCount }
@@ -461,7 +463,9 @@ public final class ScreenCommentSession: ObservableObject {
     public let reviewer: (any ScreenCommentReviewer)?
     /// The Application Support folder that holds each account's protected draft.
     private let folderName: String
-    private let makeBackgroundRuntime: @MainActor () -> any ScreenQABackgroundRuntime
+    @Published var transcriptions: [String: (token: UUID, task: Task<Void, Never>)] = [:]
+    var retryClips: [String: ScreenQATranscription] = [:]
+    let makeBackgroundRuntime: @MainActor () -> any ScreenQABackgroundRuntime
     /// How long a send may go without any progress before the screen stops waiting on it. The
     /// send itself is never cancelled: Storage and Firestore keep retrying, and every stage is
     /// idempotent on the report's stable id, so a later Send joins or finishes it.
@@ -493,8 +497,8 @@ public final class ScreenCommentSession: ObservableObject {
     var readStoredData: (URL) throws -> Data = { try Data(contentsOf: $0) }
     private var protectedDataObserver: NSObjectProtocol?
     var liveTargets: [String: ScreenCommentLiveTarget] = [:]
-    private var reviewTasks: [String: Task<Void, Never>] = [:]
-    private var reviewTaskTokens: [String: UUID] = [:]
+    var reviewTasks: [String: Task<Void, Never>] = [:]
+    var reviewTaskTokens: [String: UUID] = [:]
 
     /// - Parameters:
     ///   - appName: the app's name in progress and error copy.
@@ -542,6 +546,7 @@ public final class ScreenCommentSession: ObservableObject {
     public func useAccount(_ uid: String?) {
         // The same account reloads only when its stored draft could not be read before.
         guard userID != uid || (uid != nil && draftStorageUnavailable) else { return }
+        cancelTranscriptions()
         detachUpload()
         failedRecordID = nil
         // The previous account's waiting submit, if any, no longer holds this screen.
@@ -643,7 +648,7 @@ public final class ScreenCommentSession: ObservableObject {
     public func add(_ candidate: ScreenCommentCandidate, message: String) throws {
         guard handoffOption == nil else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
-        guard !isUploading else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
+        guard !batchBusy else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard records.count < 20 else { throw ScreenCommentSessionError.tooManyComments }
         try textLimits.validate(comment: message)
         let record = ScreenCommentRecord(
@@ -674,7 +679,7 @@ public final class ScreenCommentSession: ObservableObject {
     }
 
     func canEdit(_ record: ScreenCommentRecord) -> Bool {
-        userID != nil && !isUploading && uploadTask == nil && handoffOption == nil
+        userID != nil && !batchBusy && handoffOption == nil && transcriptions[record.id] == nil
             && !record.uploaded && record.sendStarted != true
     }
 
@@ -783,6 +788,8 @@ public final class ScreenCommentSession: ObservableObject {
             failedRecordID = nil
             uploadError = nil
         }
+        transcriptions.removeValue(forKey: record.id)?.task.cancel()
+        retryClips[record.id] = nil
         reviewTasks.removeValue(forKey: record.id)?.cancel()
         reviewTaskTokens.removeValue(forKey: record.id)
         try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid))
@@ -837,6 +844,7 @@ public final class ScreenCommentSession: ObservableObject {
         batchPhotoIDs = []
         liveTargets = [:]
         if !keepsPending { sessionID = UUID().uuidString }
+        cancelTranscriptions()
         detachUpload()
         failedRecordID = nil
         uploadProgress = 0
@@ -865,7 +873,7 @@ public final class ScreenCommentSession: ObservableObject {
 
     public func retryReview(for recordID: String) {
         guard reviewer != nil, !isUploading, let index = records.firstIndex(where: { $0.id == recordID }),
-            !records[index].uploaded
+            records[index].queuedDraft == nil, !records[index].uploaded
         else { return }
         reviewTasks.removeValue(forKey: recordID)?.cancel()
         reviewTaskTokens.removeValue(forKey: recordID)
@@ -881,7 +889,7 @@ public final class ScreenCommentSession: ObservableObject {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard reviewer != nil, !trimmed.isEmpty, !isUploading, reviewTasks[recordID] == nil,
             let index = records.firstIndex(where: { $0.id == recordID }),
-            !records[index].uploaded
+            records[index].queuedDraft == nil, !records[index].uploaded
         else { return }
         var qa = records[index].qa ?? ScreenCommentReviewState()
         qa.turns.append(ScreenCommentQATurn(role: "user", text: String(trimmed.prefix(3000))))
@@ -894,7 +902,7 @@ public final class ScreenCommentSession: ObservableObject {
     private func startReview(for recordID: String) {
         guard reviewer != nil, reviewTasks[recordID] == nil,
             let index = records.firstIndex(where: { $0.id == recordID }),
-            !records[index].uploaded
+            records[index].queuedDraft == nil, !records[index].uploaded
         else { return }
         var qa = records[index].qa ?? ScreenCommentReviewState()
         qa.status = .checking
@@ -983,6 +991,7 @@ public final class ScreenCommentSession: ObservableObject {
             uploadError = ScreenCommentSessionError.developerModeRequired.localizedDescription
             return
         }
+        guard await finishRecordings(uid: uid) else { return }
         do {
             try prepareSubmission(
                 uid: uid, checksPhotos: sendWithPhotos != nil, handoff: handoff, maximumBytes: maximumHandoffMessageBytes)
@@ -1021,6 +1030,25 @@ public final class ScreenCommentSession: ObservableObject {
         }
     }
 
+    private func finishRecordings(uid: String) async -> Bool {
+        if transcribing {
+            let waiter = UUID()
+            activeWaiter = waiter
+            isUploading = true
+            uploadError = nil
+            for job in Array(transcriptions.values) { await job.task.value }
+            guard activeWaiter == waiter, userID == uid else { return false }
+            activeWaiter = nil
+            isUploading = false
+        }
+        if let pending = records.first(where: { $0.queuedDraft != nil }) {
+            failedRecordID = pending.id
+            uploadError = "Transcription unfinished. Retry or edit the comment in Review, then send again."
+            return false
+        }
+        return true
+    }
+
     private func prepareSubmission(uid: String, checksPhotos: Bool, handoff: Bool?, maximumBytes: Int) throws {
         if let index = records.firstIndex(where: { isPendingEdit(of: $0.id) }) {
             failedRecordID = records[index].id
@@ -1028,7 +1056,10 @@ public final class ScreenCommentSession: ObservableObject {
         }
         try textLimits.validate(notes: notes)
         try validatePendingRecords { record in
-            if record.sendStarted != true { try textLimits.validate(comment: record.message) }
+            if record.sendStarted != true {
+                try textLimits.validate(comment: record.message)
+                guard textLimits.allowsSaveAttempt(record.message) else { throw ScreenCommentSessionError.draftUnavailable }
+            }
         }
         // Check local files before selecting a handoff or locking a report.
         if checksPhotos, uploadTask == nil {

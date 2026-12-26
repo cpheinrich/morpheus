@@ -188,7 +188,21 @@ struct ScreenCommentToolbar: View {
         let title = Text("Review \(session.records.count)")
         let hasQuestion = session.hasUnansweredQuestion
         return Button(action: onReview) {
-            pill(title, symbol: "text.bubble", textInset: hasQuestion ? 12 : 6)
+            Group {
+                if session.transcribing && !session.batchBusy {
+                    HStack(spacing: 3) {
+                        activityIndicator
+                        title.lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity).frame(height: Self.buttonDiameter)
+                    .foregroundStyle(Self.labelColor)
+                    .screenQAGlass(interactive: true)
+                    .frame(height: ScreenCommentLauncher.size)
+                    .contentShape(Rectangle())
+                } else {
+                    pill(title, symbol: "text.bubble", textInset: hasQuestion ? 12 : 6)
+                }
+            }
                 .overlay(alignment: .topTrailing) {
                     if hasQuestion {
                         Circle().fill(Color.orange).frame(width: 7, height: 7)
@@ -197,18 +211,36 @@ struct ScreenCommentToolbar: View {
                 }
         }
         .accessibilityLabel(title)
-        .accessibilityValue(hasQuestion ? Text("Unanswered question") : Text(""))
+        .accessibilityValue(session.transcribing ? Text("Transcribing comments") : hasQuestion ? Text("Unanswered question") : Text(""))
         .accessibilityIdentifier("reviewScreenComments")
+    }
+
+    private var activityIndicator: some View {
+        Image(systemName: "circle.dotted")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(Self.labelColor)
+            .symbolEffect(.rotate, options: .repeating)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var sessionButtons: some View {
         reviewButton
-        Button(action: onSend) {
-            pill(Text("Send All"), symbol: "paperplane.fill",
-                 foreground: session.records.isEmpty || session.isUploading ? .secondary : Self.labelColor)
+        Button(action: session.batchBusy || session.uploadError != nil ? onReview : onSend) {
+            if session.batchBusy {
+                let progress = Int(100 * session.uploadProgress / Double(max(1, session.records.count)))
+                HStack(spacing: 4) {
+                    activityIndicator
+                    Text(session.transcribing ? "Queued" : session.remainingCount == 0 ? "Finishing" : "\(progress)%")
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .frame(maxWidth: .infinity).frame(height: Self.buttonDiameter)
+                .screenQAGlass(interactive: true)
+            } else {
+                pill(session.uploadError == nil ? Text("Send All") : Text("Retry"), symbol: "paperplane.fill",
+                     foreground: session.records.isEmpty ? .secondary : Self.labelColor)
+            }
         }
-        .disabled(session.records.isEmpty || session.isUploading)
-        .accessibilityLabel("Send All")
+        .disabled(session.records.isEmpty)
         .accessibilityIdentifier("sendScreenCommentsFromHeader")
         Button(action: onExit) {
             Text("Exit")
@@ -218,7 +250,7 @@ struct ScreenCommentToolbar: View {
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())
         }
-        .disabled(session.isUploading)
+        .disabled(session.batchBusy)
         .accessibilityLabel("Exit")
         .accessibilityIdentifier("closeScreenComments")
     }
@@ -252,8 +284,8 @@ struct ScreenCommentToolbar: View {
                 .frame(width: ScreenCommentLauncher.size, height: ScreenCommentLauncher.size)
                 .contentShape(Rectangle())
         }
-        .disabled(session.isUploading || session.handoffOption != nil)
-        .opacity(session.isUploading || session.handoffOption != nil ? 0.6 : 1)
+        .disabled(session.batchBusy || session.handoffOption != nil)
+        .opacity(session.batchBusy || session.handoffOption != nil ? 0.6 : 1)
         .accessibilityLabel(isPlacing ? "Cancel comment placement" : "Add comment")
         .accessibilityIdentifier(isPlacing ? "cancelScreenCommentPlacement" : "addScreenComment")
     }
@@ -418,7 +450,8 @@ extension ScreenCommentOverlay {
             photos: draft == nil ? nil : session.commentPhotoAccess(configuration),
             recovered: draft != nil && recoveredDraftID == candidate.id.uuidString,
             editsSavedComment: savedIndex != nil,
-            onDiscard: draft == nil ? nil : { try session.discardPendingDraft() }
+            onDiscard: draft == nil ? nil : { try session.discardPendingDraft() },
+            recordingSession: draft == nil ? nil : session
         ) { message in
             try onSave(candidate, message)
         }
@@ -513,6 +546,9 @@ struct ScreenCommentEditor: View {
     let onDiscard: (() throws -> Void)?
     @State private var localMessage: String
     @State private var errorMessage: String?
+    let metadataID: String
+    let recordingSession: ScreenCommentSession?
+    @StateObject private var bridge = ScreenQADictationBridge()
     @State private var dictationBusy = false
     @State private var importingPhotos = false
     @State private var confirmingDiscard = false
@@ -527,7 +563,7 @@ struct ScreenCommentEditor: View {
         savedMessage: String? = nil, limits: ScreenQATextLimits = ScreenQATextLimits(),
         draft: Binding<String>? = nil, photos: ScreenQAPhotoAccess? = nil,
         recovered: Bool = false, editsSavedComment: Bool = false,
-        onDiscard: (() throws -> Void)? = nil,
+        onDiscard: (() throws -> Void)? = nil, recordingSession: ScreenCommentSession? = nil,
         onSave: @escaping (String) throws -> Void
     ) {
         self.limits = limits
@@ -536,6 +572,8 @@ struct ScreenCommentEditor: View {
         self.recovered = recovered
         self.editsSavedComment = editsSavedComment
         self.onDiscard = onDiscard
+        self.metadataID = recordingSession?.pendingDraft?.id ?? ""
+        self.recordingSession = recordingSession
         self.theme = theme
         self.dictation = dictation
         self.image = image
@@ -585,6 +623,7 @@ struct ScreenCommentEditor: View {
                                 photos: photos, editable: true, importing: $importingPhotos,
                                 dictation: dictation, text: messageBinding, busy: $dictationBusy
                             ) { messageFocused = false }
+                            .environment(\.screenQADictationBridge, recordingSession == nil ? nil : bridge)
                         }
                     }
                     .id("commentEditor")
@@ -619,12 +658,17 @@ struct ScreenCommentEditor: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         do {
-                            try onSave(message.trimmingCharacters(in: .whitespacesAndNewlines))
+                            let value = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if let finish = bridge.finish, let recordingSession {
+                                try recordingSession.queueRecording(id: metadataID, message: value, operationID: bridge.operationID, finish: finish)
+                            } else {
+                                try onSave(value)
+                            }
                             dismiss()
                         } catch { errorMessage = error.localizedDescription }
                     }
                     .disabled(
-                        importingPhotos || dictationBusy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        importingPhotos || (bridge.finish == nil && (dictationBusy || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                             || !limits.allowsSaveAttempt(message)
                     )
                     .accessibilityIdentifier("saveScreenComment")
@@ -698,6 +742,7 @@ struct ScreenCommentReview: View {
     private func send() {
         guard !notesDictationBusy, !importingBatchPhotos else { return }
         let choice = canHandOff && handOff ? handoffOption : nil
+        dismiss()
         Task { await configuration.submit(session, handoff: choice) }
     }
 
@@ -783,7 +828,7 @@ struct ScreenCommentReview: View {
                         card(for: record, number: index + 1)
                     }
                     Button("Discard session", role: .destructive) { discardConfirmation = true }
-                        .disabled(session.isUploading)
+                        .disabled(session.batchBusy)
                         .padding(.top, 9)
                 }
                 .padding(18)
@@ -796,7 +841,7 @@ struct ScreenCommentReview: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }.disabled(session.isUploading)
+                    Button("Done") { dismiss() }
                 }
             }
             .navigationDestination(for: String.self) { recordID in
@@ -819,7 +864,8 @@ struct ScreenCommentReview: View {
                                 draft: isDurable ? session.pendingTextBinding : nil,
                                 photos: isDurable ? session.commentPhotoAccess(configuration) : nil,
                                 editsSavedComment: session.isPendingEdit(of: record.id),
-                                onDiscard: isDurable ? { try session.discardPendingDraft() } : nil
+                                onDiscard: isDurable ? { try session.discardPendingDraft() } : nil,
+                                recordingSession: isDurable ? session : nil
                             ) { message in
                                 if session.pendingDraft?.id == record.id {
                                     try session.savePendingDraft(message: message, reviewAllowed: configuration.canComment)
@@ -844,7 +890,7 @@ struct ScreenCommentReview: View {
             .onChange(of: session.didComplete) { _, complete in
                 if complete { dismiss() }
             }
-            .interactiveDismissDisabled(session.isUploading)
+
         }
     }
 
@@ -864,7 +910,9 @@ struct ScreenCommentReview: View {
             if showsCounts {
                 Text(countTitle).font(.caption.weight(.semibold))
             }
-            if session.isUploading {
+            if session.batchBusy && session.transcribing {
+                ProgressView("Waiting for transcription…")
+            } else if session.batchBusy {
                 if session.remainingCount == 0 {
                     ProgressView()
                 } else {
@@ -872,15 +920,12 @@ struct ScreenCommentReview: View {
                 }
                 Text(uploadProgressTitle)
                     .font(.caption.weight(.semibold))
-                Text(
-                    session.isHandoffPending
-                        ? "Keep \(session.appName) open until the handoff finishes."
-                        : "Keep \(session.appName) open until every comment finishes uploading."
-                )
-                .font(.caption)
+                Text("You can close Review. If interrupted, return here to check progress.")
+                    .font(.caption)
             } else {
                 uploadError
             }
+            if session.isSendingInBackground { uploadError }
             if !session.isUploading && !session.records.isEmpty {
                 if session.isHandoffPending { handoffReceipt }
                 Button(sendTitle, action: send)
@@ -985,7 +1030,7 @@ struct ScreenCommentReview: View {
                 .accessibilityIdentifier(handoff.optionAccessibilityIdentifier)
             }
         }
-        .disabled(!handoff.allowsNewHandoffs || session.isUploading || session.handoffOption != nil)
+        .disabled(!handoff.allowsNewHandoffs || session.batchBusy || session.handoffOption != nil)
         .onAppear {
             if let saved = session.handoffOption {
                 handOff = true
@@ -1038,6 +1083,15 @@ struct ScreenCommentReview: View {
                     }
                     .font(.caption.weight(.semibold))
                     .accessibilityIdentifier("removeScreenComment")
+                }
+            }
+            if session.transcriptions[record.id] != nil {
+                ProgressView("Transcribing…")
+            } else if record.queuedDraft != nil {
+                Text("Transcription unfinished").foregroundStyle(theme.danger)
+                if session.retryClips[record.id] != nil && session.pendingDraft?.id != record.id {
+                    Button("Retry transcription") { session.retryTranscription(record.id) }
+                        .disabled(session.batchBusy)
                 }
             }
             if session.canEdit(record) {

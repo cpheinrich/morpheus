@@ -9,7 +9,7 @@ import UIKit
 // written with complete file protection. Every state change is one atomic manifest write, so a
 // crash leaves either the previous or the next draft, never a partial one. Accessory files live in
 // `accessories/<draft id>/<draft revision>/` in the same folder. They belong to that one staged
-// draft revision, never to a saved comment, and are removed with it.
+// draft revision, including a queued recording, and are removed with it.
 //
 // Lifecycle: `stage` (pin) → `updatePendingMessage` (each edit) → `savePendingDraft` (Save: the
 // draft becomes a saved comment with the same id and screenshot) or `discardPendingDraft`
@@ -100,10 +100,12 @@ public struct ScreenQAPendingDraft: Codable, Equatable, Identifiable {
     public internal(set) var editsSavedComment: Bool? = nil
     /// A fresh value each time a draft is staged, so reopening the same saved comment never
     /// accepts callbacks for a disposed draft with the same id.
+    // Recovery reuses the protected files but must never reactivate a previous editor binding.
+    var recoveryToken: UUID? = nil
     public internal(set) var revision: String? = UUID().uuidString
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.message.utf8.elementsEqual(rhs.message.utf8)
+        lhs.id == rhs.id && lhs.recoveryToken == rhs.recoveryToken && lhs.revision == rhs.revision && lhs.message.utf8.elementsEqual(rhs.message.utf8)
             && lhs.pendingOperations == rhs.pendingOperations
             && lhs.appliedOperations == rhs.appliedOperations && lhs.cancelledOperations == rhs.cancelledOperations
             && lhs.capturedAt == rhs.capturedAt && lhs.photoIDs == rhs.photoIDs
@@ -125,6 +127,7 @@ public struct ScreenQADraftScope: Hashable, Sendable {
     public let fieldID: String
     /// The staged draft instance. Reopening a saved comment after Save or Discard gets a new one.
     public let draftRevision: String?
+    let recoveryToken: UUID?
 }
 
 /// The result of committing accessory text.
@@ -193,12 +196,12 @@ extension ScreenCommentSession {
         guard let uid = userID, let pendingDraft else { return nil }
         return ScreenQADraftScope(
             ownerID: uid, batchID: sessionID, draftID: pendingDraft.id, fieldID: Self.commentField,
-            draftRevision: pendingDraft.revision)
+            draftRevision: pendingDraft.revision, recoveryToken: pendingDraft.recoveryToken)
     }
 
     /// Persists a fresh pin and its screenshot before the editor opens. One pending pin at a time.
     func stage(_ candidate: ScreenCommentCandidate) throws {
-        guard handoffOption == nil, !isUploading else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
+        guard handoffOption == nil, !batchBusy else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
         guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
         guard pendingDraft == nil else { throw ScreenCommentSessionError.draftUnavailable }
@@ -228,6 +231,13 @@ extension ScreenCommentSession {
         guard pendingDraft == nil, userID != nil,
             let record = records.first(where: { $0.id == recordID }), canEdit(record)
         else { throw ScreenCommentSessionError.draftUnavailable }
+        if var recovery = record.queuedDraft {
+            recovery.recoveryToken = UUID()
+            recovery.editsSavedComment = true
+            pendingDraft = recovery
+            do { try persist() } catch { pendingDraft = nil; throw error }
+            return
+        }
         pendingDraft = ScreenQAPendingDraft(
             id: record.id, metadata: record.metadata, capturedAt: record.capturedAt,
             message: record.message, snapshot: nil, photoIDs: record.photoIDs, editsSavedComment: true)
@@ -259,7 +269,7 @@ extension ScreenCommentSession {
     /// Save: the pending pin becomes a saved comment with the same id and screenshot.
     func savePendingDraft(message: String, reviewAllowed: Bool = false) throws {
         guard let draft = pendingDraft else { throw ScreenCommentSessionError.draftUnavailable }
-        guard handoffOption == nil, !isUploading else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
+        guard handoffOption == nil, !batchBusy else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
         guard draft.pendingOperations.isEmpty else { throw ScreenCommentSessionError.accessoryPending }
         // Keep the text durable even when validation fails, so nothing is lost.
@@ -290,6 +300,7 @@ extension ScreenCommentSession {
         guard let index = records.firstIndex(where: { $0.id == draft.id }), canEdit(records[index])
         else { throw ScreenCommentSessionError.draftUnavailable }
         let original = records[index]
+        records[index].queuedDraft = nil
         records[index].photoIDs = draft.photoIDs
         pendingDraft = nil
         do {
@@ -303,6 +314,7 @@ extension ScreenCommentSession {
             pendingDraft = draft
             throw error
         }
+        retryClips[draft.id] = nil
         if let uid = userID { removeUnusedPhotos(original.photoIDs ?? [], uid: uid) }
     }
 
@@ -319,7 +331,9 @@ extension ScreenCommentSession {
             liveTargets.removeValue(forKey: draft.id)
             try? FileManager.default.removeItem(at: pendingImageURL(draft.id, uid: uid))
         }
-        removeAccessoryFiles(of: draft.id, uid: uid)
+        if !records.contains(where: { $0.id == draft.id && $0.queuedDraft != nil }) {
+            removeAccessoryFiles(of: draft.id, uid: uid)
+        }
         removeUnusedPhotos(draft.photoIDs ?? [], uid: uid)
     }
 
@@ -342,14 +356,15 @@ extension ScreenCommentSession {
     /// and only package-named artifacts: UUID-named JPEGs that neither a saved comment nor the
     /// pending draft owns, UUID-named accessory folders of any draft other than the pending one,
     /// and the pending draft's UUID-named folders for other revisions. Accessory files belong to
-    /// the pending draft revision only, so a saved comment never keeps them.
+    /// a pending draft or a queued recording until it commits.
     func pruneUnownedArtifacts(uid: String, limit: Int = 64) {
         let folder = folderURL(for: uid)
         let ownedImages = Set(records.map(\.id) + [pendingDraft?.id].compactMap { $0 })
         let images = children(of: folder).filter { $0.pathExtension == "jpg" }
             .map { ($0, $0.deletingPathExtension().lastPathComponent, ownedImages) }
+        let owners = Set(records.filter { $0.queuedDraft != nil }.map(\.id) + [pendingDraft?.id].compactMap { $0 })
         let draftFolders = children(of: folder.appending(path: "accessories", directoryHint: .isDirectory))
-            .map { ($0, $0.lastPathComponent, Set([pendingDraft?.id].compactMap { $0 })) }
+            .map { ($0, $0.lastPathComponent, owners) }
         // A draft from before revisions keeps its files directly in its folder; leave them.
         let revisionFolders = pendingDraft.flatMap { draft in
             draft.revision.map { revision in
@@ -447,7 +462,7 @@ extension ScreenCommentSession {
         // The batch is informational: a send of other comments moves the unsaved pin to a new
         // batch without changing its identity, so owner, draft and field decide.
         guard let draft = pendingDraft, draft.id == scope.draftID, draft.revision == scope.draftRevision,
-            scope.fieldID == Self.commentField
+            draft.recoveryToken == scope.recoveryToken, scope.fieldID == Self.commentField
         else { throw ScreenCommentSessionError.draftUnavailable }
         return draft
     }
