@@ -35,11 +35,6 @@ public struct ScreenQAReviewNotes: View {
         return copy
     }
 
-    @ViewBuilder private var dictationControl: some View {
-        if isEditable, let dictation {
-            dictation($draft, $isDictating) { isFocused = false }
-        }
-    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -50,14 +45,10 @@ public struct ScreenQAReviewNotes: View {
                     .focused($isFocused)
                     .accessibilityLabel(Text(LocalizedStringKey(title)))
                     .accessibilityIdentifier(accessibilityIdentifier)
-                if let (access, importing) = photos {
-                    ScreenQAPhotoField(
-                        access: access, editable: isEditable, pickerDisabled: isDictating, importing: importing
-                    ) { dictationControl }
-                    .id(access.scope)
-                } else {
-                    dictationControl
-                }
+                ScreenQAEditorActions(
+                    photos: photos?.0, editable: isEditable, importing: photos?.1 ?? .constant(false),
+                    dictation: dictation, text: $draft, busy: $isDictating
+                ) { isFocused = false }
             }
             .padding(10)
             .background(theme.surface, in: RoundedRectangle(cornerRadius: 10))

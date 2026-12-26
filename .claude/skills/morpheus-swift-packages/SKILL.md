@@ -50,14 +50,14 @@ from every other.
 ## 3. Update the pin only after a tagged release
 
 For enrolled Xcode apps, start a new iOS task with `morpheus pm claim <ID> --ios`. The consumer’s
-`.morpheus/swift-pin.json` controls whether the claim can update a stale pin. The PR owner can
+`.morpheus/swift-pin.json` controls whether the claim can update a stale pin. On resume and before pushing for review, run `morpheus ios swift-pin check`. The PR owner can
 apply the update during review too, including when CI reports a missed pin. Use
 `morpheus ios swift-pin update` in the clean claimed checkout, then rerun the focused tests and
 review the resulting candidate. See [the Xcode consumer workflow](../../../docs/swift-packages.md#updating-an-xcode-pin-during-ios-work).
 
 For a manual update after Morpheus tags a release that contains the change:
 
-1. Raise the requirement to that release in `Package.swift` or the Xcode package reference.
+1. Preserve an existing Up to Next Major Version range for compatible updates. For exact pins, raise the requirement to that release in `Package.swift` or the Xcode package reference.
 2. Resolve with the app's toolchain (for example `xcodebuild -resolvePackageDependencies`) and
    confirm the `morpheus` pin in `Package.resolved` names that tag's version and revision.
 3. Commit the declaration and `Package.resolved` together, run the app's focused tests for the

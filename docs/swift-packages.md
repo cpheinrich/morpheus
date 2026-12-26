@@ -231,7 +231,12 @@ all reports with the matched full UUID.
 Host-owned review screens can use `ScreenQAReviewNotes` with their own title, prompt, accessibility
 identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfiguration.Dictation`
 accessory and a busy binding. The caller can use that binding to disable submission during dictation.
-Setting `isEditable` to false disables the field and hides the dictation accessory.
+Editable comments and notes always reserve the lower left for photos and lower right for dictation.
+Missing controls show setup alerts without requesting permissions or changing text. Supply a
+`dictation` accessory (or a scoped `draftAccessory` for durable drafts) to record and transcribe.
+For OpenAI transcription, keep the API key on the host’s server. The package cannot inspect that
+key. A supplied accessory owns its own service errors. Photo attachment needs a photo sender,
+independent of transcription. Read-only notes hide input actions.
 
 ### Photos attached to Screen Comments
 
@@ -393,16 +398,22 @@ has been claimed and bound, in the clean task worktree. A prepared worktree stil
 normal second claim. Setting `autoUpdateOnIosTaskStart` to `false` or omitting it skips automatic
 updates. The app still uses its committed pin.
 
-The updater selects the newest stable Git tag, asks Xcode to resolve the exact version in scratch
+Choose **Up to Next Major Version** in Xcode (`from` in XcodeGen). A minimum of 0.8.1
+allows stable releases from 0.8.1 up to but excluding 1.0.0. Commit `Package.resolved`.
+For multiple projects add `additionalProjects`, an array of objects containing `project` and
+`scheme`, to the same profile. Each project updates independently under the same switch.
+
+The updater selects the newest compatible stable Git tag, asks Xcode to resolve it in scratch
 space, verifies the annotated tag’s commit and leaves all other pins alone. A current pin is a
 no-op. If lookup or resolution fails, the claim is usable and the package files stay intact.
 
 Use the `morpheus-swift-pin` composite action after checkout in PR CI. It fails if the project
-declaration, lockfile and pinned tag commit disagree, and warns when a newer stable tag is
-available. This keeps the tested dependency graph reproducible when a new tag arrives mid-task.
+declaration, lockfile and pinned tag commit disagree, or a range-based project is behind
+the latest compatible stable tag. Legacy exact requirements keep the advisory for new tags.
+Run `morpheus ios swift-pin check` on resume and before pushing for review so CI is the backstop.
 
 The owner of a claimed iOS PR is authorized to update the pin during review, including when CI
 finds a missed update. Commit pending task edits first. If the declaration and lockfile already
 disagree or the pinned tag moved, recover a known-good pair without discarding unrelated edits.
-From the repository root, run `morpheus ios swift-pin update`. Include the two resulting files
+From the repository root, run `morpheus ios swift-pin update`. Include changed lockfiles and any changed declarations
 in the same PR, record the bump, rerun the affected tests and have the final candidate reviewed.

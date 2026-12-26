@@ -581,14 +581,10 @@ struct ScreenCommentEditor: View {
                                     .focused($messageFocused)
                                     .accessibilityIdentifier("screenCommentMessage")
                             }
-                            if let photos {
-                                ScreenQAPhotoField(
-                                    access: photos, editable: true, pickerDisabled: dictationBusy, importing: $importingPhotos
-                                ) { dictationControl }
-                                .id(photos.scope)
-                            } else {
-                                dictationControl
-                            }
+                            ScreenQAEditorActions(
+                                photos: photos, editable: true, importing: $importingPhotos,
+                                dictation: dictation, text: messageBinding, busy: $dictationBusy
+                            ) { messageFocused = false }
                         }
                     }
                     .id("commentEditor")
@@ -639,11 +635,6 @@ struct ScreenCommentEditor: View {
 }
 
 extension ScreenCommentEditor {
-    @ViewBuilder private var dictationControl: some View {
-        if let dictation {
-            dictation(messageBinding, $dictationBusy) { messageFocused = false }
-        }
-    }
 
     @ViewBuilder
     private var recoveredNotice: some View {
