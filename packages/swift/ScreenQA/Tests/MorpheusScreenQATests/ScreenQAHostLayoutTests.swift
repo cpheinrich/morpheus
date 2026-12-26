@@ -43,6 +43,64 @@ struct ScreenQAHostLayoutTests {
         #expect(layout.launcherTouches == layout.launcher)
     }
 
+    @Test(arguments: [CGFloat(0), 19, 20, 33, 34])
+    func hostsWithoutBottomNavigationUseTheBottomEdge(inset: CGFloat) {
+        for width in [CGFloat(300), 375, 430] {
+            let bounds = CGRect(x: 0, y: 0, width: width, height: 667)
+            let safe = UIEdgeInsets(top: 20, left: 0, bottom: inset, right: 0)
+            let layout = ScreenCommentControlLayout(
+                in: bounds, safeArea: safe, showsLive: true, alignsControlsToBottom: true)
+            #expect(layout.launcher.midX == bounds.midX)
+            #expect(layout.launcher.maxY == bounds.maxY - 4)
+            #expect(layout.toolbar.maxY == bounds.maxY - 4)
+            if width == 300 {
+                #expect(layout.wraps)
+                #expect(layout.toolbarTouches == layout.toolbar)
+            }
+            #expect(layout.launcherTouches.contains(CGPoint(x: width / 2, y: layout.launcher.midY)))
+            let keyboard = CGRect(x: 0, y: 400, width: width, height: 267)
+            let typing = ScreenCommentControlLayout(
+                in: bounds, safeArea: safe, keyboardFrame: keyboard, showsLive: true, alignsControlsToBottom: true)
+            #expect(typing.toolbar.maxY == keyboard.minY - 64)
+            #expect(typing.launcher.maxY == keyboard.minY - 64)
+        }
+    }
+
+    @Test(arguments: [CGFloat(300), 375])
+    func shortInsetActiveCapture(width: CGFloat) throws {
+        let layout = ScreenCommentControlLayout(
+            in: CGRect(x: 0, y: 0, width: width, height: 667),
+            safeArea: .init(top: 20, left: 0, bottom: 19, right: 0),
+            showsLive: true, alignsControlsToBottom: true)
+        let toolbar = ScreenCommentToolbar(
+            theme: .standard, session: makeSession(), isPlacing: false,
+            onAdd: {}, onCancelPlacement: {}, onReview: {}, onSend: {}, onExit: {},
+            live: ScreenQALiveSession(), wraps: layout.wraps)
+            .frame(width: layout.toolbar.width, height: layout.toolbar.height)
+            .position(x: layout.toolbar.midX, y: layout.toolbar.midY)
+            .frame(width: width, height: 667)
+            .environment(\.screenQAUsesNativeGlass, false)
+            .environment(\.colorScheme, .light)
+            .background(Color(white: 0.9))
+        let image = try #require(ImageRenderer(content: toolbar).uiImage)
+        Attachment.record(try #require(image.pngData()), named: "BottomActive\(Int(width)).png")
+    }
+
+    @Test func shortInsetLauncherCapture() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 375, height: 667)
+        let layout = ScreenCommentControlLayout(
+            in: bounds, safeArea: .init(top: 20, left: 0, bottom: 19, right: 0),
+            showsLive: false, alignsControlsToBottom: true)
+        let launcher = ScreenCommentLauncherOverlay(
+            theme: .standard, frame: layout.launcher, enabled: true, onToggle: {})
+            .frame(width: bounds.width, height: bounds.height)
+            .environment(\.screenQAUsesNativeGlass, false)
+            .environment(\.colorScheme, .light)
+            .background(Color(white: 0.9))
+        let image = try #require(ImageRenderer(content: launcher).uiImage)
+        Attachment.record(try #require(image.pngData()), named: "BottomLauncher.png")
+    }
+
     @Test func windowWithoutBottomInsetFloatsAboveNavigationWithFullTargets() {
         let layout = ScreenCommentControlLayout(
             in: CGRect(x: 0, y: 0, width: 320, height: 570), safeArea: .zero, showsLive: false)

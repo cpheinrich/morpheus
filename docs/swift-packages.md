@@ -129,6 +129,9 @@ Home gesture. An ineligible host uses the default system preference.
 
 Both QA states float above app presentations and move above a docked keyboard. A wrapped
 toolbar or a window without enough bottom inset floats higher to leave room for app navigation.
+Hosts without a bottom navigation row can set `alignsControlsToBottom: true` on
+`ScreenQAConfiguration` to keep both states at the bottom even with a short inset or a
+wrapped toolbar. A docked keyboard still takes precedence.
 The overlay passes touches through outside the QA controls, except during pin placement or
 while a QA sheet or prompt is open. A subtle tint marks when the next tap will place a pin.
 
