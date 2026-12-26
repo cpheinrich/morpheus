@@ -154,6 +154,8 @@ public struct ScreenQAConfiguration {
     public var isForeground: Bool
     /// Whether to offer the launcher to an eligible account.
     public var showsLauncher: Bool
+    /// Hosts without a bottom navigation row can use the bottom edge even on short insets.
+    public var alignsControlsToBottom: Bool
     /// The current screen or tab name that prefixes each pin's screen identity.
     public var screenName: String
     /// Kept for source compatibility with configurations that supplied access prompt text.
@@ -185,7 +187,8 @@ public struct ScreenQAConfiguration {
 
     public init(
         appName: String, theme: ScreenQATheme = .standard, accountID: String?, isAvailable: Bool,
-        isForeground: Bool, showsLauncher: Bool, screenName: String, accessExplanation: String = "",
+        isForeground: Bool, showsLauncher: Bool, screenName: String,
+        alignsControlsToBottom: Bool = false, accessExplanation: String = "",
         send: @escaping ScreenCommentSession.Sender, snapshot: ((ScreenQAPinContext) -> QASnapshot?)? = nil,
         dictation: Dictation? = nil, decorateSheet: @escaping (AnyView) -> AnyView = { $0 },
         handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true,
@@ -200,6 +203,7 @@ public struct ScreenQAConfiguration {
         self.isAvailable = isAvailable
         self.isForeground = isForeground
         self.showsLauncher = showsLauncher
+        self.alignsControlsToBottom = alignsControlsToBottom
         self.screenName = screenName
         self.accessExplanation = accessExplanation
         self.send = send

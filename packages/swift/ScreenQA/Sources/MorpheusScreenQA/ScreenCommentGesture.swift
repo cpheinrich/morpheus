@@ -139,7 +139,8 @@ struct ScreenCommentGesture: UIViewRepresentable {
             let layout = ScreenCommentControlLayout(
                 in: toolbar.bounds, safeArea: window.safeAreaInsets,
                 keyboardFrame: keyboardFrame(in: toolbar, on: scene.screen),
-                showsLive: configuration.showsLive)
+                showsLive: configuration.showsLive,
+                alignsControlsToBottom: configuration.configuration.alignsControlsToBottom)
             let root = overlay(configuration: configuration, layout: layout)
             let showsModal =
                 configuration.candidate != nil || configuration.showingReview || configuration.showingExit
@@ -307,7 +308,10 @@ struct ScreenCommentControlLayout {
     let launcherTouches: CGRect
     let wraps: Bool
 
-    init(in bounds: CGRect, safeArea: UIEdgeInsets, keyboardFrame: CGRect? = nil, showsLive: Bool) {
+    init(
+        in bounds: CGRect, safeArea: UIEdgeInsets, keyboardFrame: CGRect? = nil, showsLive: Bool,
+        alignsControlsToBottom: Bool = false
+    ) {
         let safeBounds = bounds.inset(by: safeArea)
         let keyboardTop = Self.dockedKeyboardTop(in: safeBounds, keyboardFrame: keyboardFrame)
         let width = max(0, min(showsLive ? 336 : 280, safeBounds.width - 16))
@@ -319,8 +323,8 @@ struct ScreenCommentControlLayout {
         // These positions affect only the overlay windows.
         let keyboardBottom = keyboardTop.map { $0 - 64 }
         let aboveNavigation = safeBounds.maxY - 76
-        let launcherInInset = hasBottomInset && keyboardTop == nil
-        let toolbarInInset = launcherInInset && !wraps
+        let launcherInInset = (alignsControlsToBottom || hasBottomInset) && keyboardTop == nil
+        let toolbarInInset = launcherInInset && (alignsControlsToBottom || !wraps)
         let launcherBottom = keyboardBottom ?? (launcherInInset ? bounds.maxY - 4 : aboveNavigation)
         let toolbarBottom = keyboardBottom ?? (toolbarInInset ? bounds.maxY - 4 : aboveNavigation)
 
