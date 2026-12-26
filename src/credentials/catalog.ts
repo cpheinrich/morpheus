@@ -31,6 +31,8 @@ export const week = 7 * 86_400_000;
 export const prefix = (manager: string) => "mhs_" + slug.parse(manager) + "_";
 export const applies = (i: Item, project: string) => !i.deleted && i.pending !== "activate" && (i.projects === "*" || i.projects.includes(project));
 
+export class MissingResource extends Error {}
+
 export function googleStore(project: string, manager: string, token: string) {
   const root = "https://secretmanager.googleapis.com/v1/projects/" + projectId.parse(project) + "/secrets";
   const base = prefix(manager);
@@ -40,6 +42,7 @@ export function googleStore(project: string, manager: string, token: string) {
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    if (response.status === 404) throw new MissingResource();
     if (!response.ok) throw new Error("Secret Manager request failed");
     return response.json();
   }

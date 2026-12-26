@@ -36,7 +36,7 @@ export function Secrets({ endpoint }: { endpoint: string }) {
     {error && <p role="alert">{error} <button onClick={() => refresh()}>Reload</button></p>}
     {!snapshot && !error && <p>Loading…</p>}
     {snapshot && <><div className="mhs-bar">
-      <input placeholder="Search by name or field" aria-label="Search secrets" type="search" onChange={e => search(e.target.value)}/>
+      <input placeholder="Search secrets" aria-label="Search secrets" type="search" onChange={e => search(e.target.value)}/>
       <select aria-label="Filter by project" onChange={e => select(e.target.value)}>
         <option value="">All projects</option>{snapshot.projects.map(p => <option key={p}>{p}</option>)}
       </select>

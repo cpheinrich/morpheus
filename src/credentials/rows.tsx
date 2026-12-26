@@ -14,4 +14,3 @@ function Row({ entry: i, edit, send, busy }: { entry: Item; edit: () => void; se
     </button>
   </li>;
 }
-

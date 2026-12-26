@@ -135,3 +135,63 @@ it("retains shared file names together across edits and reserves their names", a
   expect((await loadFields(s.store, [edited]))[0]?.aliases).toEqual(["FILE_ALIAS"]);
   await expect(s.save({...change, fields:[{...file, name:"FILE_ALIAS"}]})).rejects.toThrow(Invalid);
 });
+
+it.each(["activate","delete","restore"] as const)("recovers an expired %s only after confirming absence", async pending => {
+  const id = crypto.randomUUID();
+  const updated = Date.now() - week - 10;
+  const entry = { id, title: "Old", fields: [{ name:"OLD",file:false,version:"1" }], projects:"*",updated,
+    deleted:pending === "activate" ? undefined : updated, pending };
+  let etag = 0;
+  let items = [entry];
+  let status = 503;
+  const request = vi.fn(async (url:string, init:RequestInit) => {
+    if (!url.includes("catalog")) return new Response(null,{status});
+    if (init.body) {
+      items = JSON.parse(JSON.parse(String(init.body)).annotations.entries);
+      etag++;
+    }
+    return Response.json({ etag:String(etag),annotations:{entries:JSON.stringify(items)} });
+  });
+  vi.stubGlobal("fetch",request);
+  const store = googleStore(host.project,host.manager,"test");
+  const retry = () => update(store,host.projects,String(etag),{op:"retry",id});
+  await expect(retry()).rejects.toThrow();
+  expect(items).toEqual([entry]);
+  status = 404;
+  await retry();
+  expect(items).toEqual([]);
+});
+
+it("schedules a valid short expiry if the original deadline passed before disabling", async () => {
+  const s = mockStore();
+  const {id} = await s.save(change);
+  s.fail(":disable");
+  await expect(s.save({op:"delete",id})).rejects.toThrow();
+  s.fail("");
+  const now = Date.now() + week + 1;
+  const clock = vi.spyOn(Date,"now").mockReturnValue(now);
+  try {
+    const removed = await s.save({op:"retry",id});
+    expect(removed.pending).toBeUndefined();
+    expect(Date.parse(s.expires()!)).toBe(now + 3600000);
+    expect(s.versions.map(v=>v.state)).toEqual(["DISABLED","DISABLED"]);
+  } finally { clock.mockRestore(); }
+});
+
+it("can delete and restore every entry when no further saves fit", async () => {
+  const s = mockStore();
+  const ids:string[] = [];
+  for (let n=0;n<120;n++) {
+    try {
+      const {items,etag}=await s.store.read();
+      await update(s.store,host.projects,etag,{...change,title:"K",projects:"*",fields:[{...field,name:"V"+n}]});
+      ids.push((await s.store.read()).items[items.length]!.id);
+    } catch (error) { expect(error).toBeInstanceOf(Invalid); break; }
+  }
+  expect(ids.length).toBeGreaterThan(60);
+  expect(ids.length).toBeLessThan(120);
+  for (const id of ids) await s.save({op:"delete",id});
+  expect((await s.store.read()).items.filter(i=>!i.deleted)).toEqual([]);
+  for (const id of ids) await s.save({op:"restore",id});
+  expect((await s.store.read()).items.map(i=>i.id)).toEqual(ids);
+}, 20000);

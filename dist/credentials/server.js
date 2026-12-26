@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
-import { catalog, googleStore, item, key, slug, week } from "./catalog.js";
+import { MissingResource, catalog, googleStore, item, key, slug, week } from "./catalog.js";
 const input = z.strictObject({ name: key, aliases: z.array(key).max(6).optional(), file: z.boolean(), data: z.base64().min(4).max(87384).optional() });
 const change = z.discriminatedUnion("op", [
     z.strictObject({ op: z.literal("save"), id: z.uuid().optional(), title: item.shape.title,
@@ -25,6 +25,15 @@ async function publish(store, items, etag, locked = false) {
     const result = await store.request("/" + store.base + "catalog?updateMask=annotations", "PATCH", { etag, annotations: { entries, until: String(locked ? Date.now() + 90000 : 0) } });
     return z.string().min(1).parse(result.etag);
 }
+// Every accepted entry must still fit after deletion, including one outstanding
+// operation. Version numbers are assigned remotely after validation.
+function fitsRecovery(items, changing) {
+    const largest = items.map(i => ({ ...i, deleted: Number.MAX_SAFE_INTEGER,
+        updated: Number.MAX_SAFE_INTEGER,
+        fields: i.id === changing.id ? i.fields.map(f => ({ ...f, version: "9".repeat(19) })) : i.fields,
+    }));
+    return Buffer.byteLength(JSON.stringify(largest)) + 32 < 16320;
+}
 async function stage(store, v, previous, items) {
     const id = previous?.id ?? crypto.randomUUID();
     const fields = v.fields.map(f => {
@@ -37,7 +46,7 @@ async function stage(store, v, previous, items) {
     check(previous?.fields.every(a => fields.some(f => f.name === a.name)) ?? true);
     const next = { id, title: v.title, projects: v.projects, updated: Date.now(), fields };
     const result = catalog.safeParse([...items, next]);
-    check(result.success && Buffer.byteLength(JSON.stringify(result.data)) + fields.length * 20 + 64 < 16320);
+    check(result.success && fitsRecovery(result.data, next));
     const path = store.base + id;
     if (!previous) {
         await store.request("?secretId=" + path, "POST", { replication: { automatic: {} }, ttl: "604800s" });
@@ -87,11 +96,31 @@ async function finish(store, entry, others, etag) {
         await retire(store, path, entry);
         if (entry.deleted)
             await store.request(path + "?updateMask=expire_time", "PATCH", {
-                expireTime: new Date(entry.deleted + week).toISOString(),
+                expireTime: new Date(Math.max(entry.deleted + week, Date.now() + 3600000)).toISOString(),
             });
     }
     delete entry.pending;
     await publish(store, [...others, entry], etag);
+}
+async function resume(store, entry, others, lease) {
+    const expired = (entry.deleted ?? entry.updated) + week <= Date.now();
+    if (expired && entry.pending !== "rotate") {
+        try {
+            await store.request("/" + store.base + entry.id);
+        }
+        catch (error) {
+            // Never infer expiry from a transient provider failure or a missing version.
+            if (!(error instanceof MissingResource))
+                throw error;
+            await publish(store, others, lease);
+            return;
+        }
+        // A recoverable resource may still exist if the initial expiry request failed.
+        // Honor the original deadline even if an interrupted restore cleared the TTL.
+        if (entry.deleted)
+            entry.pending = "delete";
+    }
+    await finish(store, entry, others, lease);
 }
 export async function update(store, projects, revision, raw) {
     const { etag, items, until } = await store.read();
@@ -103,7 +132,7 @@ export async function update(store, projects, revision, raw) {
     const others = items.filter(i => i !== old && !(i.deleted && i.deleted + week <= Date.now() && !i.pending));
     if (cmd.op === "retry") {
         check(old?.pending);
-        return finish(store, old, others, await publish(store, items, etag, true));
+        return resume(store, old, others, await publish(store, items, etag, true));
     }
     check(!items.some(i => i.pending));
     if (cmd.op === "save") {

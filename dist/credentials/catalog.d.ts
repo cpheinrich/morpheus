@@ -52,6 +52,8 @@ export declare const catalog: z.ZodArray<z.ZodObject<{
 export declare const week: number;
 export declare const prefix: (manager: string) => string;
 export declare const applies: (i: Item, project: string) => boolean;
+export declare class MissingResource extends Error {
+}
 export declare function googleStore(project: string, manager: string, token: string): {
     read: () => Promise<{
         items: {

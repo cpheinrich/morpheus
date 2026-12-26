@@ -89,4 +89,3 @@ export function Editor({entry, projects, send, close, busy}: EditorProps) {
     </form>}
   </dialog>;
 }
-
