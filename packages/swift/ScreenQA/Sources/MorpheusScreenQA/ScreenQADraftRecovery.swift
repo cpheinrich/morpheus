@@ -373,7 +373,7 @@ extension ScreenCommentSession {
     }
 
     /// The editor's dictation slot. A host that opted into a durable accessory never falls back
-    /// to the ephemeral `dictation` when scoped storage is unavailable; it gets no microphone.
+    /// to the ephemeral `dictation` when scoped storage is unavailable; the editor shows setup help.
     func editorDictation(_ configuration: ScreenQAConfiguration, durable: Bool) -> ScreenQAConfiguration.Dictation? {
         guard let accessory = configuration.draftAccessory else { return configuration.dictation }
         return durable ? accessoryDictation(accessory) : nil

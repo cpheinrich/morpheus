@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -104,21 +104,27 @@ function stableTags(output: string): Map<string, Release> {
 }
 
 function morpheusReference(pbxproj: string): RegExpMatchArray {
-  const blocks = [...pbxproj.matchAll(/=\s*\{\s*isa = XCRemoteSwiftPackageReference;([\s\S]*?)\n\t\t\};/g)]
+  const blocks = [...pbxproj.matchAll(/=\s*\{\s*isa = XCRemoteSwiftPackageReference;([^{}]*requirement = \{[^{}]*\};\s*)\};/g)]
     .filter(([, body]) => isMorpheusRemote(/repositoryURL = "?([^";\n]+)"?;/.exec(body ?? "")?.[1]));
   if (blocks.length !== 1) throw new Error(`The Xcode project must declare Morpheus exactly once (found ${blocks.length}).`);
   return blocks[0]!;
 }
 
-function declaration(pbxproj: string): string {
+function declaration(pbxproj: string) {
   const body = morpheusReference(pbxproj)[1]!;
   const requirement = /requirement = \{([\s\S]*?)\};/.exec(body)?.[1] ?? "";
   const kind = /kind = (\w+);/.exec(requirement)?.[1];
-  const version = /version = "?([^";\s]+)"?;/.exec(requirement)?.[1];
-  if (kind !== "exactVersion" || !isVersion(version)) {
-    throw new Error("The Xcode project must declare Morpheus as exactVersion X.Y.Z.");
+  const version = kind === "exactVersion"
+    ? /\bversion = "?([^";\s]+)"?;/.exec(requirement)?.[1]
+    : /\bminimumVersion = "?([^";\s]+)"?;/.exec(requirement)?.[1];
+  if ((kind !== "exactVersion" && kind !== "upToNextMajorVersion") || !isVersion(version)) {
+    throw new Error("Use exactVersion or upToNextMajorVersion with a stable Morpheus version.");
   }
-  return version;
+  return { kind, version };
+}
+
+function inMajorRange(minimum: string, version: string) {
+  return versionParts(minimum)![0] === versionParts(version)![0] && compareVersions(version, minimum) >= 0;
 }
 
 function lockIdentity(pin: LockEntry): string {
@@ -163,8 +169,8 @@ function lockedPin(text: string): VersionPin {
 function inspect(pbxproj: string, lock: string, remote: () => string) {
   const required = declaration(pbxproj);
   const pin = lockedPin(lock);
-  if (required !== pin.version) {
-    throw new Error(`The Xcode project requires ${required} but Package.resolved pins ${pin.version}.`);
+  if (required.kind === "exactVersion" ? required.version !== pin.version : !inMajorRange(required.version, pin.version)) {
+    throw new Error(`The Xcode project requires ${required.version} but Package.resolved pins ${pin.version}.`);
   }
   const releases = stableTags(remote());
   const pinned = releases.get(pin.version);
@@ -172,7 +178,9 @@ function inspect(pbxproj: string, lock: string, remote: () => string) {
   if (pinned.revision !== pin.revision) {
     throw new Error(`Package.resolved revision ${pin.revision.slice(0, 12)} differs from tag ${pinned.tag} commit ${pinned.revision.slice(0, 12)}.`);
   }
-  const latest = [...releases.values()].sort((a, b) => compareVersions(b.version, a.version))[0]!;
+  const latest = [...releases.values()]
+    .filter(r => required.kind === "exactVersion" || inMajorRange(required.version, r.version))
+    .sort((a, b) => compareVersions(b.version, a.version))[0]!;
   return { pin, latest };
 }
 
@@ -193,7 +201,7 @@ export function checkSwiftPin({ project, remote = listTags }: Omit<PinInputs, "s
 
 function moveRequirement(pbxproj: string, version: string): string {
   const match = morpheusReference(pbxproj);
-  const pattern = /(requirement = \{[^}]*?\bversion = "?)([0-9.]+)("?;)/;
+  const pattern = /(requirement = \{[^}]*?\b(?:version|minimumVersion) = "?)([0-9.]+)("?;)/;
   const updated = match[0].replace(pattern, (_value, left: string, _old: string, right: string) => left + version + right);
   return pbxproj.slice(0, match.index) + updated + pbxproj.slice(match.index! + match[0].length);
 }
@@ -213,14 +221,25 @@ function otherPins(lock: string) {
 function resolveLock(input: UpdateInputs, pbxproj: string, lock: string, release: Release): string {
   const scratch = mkdtempSync(join(tmpdir(), "morpheus-swift-pin-"));
   try {
-    const project = join(scratch, basename(input.project));
+    // Preserve apps/<target> -> ../../packages references for local Swift dependencies.
+    const project = join(scratch, "apps", "target", basename(input.project));
+    if (pbxproj.includes("../../packages/")) {
+      symlinkSync(resolve(dirname(input.project), "../../packages"), join(scratch, "packages"), "dir");
+    }
     const path = join(project, LOCK_FILE);
     cpSync(input.project, project, { recursive: true, dereference: true });
-    writeFileSync(join(project, PROJECT_FILE), pbxproj);
-    (input.resolvePackages ?? resolveWithXcode)(project, scratch, input.scheme);
+    const resolvePackages = input.resolvePackages ?? resolveWithXcode;
+    // Force a stale lock forward in scratch, then resolve the real floor for SwiftPM's origin hash.
+    const forced = moveRequirement(pbxproj, release.version);
+    writeFileSync(join(project, PROJECT_FILE), forced);
+    resolvePackages(project, scratch, input.scheme);
+    if (forced !== pbxproj) {
+      writeFileSync(join(project, PROJECT_FILE), pbxproj);
+      resolvePackages(project, scratch, input.scheme);
+    }
     const result = read(path);
     const pin = lockedPin(result);
-    if (declaration(read(join(project, PROJECT_FILE))) !== release.version ||
+    if (read(join(project, PROJECT_FILE)) !== pbxproj ||
       pin.version !== release.version || pin.revision !== release.revision) {
       throw new Error("Xcode resolved a different Morpheus version or commit than the stable tag.");
     }
@@ -279,7 +298,7 @@ export function updateSwiftPin(input: UpdateInputs) {
   const lock = read(lockPath);
   const { pin, latest } = inspect(project, lock, remote);
   if (pin.version === latest.version) return { changed: false, latest };
-  const nextProject = moveRequirement(project, latest.version);
+  const nextProject = declaration(project).kind === "exactVersion" ? moveRequirement(project, latest.version) : project;
   const nextLock = resolveLock({ ...input, project: bundle }, nextProject, lock, latest);
   const confirmed = inspect(nextProject, nextLock, remote).latest;
   if (!isDeepStrictEqual(latest, confirmed)) throw new Error("The newest Morpheus tag changed during resolution. Run the updater again.");
@@ -287,15 +306,21 @@ export function updateSwiftPin(input: UpdateInputs) {
   return { changed: true, latest };
 }
 
-function readPolicy(root: string): Policy | undefined {
+function readPolicies(root: string): Policy[] {
   let content: string;
   try {
     content = read(join(root, POLICY));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
-  const policy = JSON.parse(content) as Partial<Policy> | null;
+  const policy = JSON.parse(content) as (Partial<Policy> & { additionalProjects?: Partial<Policy>[] }) | null;
+  const additional = policy?.additionalProjects ?? [];
+  if (!Array.isArray(additional)) throw new Error("additionalProjects must be an array.");
+  return [policy, ...additional].map(entry => validateProject(root, entry, policy?.autoUpdateOnIosTaskStart));
+}
+
+function validateProject(root: string, policy: Partial<Policy> | null, autoUpdateOnIosTaskStart?: boolean): Policy {
   if (!policy || typeof policy.project !== "string" || !policy.project.endsWith(".xcodeproj") ||
     isAbsolute(policy.project) || typeof policy.scheme !== "string" || !policy.scheme.trim() ||
     (policy.autoUpdateOnIosTaskStart !== undefined && typeof policy.autoUpdateOnIosTaskStart !== "boolean")) {
@@ -306,7 +331,7 @@ function readPolicy(root: string): Policy | undefined {
   const rel = relative(checkout, project);
   if (rel === ".." || rel.startsWith("../") || rel.startsWith("..\\")) throw new Error(`${POLICY} project must be in this repository.`);
   requireRealPaths(project);
-  return { project, scheme: policy.scheme, autoUpdateOnIosTaskStart: policy.autoUpdateOnIosTaskStart };
+  return { project, scheme: policy.scheme, autoUpdateOnIosTaskStart };
 }
 
 function checkAndReport(policy: Policy) {
@@ -315,15 +340,20 @@ function checkAndReport(policy: Policy) {
     console.log(`Morpheus package pin matches stable tag ${latest.tag}.`);
     return;
   }
+  if (declaration(read(join(policy.project, PROJECT_FILE))).kind === "upToNextMajorVersion") {
+    throw new Error(`${basename(policy.project)} pins ${pin.version}. Update to compatible release ${latest.tag}.`);
+  }
   const annotation = process.env.GITHUB_ACTIONS === "true" ? "::warning::" : "Warning: ";
   console.warn(`${annotation}Morpheus pin ${pin.version} is valid. Newer stable tag ${latest.tag} is available. ${REPAIR}`);
 }
 
-function updateAndReport(root: string, policy: Policy) {
+function updateAndReport(root: string, policies: Policy[]) {
   const dirty = execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" });
   if (dirty) throw new Error("Commit pending changes and run the updater in a clean claimed worktree.");
-  const { changed, latest } = updateSwiftPin(policy);
-  console.log(`Morpheus package ${changed ? "updated to" : "already at"} ${latest.tag} (${latest.revision}).`);
+  for (const policy of policies) {
+    const { changed, latest } = updateSwiftPin(policy);
+    console.log(`${basename(policy.project)} Morpheus package ${changed ? "updated to" : "already at"} ${latest.tag} (${latest.revision}).`);
+  }
 }
 
 export function runSwiftPin(root: string, mode: string | undefined): number {
@@ -332,11 +362,11 @@ export function runSwiftPin(root: string, mode: string | undefined): number {
     return 1;
   }
   try {
-    const policy = readPolicy(root);
-    if (mode === "prepare" && policy?.autoUpdateOnIosTaskStart !== true) return 0;
-    if (!policy) throw new Error(`Missing ${POLICY}.`);
-    if (mode === "check") checkAndReport(policy);
-    else updateAndReport(root, policy);
+    const policies = readPolicies(root);
+    if (mode === "prepare" && policies[0]?.autoUpdateOnIosTaskStart !== true) return 0;
+    if (!policies.length) throw new Error(`Missing ${POLICY}.`);
+    if (mode === "check") policies.forEach(checkAndReport);
+    else updateAndReport(root, policies);
     return 0;
   } catch (error) {
     console.error(`Morpheus package ${mode === "prepare" ? "warning" : "error"}: ${errorMessage(error)}\n${REPAIR}`);
