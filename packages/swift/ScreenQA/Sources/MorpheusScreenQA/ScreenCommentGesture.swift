@@ -341,7 +341,7 @@ struct ScreenCommentControlLayout {
         let buttonHeight = showsLive ? ScreenQALiveControls.pillHeight : ScreenCommentToolbar.buttonDiameter
         let toolbarMargin = (height - buttonHeight) / 2
         launcherTouches = launcherInInset ? Self.trimmingTop(launcher, by: launcherMargin) : launcher
-        toolbarTouches = toolbarInInset ? Self.trimmingTop(toolbar, by: toolbarMargin) : toolbar
+        toolbarTouches = toolbarInInset && !wraps ? Self.trimmingTop(toolbar, by: toolbarMargin) : toolbar
     }
 
     private static func trimmingTop(_ frame: CGRect, by margin: CGFloat) -> CGRect {
