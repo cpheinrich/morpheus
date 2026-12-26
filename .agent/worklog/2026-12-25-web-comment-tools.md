@@ -16,12 +16,14 @@ Passed compile, typecheck, 100 focused tests and ten production fixture tests on
 
 Initial review found audio byte isolation and stop-state issues and requested more visual evidence. Fixed both findings, tested the exact pooled byte range, and provided setup, recording, processing and photo captures. The same reviewer cleared both fixes and inspected all 20 captures. 101 focused tests and all 12 browser checks passed with simulated recording. No disagreement.
 
+The reviewer cleared the unused binding rename and generated outputs. Lint, compile and 21 mount tests passed.
+
 ```morpheus-review
 {
   "version": 2,
   "base": "1fdbac4e73a484fc1dd16fc6535700b5705c9c21",
   "reviewed": "e05d9e2e57817317e6f6f3d03f372597fa411142",
-  "covered": "516f700d74e27b2111a8331c260be734599518a1",
+  "covered": "835ba7ea0d60c910e01f72b111127be4c2d552ca",
   "authorSession": "01a2b05e-cf4c-70d3-a3a9-637ad4fd5aab",
   "reviewerSession": "/root/media_review",
   "risk": "high",
@@ -82,6 +84,19 @@ Initial review found audio byte isolation and stop-state issues and requested mo
         "source": "clock",
         "durationMs": 27000,
         "evidence": "UTC readings around /root/media_review, 2026-12-26T05:06:42Z through 2026-12-26T05:07:09Z."
+      }
+    },
+    {
+      "reviewerSession": "/root/media_review",
+      "commit": "835ba7ea0d60c910e01f72b111127be4c2d552ca",
+      "outcome": "cleared",
+      "scopeReason": "CI lint required an unused binding to start with underscore.",
+      "summary": "The reviewer cleared the unused binding rename and generated outputs. Lint, compile and 21 mount tests passed.",
+      "elapsedMinutes": 0.45,
+      "timing": {
+        "source": "clock",
+        "durationMs": 27000,
+        "evidence": "UTC readings around reviewer turn 2026-12-26T05:09:29Z through 2026-12-26T05:09:56Z."
       }
     }
   ]
