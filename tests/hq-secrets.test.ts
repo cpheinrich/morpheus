@@ -260,3 +260,58 @@ it("reconciles the admin roster without retaining former readers",async()=>{
   await reconcileRoster(s.store,[bob]);
   expect(s.policies.slice(-2)).toEqual([["user:"+bob],["user:"+bob]]);
 });
+
+it.each(["edit","roster"])("retires abandoned rotations before a %s grant",async mode=>{
+  const s=teamStore();
+  const first=await s.write({...change,readers:mode==="edit"?[alice]:"*"});
+  const request=s.store.request;
+  let adds=0;
+  s.store.request=async (path,method,body)=>{
+    if(path.endsWith(":addVersion") && ++adds===2) throw new Error("interrupted");
+    if(path.endsWith(":setIamPolicy")) expect(s.versions.map(v=>v.state)).toEqual(["ENABLED","ENABLED","DISABLED"]);
+    return request(path,method,body);
+  };
+  await expect(s.write({...change,id:first.id})).rejects.toThrow("interrupted");
+  expect(s.versions[2]?.state).toBe("ENABLED");
+  const { reconcileRoster }=await import("../src/credentials/team.js");
+  const expand=()=>mode==="edit"?s.write({...change,id:first.id,readers:"*",fields:change.fields.map(({name,file})=>({name,file}))})
+    :reconcileRoster(s.store,[alice,bob,"third@example.org"]);
+  s.fail(":disable");
+  await expect(expand()).rejects.toThrow();
+  expect(s.policies).toHaveLength(1);
+  s.fail("");
+  if(mode==="edit"){
+    const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+91000);
+    try {await s.write({op:"retry",id:first.id});} finally {clock.mockRestore()}
+  }else await expand();
+  expect(s.policies[1]).toContain("user:"+bob);
+});
+
+it("pins the operator account and never fetches hidden or pending team values", async()=>{
+  const spawnSync=vi.fn(()=>({status:0,stdout:"fake-token"}));
+  vi.doMock("node:child_process",()=>({spawnSync}));
+  vi.resetModules();
+  const output=vi.spyOn(console,"log").mockImplementation(()=>{});
+  const errors=vi.spyOn(console,"error").mockImplementation(()=>{});
+  try {
+    const {managedCredentials}=await import("../src/credentials/managed.js");
+    const ids=[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()];
+    const items=ids.map((id,index)=>({id,title:"Demo",updated:1,projects:"*",
+      fields:[{name:"VAR"+index,file:false,version:"1"}],
+      readers:index===1?[bob]:"*",pending:index===2?"grant":undefined}));
+    const accessed:string[]=[];
+    vi.stubGlobal("fetch",async (url:string)=>{
+      if(url.endsWith("catalog"))return Response.json({etag:"a",annotations:{entries:JSON.stringify(items)}});
+      accessed.push(url);
+      return Response.json({payload:{data:"YWJj"}});
+    });
+    const config={provider:"hq-secrets",project:"demo-example",manager:"demo",consumer:"app"};
+    expect(await managedCredentials(config,"doctor",[],".")).toBe(1);
+    expect(accessed).toEqual([]);
+    expect(await managedCredentials({...config,account:alice},"doctor",[],".")).toBe(0);
+    expect(spawnSync).toHaveBeenLastCalledWith("gcloud",["auth","print-access-token","--account="+alice,"--quiet","--no-log-http","--verbosity=error"],expect.anything());
+    expect(accessed).toEqual(["https://secretmanager.googleapis.com/v1/projects/demo-example/secrets/mhs_demo_"+ids[0]+"/versions/1:access"]);
+  } finally {
+    output.mockRestore(); errors.mockRestore(); vi.doUnmock("node:child_process"); vi.resetModules();
+  }
+});

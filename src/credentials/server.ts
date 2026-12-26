@@ -1,4 +1,4 @@
-import { applyReaders, authorized, teamSchema, type Team } from "./team.js";
+import { retire, setEnabled, applyReaders, authorized, teamSchema, type Team } from "./team.js";
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
 import { canUse, readers, MissingResource, catalog, googleStore, item, key, slug, week, type Item, type Store } from "./catalog.js";
@@ -63,27 +63,6 @@ async function stage(store: Store, v: Save, previous: Item | undefined, items: I
   if (!previous) next.pending = "activate";
   else if (JSON.stringify(previous.readers) !== JSON.stringify(next.readers)) next.pending = "grant";
   return next;
-}
-
-async function setEnabled(store: Store, path: string, version: string, enabled: boolean) {
-  const target = path + "/versions/" + version;
-  const { state, etag } = await store.request(target);
-  if (state === (enabled ? "ENABLED" : "DISABLED")) return;
-  await store.request(target + (enabled ? ":enable" : ":disable"), "POST", { etag });
-}
-
-async function retire(store: Store, path: string, entry: Item) {
-    // Include superseded and abandoned staged versions in deletion.
-    const keep = new Set(entry.deleted ? [] : entry.fields.map(f => f.version));
-    let token = "";
-    do {
-      const page = await store.request(path + "/versions?pageSize=100&pageToken=" + encodeURIComponent(token));
-      for (const v of page.versions ?? []) {
-        const version = v.name.split("/").pop();
-        if (!keep.has(version) && v.state === "ENABLED") await setEnabled(store, path, version, false);
-      }
-      token = page.nextPageToken ?? "";
-    } while (token);
 }
 
 async function finish(store: Store, entry: Item, others: Item[], etag: string, team?: Team) {
