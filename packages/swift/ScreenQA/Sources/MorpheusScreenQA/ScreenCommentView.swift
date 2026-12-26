@@ -188,13 +188,21 @@ struct ScreenCommentToolbar: View {
         let title = Text("Review \(session.records.count)")
         let hasQuestion = session.hasUnansweredQuestion
         return Button(action: onReview) {
-            pill(title, symbol: "text.bubble", textInset: hasQuestion || session.transcribing ? 21 : 6)
-                .overlay(alignment: .leading) {
-                    if session.transcribing && !session.batchBusy {
-                        ProgressView().controlSize(.small).tint(Self.labelColor).padding(.leading, 4)
-                            .accessibilityLabel("Transcribing comments")
+            Group {
+                if session.transcribing && !session.batchBusy {
+                    HStack(spacing: 3) {
+                        activityIndicator
+                        title.lineLimit(1).minimumScaleFactor(0.7)
                     }
+                    .frame(maxWidth: .infinity).frame(height: Self.buttonDiameter)
+                    .foregroundStyle(Self.labelColor)
+                    .screenQAGlass(interactive: true)
+                    .frame(height: ScreenCommentLauncher.size)
+                    .contentShape(Rectangle())
+                } else {
+                    pill(title, symbol: "text.bubble", textInset: hasQuestion ? 12 : 6)
                 }
+            }
                 .overlay(alignment: .topTrailing) {
                     if hasQuestion {
                         Circle().fill(Color.orange).frame(width: 7, height: 7)
@@ -207,13 +215,21 @@ struct ScreenCommentToolbar: View {
         .accessibilityIdentifier("reviewScreenComments")
     }
 
+    private var activityIndicator: some View {
+        Image(systemName: "circle.dotted")
+            .font(.caption.weight(.bold))
+            .foregroundStyle(Self.labelColor)
+            .symbolEffect(.rotate, options: .repeating)
+            .accessibilityHidden(true)
+    }
+
     @ViewBuilder private var sessionButtons: some View {
         reviewButton
         Button(action: session.batchBusy || session.uploadError != nil ? onReview : onSend) {
             if session.batchBusy {
                 let progress = Int(100 * session.uploadProgress / Double(max(1, session.records.count)))
                 HStack(spacing: 4) {
-                    ProgressView().controlSize(.mini)
+                    activityIndicator
                     Text(session.transcribing ? "Queued" : session.remainingCount == 0 ? "Finishing" : "\(progress)%")
                         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 }
