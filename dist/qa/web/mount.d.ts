@@ -12,6 +12,7 @@ export interface WebQaMountOptions {
     canBuild: boolean;
     /** Attach a redacted pin-time viewport image and bounded diagnostics. Defaults to off. */
     captureEvidence?: boolean;
+    dictationUrl?: string;
     submit: (batch: WebQaBatch) => Promise<WebQaReceipt>;
     onClose: () => void;
 }

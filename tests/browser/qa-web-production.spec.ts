@@ -234,3 +234,27 @@ test("makes a pin's capture failure visible and still sends the feedback", async
   await expect(page.getByRole("status")).toHaveText("Saved 1 comment.");
   expect(posted[0]?.comments[0]).toMatchObject({ text: "Feedback without a screenshot", scope: "page", evidence: { input: "right-click", status: { kind: "unavailable", reason: "snapshot-limit" } } });
 });
+
+test("selected photo survives reload separately from automatic evidence", async ({ page }) => {
+  await page.route("https://qa.example.test/", route => route.fulfill({ contentType: "text/html", body: "<h1>Sample</h1>" }));
+  await page.goto("https://qa.example.test/");
+  const script = await productionBundle() + `
+    ProductionQA.mountWebQa({
+      project: "Fixture", accountKey: "test", canBuild: false, onClose() {},
+      submit: async batch => {
+        document.body.dataset.photo = batch.comments[0].photo.jpegBase64.slice(0,4);
+        return {batchId: batch.batchId, factory: "not-requested"};
+      }
+    });`;
+  await page.addScriptTag({ content: script });
+  const heading = page.getByRole("heading");
+  const buffer = await heading.screenshot();
+  await heading.click({button: "right"});
+  await page.getByLabel("Comment", {exact:true}).fill("Selected example");
+  await page.locator('input[type=file]').setInputFiles({ name: "input.png", mimeType: "image/png", buffer });
+  await expect(page.getByRole("button", { name: "Remove photo" })).toBeVisible();
+  await page.reload();
+  await page.addScriptTag({ content: script });
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-photo", "/9j/");
+});
