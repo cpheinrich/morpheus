@@ -1,3 +1,4 @@
+import { managedCredentials } from "./managed.js";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -176,8 +177,14 @@ export function credentials(argv, cwd = process.cwd()) {
         if (action === "init")
             return initCredentials(cwd, args);
         const roots = projectRoots(cwd);
+        // A private machine enrollment applies across linked worktrees without publishing the manager.
+        const enrollment = join(roots.common, "morpheus-hq-secrets.json");
+        if (existsSync(enrollment))
+            return managedCredentials(JSON.parse(readFileSync(enrollment, "utf8")), action, args, cwd);
         const metadata = pointer(roots.root);
         if (metadata && typeof metadata === "object" && "provider" in metadata) {
+            if (metadata.provider === "hq-secrets")
+                return managedCredentials(metadata, action, args, cwd);
             return googleCredentials(metadata, action, args, cwd);
         }
         return gitCredentials(roots, gitConfig(metadata), action, args, cwd);

@@ -2870,3 +2870,12 @@ CLI users. CI secret ownership and remote worker enrollment stay unchanged.
 ## 2026-12-25 — Embedded comment media
 
 Use browser MediaRecorder, canvas and the existing bounded JPEG checks. Considered openai 7.82.1 (updated December 23, no required dependencies). The single server-side transcription request fits fetch and FormData. Host authorization stays outside the shareable handler.
+
+## 2026-12-26 — Single-owner HQ credential catalogs
+
+Extend the local provider with an explicit opt-in managed catalog. Use native fetch,
+Zod and the Secret Manager REST API for version pins and annotation preconditions.
+Considered @google-cloud/secret-manager 8.1.1 (December 17, google-gax dependency).
+The CLI already has a gcloud identity and the host already supplies credentials.
+Avoid a second token discovery mechanism. Project filters select bindings within
+one trust group. They do not grant or restrict Google access.

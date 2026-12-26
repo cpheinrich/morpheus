@@ -4844,3 +4844,21 @@ a fourth kind?
 **Q6 — Account-scoped consumer connectors.** Granola, and any other claude.ai connector without a
 service-account path, cannot be made per-project. Accept one identity across all projects, or route
 those through a per-project integration where the vendor offers an API key?
+
+### Single-owner credential management from HQ
+
+The [local credentials runbook](docs/runbooks/local-credentials.md#single-owner-hq-catalogs)
+defines the managed pointer and deployment boundary. A manager spans trusted repositories.
+One Google Secret Manager metadata resource holds its revision and field references.
+Values remain in versioned secrets. Publishing one catalog update selects all fields
+together. The HQ writer does not need payload read access. CLI callers use their own
+Google identity. Shared team administration requires separate enrollment and IAM policy.
+
+```mermaid
+flowchart TB
+  Owner[Verified HQ owner] --> Writer[HQ writer]
+  Writer -->|Stage versions| GSM[Secret Manager]
+  Writer -->|Publish pins| Catalog[Catalog metadata]
+  CLI[Local CLI] -->|Resolve project| Catalog
+  CLI -->|Read pinned versions| GSM
+```

@@ -48,7 +48,7 @@ function fetchBytes(project, name) {
     }
     return data;
 }
-function validate(entry, data) {
+export function validate(entry, data) {
     if (!data.length || data.length > 65536)
         throw new CredentialsError("Expected 1 to 65536 bytes.");
     if (typeof entry === "string" && (!isUtf8(data) || data.includes(0))) {
@@ -84,8 +84,10 @@ function deliver(config, command, cwd) {
         return 1;
     });
 }
-async function runChild(values, command, cwd) {
+export async function runChild(values, command, cwd, clear = []) {
     const env = { ...process.env };
+    for (const name of clear)
+        delete env[name];
     let directory;
     let interrupted = false;
     let child;
@@ -97,7 +99,7 @@ async function runChild(values, command, cwd) {
     for (const signal of signals)
         process.on(signal, interrupt);
     try {
-        for (const { entry, data } of values) {
+        for (const { entry, data, aliases } of values) {
             const name = nameOf(entry);
             if (typeof entry === "string")
                 env[name] = data.toString();
@@ -107,6 +109,7 @@ async function runChild(values, command, cwd) {
                 writeFileSync(path, data, { flag: "wx", mode: 0o600 });
                 env[name] = path;
             }
+            aliases?.forEach(alias => { env[alias] = env[name]; });
         }
         const code = await new Promise((resolve, reject) => {
             child = spawn(command[0], command.slice(1), { cwd, env, stdio: "inherit" });

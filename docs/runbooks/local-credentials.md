@@ -158,3 +158,36 @@ Share this prompt after pulling the migration PR:
 > uncommitted edits. Verify list shows names with values hidden, and verify the configured path is
 > ignored and untracked. Do not open secret files, display values, or make provider API requests.
 > Report the local path and any remaining migration issue.
+
+## Single-owner HQ catalogs
+
+A trusted owner can manage a small portfolio from one HQ. Use a separate manager for
+each trust group. Never put broader Google readers in the same project. Configure a
+consumer with this pointer at .morpheus/credentials.json, or privately in the common
+Git directory as morpheus-hq-secrets.json (takes precedence for every linked checkout):
+
+```json
+{"provider":"hq-secrets","project":"example-shared","manager":"personal","consumer":"website"}
+```
+
+Provision an empty Secret Manager secret named mhs_personal_catalog for this example.
+Only the owner's Google identity needs payload access. The host supplies trusted project
+slugs and a verified, revocation-checked owner session to morpheus-kit/secrets/server.
+Use a fixed origin and a maximum request lifetime of 60 seconds. Grant the server create
+on the project and restrict metadata get/update, addVersion and version get/list/disable/
+enable to the manager prefix. Never grant it version access or IAM administration.
+Mount Secrets from morpheus-kit/secrets/react with its styles on a private page without
+recording, analytics or QA capture. Use Google Cloud audit logs for provider operations.
+
+Only use trusted projects. Project selection filters injection, not Google access.
+The CLI uses gcloud's active identity. Run credentials list, doctor and run as usual.
+The wrapper inherits unrelated environment variables. Never nest it in other credential
+wrappers. Old bindings stay reserved during recovery. Restoring a deleted entry also
+restores its project assignments. Removing access cannot recall previously supplied bytes.
+
+A catalog holds under 16 KiB of metadata. Each field is a separate pinned version of
+one secret per group. Never read latest directly. Names and types remain stable. A
+stale or failed edit requires reload. Retry incomplete operations after the 90 second
+write lease. Failed staging can leave unreferenced versions until a later rotation
+or deletion. Disabling versions doesn't revoke third-party keys or end storage charges.
+Deletion schedules expiry in seven days. The metadata is pruned on the next change.

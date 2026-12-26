@@ -51,7 +51,7 @@ function fetchBytes(project: string, name: string): Buffer {
   return data;
 }
 
-function validate(entry: Binding, data: Buffer): void {
+export function validate(entry: Binding, data: Buffer): void {
   if (!data.length || data.length > 65536) throw new CredentialsError("Expected 1 to 65536 bytes.");
   if (typeof entry === "string" && (!isUtf8(data) || data.includes(0))) {
     throw new CredentialsError("Use a file binding for binary data.");
@@ -89,8 +89,9 @@ function deliver(config: Config, command: string[], cwd: string): number | Promi
   });
 }
 
-async function runChild(values: { entry: Binding; data: Buffer }[], command: string[], cwd: string): Promise<number> {
+export async function runChild(values: { entry: Binding; data: Buffer; aliases?: string[] }[], command: string[], cwd: string, clear: string[] = []): Promise<number> {
   const env = { ...process.env };
+  for (const name of clear) delete env[name];
   let directory: string | undefined;
   let interrupted = false;
   let child: ReturnType<typeof spawn> | undefined;
@@ -101,7 +102,7 @@ async function runChild(values: { entry: Binding; data: Buffer }[], command: str
   };
   for (const signal of signals) process.on(signal, interrupt);
   try {
-    for (const { entry, data } of values) {
+    for (const { entry, data, aliases } of values) {
       const name = nameOf(entry);
       if (typeof entry === "string") env[name] = data.toString();
       else {
@@ -110,6 +111,7 @@ async function runChild(values: { entry: Binding; data: Buffer }[], command: str
         writeFileSync(path, data, { flag: "wx", mode: 0o600 });
         env[name] = path;
       }
+      aliases?.forEach(alias => { env[alias] = env[name]; });
     }
     const code = await new Promise<number>((resolve, reject) => {
       child = spawn(command[0]!, command.slice(1), { cwd, env, stdio: "inherit" });
