@@ -90,7 +90,15 @@ struct ScreenQABatchReferencesTests {
         #expect(session.remainingCount == 1)
     }
 
-    @Test(arguments: ["A", "ABCDE", "xx", "C2", "ÉÓ"])
+    @Test(arguments: ["KA-QA-A\u{212A}1", "\u{212A}A-QA-A01", "KA-QA-A1", "KA-QA-ABC0", "KO-QA-A01"])
+    func invalidSavedReferencesAreRejected(saved: String) async {
+        let references = ScreenQABatchReferences(projectPrefix: "KA") { _, _, _ in saved }
+        await #expect(throws: ScreenQABatchReferences.ReservationError.invalid) {
+            try await references.reference(accountID: "owner", sessionID: UUID().uuidString) { true }
+        }
+    }
+
+    @Test(arguments: ["A", "ABCDE", "xx", "C2", "ÉÓ", "\u{212A}A"])
     func malformedPrefixesNeverReachTheHost(prefix: String) async {
         let references = ScreenQABatchReferences(projectPrefix: prefix) { _, _, _ in
             Issue.record("Invalid prefix reached the host")

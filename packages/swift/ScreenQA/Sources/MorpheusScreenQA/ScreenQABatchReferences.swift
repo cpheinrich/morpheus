@@ -22,7 +22,9 @@ public struct ScreenQABatchReferences {
     }
 
     func reference(accountID: String, sessionID: String, isCurrent: () -> Bool) async throws -> String {
-        guard (2...4).contains(projectPrefix.count), projectPrefix.allSatisfy(Self.letters.contains) else {
+        // Swift canonical equivalence treats the Kelvin sign as K. Registry keys are ASCII bytes.
+        guard (2...4).contains(projectPrefix.count),
+              projectPrefix.allSatisfy({ $0.isASCII && Self.letters.contains($0) }) else {
             throw ReservationError.invalid
         }
         let stem = projectPrefix + "-QA-"
@@ -30,7 +32,7 @@ public struct ScreenQABatchReferences {
             guard isCurrent() else { throw CancellationError() }
             let candidate = stem + String((0..<3).map { _ in Self.alphabet.randomElement()! })
             guard let saved = try await reserve(accountID, sessionID, candidate) else { continue }
-            guard saved.hasPrefix(stem), saved.count == stem.count + 3,
+            guard saved.allSatisfy(\.isASCII), saved.hasPrefix(stem), saved.count == stem.count + 3,
                   saved.suffix(3).allSatisfy(Self.alphabet.contains) else {
                 throw ReservationError.invalid
             }
