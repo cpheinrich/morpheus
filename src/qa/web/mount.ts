@@ -228,7 +228,7 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
   clearPhoto.onclick = () => {
     const pin = focused();
     if (!pin) return;
-    const { photo: removed, ...rest } = pin;
+    const { photo: _removed, ...rest } = pin;
     update({ ...session, drafts: session.drafts.map(d => d === pin ? rest : d) });
     setStatus("Photo removed.");
   };
