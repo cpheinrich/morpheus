@@ -107,6 +107,10 @@ xcrun xcresulttool export attachments \
 
 ## Consuming and changing a package
 
+For a first iPhone target, run the [offline SwiftUI example](../examples/ios/).
+It uses a published release, tests who sees the Screen QA launcher in Debug and
+Release, and builds an unsigned archive. The sample needs no service account.
+
 Declare `https://github.com/cpheinrich/morpheus` in the app's `Package.swift` or Xcode package
 reference with a release version requirement. Link the selected library product to the app target,
 resolve dependencies with the app's toolchain, and commit the resulting `Package.resolved`.
