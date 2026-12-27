@@ -172,7 +172,7 @@ export function configure(cwd, repository, options = {}) {
 }
 function legacyRecovery(roots, args, cwd) {
     const [operation = "status", ...rest] = args;
-    if (!["status", "list", "doctor", "sync", "run", "setup"].includes(operation) || rest.includes("--create")) {
+    if (!["status", "list", "doctor", "sync", "run", "setup"].includes(operation) || (operation === "setup" && rest.includes("--create"))) {
         return fail("Use an existing GitHub companion for recovery only.");
     }
     return gitCredentials(roots, readConfig(roots.root), operation, rest, cwd);
@@ -188,10 +188,10 @@ export function credentials(argv, cwd = process.cwd()) {
             return legacyRecovery(roots, args, cwd);
         // A private machine enrollment applies across linked worktrees without publishing the manager.
         const enrollment = join(roots.common, "morpheus-hq-secrets.json");
-        if (existsSync(enrollment))
+        if (lstatSync(enrollment, { throwIfNoEntry: false }))
             return managedCredentials(JSON.parse(readFileSync(enrollment, "utf8")), action, args, cwd);
         const shared = join(roots.root, ".morpheus/hq-secrets.json");
-        if (existsSync(shared))
+        if (lstatSync(shared, { throwIfNoEntry: false }))
             return managedCredentials(JSON.parse(readFileSync(shared, "utf8")), action, args, cwd);
         const metadata = pointer(roots.root);
         if (metadata && typeof metadata === "object" && "provider" in metadata) {
