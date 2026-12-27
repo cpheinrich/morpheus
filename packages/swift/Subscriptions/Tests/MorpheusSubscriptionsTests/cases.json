@@ -1,0 +1,28 @@
+{
+  "transactions": [
+    {"name": "paid", "expiresAtMs": 1, "revoked": false, "inBillingRetry": false, "graceExpiresAtMs": null, "expected": "active"},
+    {"name": "expires now", "expiresAtMs": 0, "revoked": false, "inBillingRetry": false, "graceExpiresAtMs": null, "expected": "expired"},
+    {"name": "past", "expiresAtMs": -1, "revoked": false, "inBillingRetry": false, "graceExpiresAtMs": null, "expected": "expired"},
+    {"name": "no dates", "expiresAtMs": null, "revoked": false, "inBillingRetry": false, "graceExpiresAtMs": null, "expected": "expired"},
+    {"name": "revoked before expiry", "expiresAtMs": 1, "revoked": true, "inBillingRetry": true, "graceExpiresAtMs": 2, "expected": "revoked"},
+    {"name": "revoked in grace", "expiresAtMs": -1, "revoked": true, "inBillingRetry": true, "graceExpiresAtMs": 2, "expected": "revoked"},
+    {"name": "paid before retry", "expiresAtMs": 1, "revoked": false, "inBillingRetry": true, "graceExpiresAtMs": 2, "expected": "active"},
+    {"name": "retry in grace", "expiresAtMs": 0, "revoked": false, "inBillingRetry": true, "graceExpiresAtMs": 1, "expected": "grace_period"},
+    {"name": "retry without paid date", "expiresAtMs": null, "revoked": false, "inBillingRetry": true, "graceExpiresAtMs": 1, "expected": "grace_period"},
+    {"name": "grace ends now", "expiresAtMs": -1, "revoked": false, "inBillingRetry": true, "graceExpiresAtMs": 0, "expected": "billing_retry"},
+    {"name": "retry without grace", "expiresAtMs": 0, "revoked": false, "inBillingRetry": true, "graceExpiresAtMs": null, "expected": "billing_retry"},
+    {"name": "no retry", "expiresAtMs": 0, "revoked": false, "inBillingRetry": false, "graceExpiresAtMs": 1, "expected": "expired"}
+  ],
+  "stored": [
+    {"status": "active", "expiresAtMs": 1, "graceExpiresAtMs": null, "expected": "active"},
+    {"status": "active", "expiresAtMs": 0, "graceExpiresAtMs": 1, "expected": "grace_period"},
+    {"status": "active", "expiresAtMs": 0, "graceExpiresAtMs": null, "expected": "expired"},
+    {"status": "grace_period", "expiresAtMs": 1, "graceExpiresAtMs": 2, "expected": "active"},
+    {"status": "grace_period", "expiresAtMs": null, "graceExpiresAtMs": 1, "expected": "grace_period"},
+    {"status": "grace_period", "expiresAtMs": -1, "graceExpiresAtMs": 0, "expected": "expired"},
+    {"status": "expired", "expiresAtMs": 1, "graceExpiresAtMs": 2, "expected": "expired"},
+    {"status": "revoked", "expiresAtMs": 1, "graceExpiresAtMs": 2, "expected": "revoked"},
+    {"status": "billing_retry", "expiresAtMs": 1, "graceExpiresAtMs": 2, "expected": "billing_retry"},
+    {"status": "none", "expiresAtMs": 1, "graceExpiresAtMs": 2, "expected": "none"}
+  ]
+}

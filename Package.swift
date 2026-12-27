@@ -4,8 +4,7 @@
 // repository root, so every package lives under this one manifest and every product shares the
 // repository's release tags. Each product is opt-in: a consumer links only the products it names.
 // Products use Apple frameworks only; a dependency here would reach every consumer's lock.
-// While MorpheusScreenQA is the only product, Xcode names the one automatic scheme after the
-// package, so the package carries the product's name. See docs/swift-packages.md.
+// Run all product tests with Morpheus-Package. See docs/swift-packages.md.
 
 import PackageDescription
 
@@ -20,10 +19,11 @@ let swiftSettings: [SwiftSetting] = [
 ]
 
 let package = Package(
-    name: "MorpheusScreenQA",
+    name: "Morpheus",
     platforms: [.iOS(.v18)],
     products: [
         .library(name: "MorpheusScreenQA", targets: ["MorpheusScreenQA"]),
+        .library(name: "MorpheusSubscriptions", targets: ["MorpheusSubscriptions"]),
     ],
     targets: [
         .target(
@@ -35,6 +35,18 @@ let package = Package(
             name: "MorpheusScreenQATests",
             dependencies: ["MorpheusScreenQA"],
             path: "packages/swift/ScreenQA/Tests/MorpheusScreenQATests",
+            swiftSettings: swiftSettings
+        ),
+        .target(
+            name: "MorpheusSubscriptions",
+            path: "packages/swift/Subscriptions/Sources/MorpheusSubscriptions",
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
+            name: "MorpheusSubscriptionsTests",
+            dependencies: ["MorpheusSubscriptions"],
+            path: "packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests",
+            resources: [.copy("cases.json")],
             swiftSettings: swiftSettings
         ),
     ],

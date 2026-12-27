@@ -20,6 +20,7 @@
     "./heartbeat": "./dist/heartbeat/index.js",
     "./brand": "./dist/brand/index.js",
     "./access": "./dist/access/index.js",
+    "./subscriptions": "./dist/subscriptions/index.js",
     "./firebase": "./dist/firebase/index.js",
     "./secrets/team": "./dist/credentials/team.js",
     "./secrets/catalog": "./dist/credentials/catalog.js",

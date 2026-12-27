@@ -3859,8 +3859,12 @@ their own install. Morpheus contributors run `pnpm compile`; CI rebuilds and rej
 committed artifacts cannot drift from `src/`.
 
 **Native runtime code is the Swift package counterpart.** The root `Package.swift` declares
-opt-in Swift products (`MorpheusScreenQA` first) with sources and tests under `packages/swift/`.
-They use Apple frameworks only and share this repository's SemVer release tags, because SwiftPM
+opt-in Swift products with sources and tests under `packages/swift/`.
+`MorpheusScreenQA` hosts the comment interface. `MorpheusSubscriptions` and the
+`morpheus-kit/subscriptions` module share [subscription timing rules](docs/swift-packages.md#subscription-status)
+and one set of examples. The host verifies the provider, identifies the account,
+selects the period and decides which features that membership allows.
+Swift products use Apple frameworks only and share this repository’s SemVer release tags, because SwiftPM
 reads a dependency's manifest from the repository root. Apps pin a release tag; shared behavior
 changes upstream, never in an app's copy. The project-facing `morpheus-swift-packages` skill
 carries that procedure, and [`docs/swift-packages.md`](docs/swift-packages.md) the boundary.

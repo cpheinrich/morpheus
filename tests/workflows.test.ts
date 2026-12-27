@@ -2781,22 +2781,22 @@ describe("swift-packages.yml", () => {
 
   it("tests the package through ios-ci with Xcode 27.2 on an iOS 26.5 simulator from the xcode-27.2 pool", async () => {
     const wf = await caller();
-    expect(Object.keys(wf.jobs ?? {})).toEqual(["screen-qa"]);
-    const job = wf.jobs!["screen-qa"]!;
+    expect(Object.keys(wf.jobs ?? {})).toEqual(["swift-packages"]);
+    const job = wf.jobs!["swift-packages"]!;
     expect(job.uses).toBe("./.github/workflows/ios-ci.yml");
     expect(job.with).toMatchObject({
       "swift-package": true,
       "working-directory": ".",
-      scheme: "MorpheusScreenQA",
+      scheme: "Morpheus-Package",
       runner: "xcode-27.2",
       "xcode-version": "27.2",
       destination: "OS=26.5,name=iPhone 17 Pro Max",
       "actions-ref": "${{ github.sha }}",
       "artifact-stage-ref": "${{ github.sha }}",
     });
-    // The scheme is the package's automatic one, named after the package while it has one product.
+    // Only the aggregate scheme runs both products' tests.
     const manifest = await readFile(join(import.meta.dirname, "../Package.swift"), "utf8");
-    expect(manifest).toMatch(/let package = Package\(\n {4}name: "MorpheusScreenQA",/);
+    expect(manifest).toMatch(/let package = Package\(\n {4}name: "Morpheus",/);
     expect(job.with).not.toHaveProperty("runner-labels-json");
     expect(job.secrets).toBeUndefined();
     expect(wf.permissions).toEqual({ contents: "read" });
@@ -2806,7 +2806,7 @@ describe("swift-packages.yml", () => {
     const wf = await caller();
     expect(Object.keys(wf.on ?? {}).sort()).toEqual(["pull_request", "push"]);
     expect(wf.on?.push?.branches).toEqual(["main"]);
-    expect(wf.jobs!["screen-qa"]!.if).toBe(
+    expect(wf.jobs!["swift-packages"]!.if).toBe(
       "${{ github.event.repository.private && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}",
     );
   });
@@ -2814,7 +2814,7 @@ describe("swift-packages.yml", () => {
   it("watches the same package and CI paths on pull requests and pushes, and each exists", async () => {
     const wf = await caller();
     const push = wf.on?.push?.paths ?? [];
-    const watched = String(wf.jobs!["screen-qa"]!.with?.["watch-paths"]).trimEnd().split("\n");
+    const watched = String(wf.jobs!["swift-packages"]!.with?.["watch-paths"]).trimEnd().split("\n");
     // A push filter globs a directory's contents; a Git pathspec names the directory itself.
     expect(push.map((path) => path.replace(/\/\*\*$/, "/"))).toEqual(watched);
     expect(watched).toEqual(expect.arrayContaining([

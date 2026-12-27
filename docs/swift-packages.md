@@ -7,6 +7,7 @@ product, and all products share this repository's SemVer release tags.
 
 | Product | Source | Tests |
 |---|---|---|
+| [`MorpheusSubscriptions`](#subscription-status) | `packages/swift/Subscriptions/Sources/MorpheusSubscriptions` | `packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests` |
 | `MorpheusScreenQA` | `packages/swift/ScreenQA/Sources/MorpheusScreenQA` | `packages/swift/ScreenQA/Tests/MorpheusScreenQATests` |
 
 ## Package boundary
@@ -52,16 +53,14 @@ product, and all products share this repository's SemVer release tags.
 
 ## Schemes and adding a product
 
-While `MorpheusScreenQA` is the only product, Xcode generates one automatic scheme named after the
-package, so the package is named `MorpheusScreenQA` and that scheme runs its tests. With a second
-product, Xcode generates one scheme per product, whose test actions are empty, plus
-`<package name>-Package`, which runs every test target. Whoever adds the second product renames
-the package, if wanted, and moves the CI caller's `scheme` to the `-Package` scheme in the same
-pull request. For example, with the manifest name `Morpheus`, use `Morpheus-Package`. Use the same
-scheme in the private validation caller while Morpheus is public. Update the
-existing manifest and workflow assertions in `tests/swift-packages.test.ts` and `tests/workflows.test.ts`
-to reflect the added target and the aggregate scheme. The package name is display-only for remote
-consumers, which identify the dependency by its URL (`morpheus`).
+Use the **Morpheus-Package** scheme to test all products, including in the private
+validation caller for revisions with this manifest. Older single-product revisions
+use `MorpheusScreenQA`. Individual product schemes are useful for build checks.
+The package name is display-only for remote consumers, which identify the
+dependency by its URL (`morpheus`). The existing Screen QA library name is unchanged.
+
+When adding another product, update `tests/swift-packages.test.ts` and
+`tests/workflows.test.ts` alongside the manifest and CI caller.
 
 Verify the scheme with `xcodebuild -list` from the repository root. On the first multi-product run,
 open the exported `Results/tests.json` and confirm that each product's suite actually executed.
@@ -98,12 +97,61 @@ To export the test attachments locally:
 
 ```sh
 qa_results="$(mktemp -d)"
-xcodebuild test -scheme MorpheusScreenQA \
+xcodebuild test -scheme Morpheus-Package \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -resultBundlePath "$qa_results/Tests.xcresult"
 xcrun xcresulttool get test-results summary --path "$qa_results/Tests.xcresult"
 xcrun xcresulttool export attachments \
   --path "$qa_results/Tests.xcresult" --output-path "$qa_results/attachments"
 ```
+
+## Subscription status
+
+`MorpheusSubscriptions` and `morpheus-kit/subscriptions` share [timing cases](../packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests/cases.json).
+They decide whether **one** verified period is active at an explicit instant.
+The Swift product uses Foundation. The TypeScript module uses Unix milliseconds.
+Neither reads the clock, fetches account data or performs writes.
+
+| Input | Swift | TypeScript |
+|---|---|---|
+| Verified transaction and matching renewal, without a provider override | `SubscriptionStatus.transaction` | `subscriptionStatus` |
+| Validated stored status and dates at read time | `status.effective` | `effectiveSubscriptionStatus` |
+| Does that status grant access? | `status.grantsAccess` | `grantsSubscriptionAccess` |
+
+For example, at the exact paid expiration time, retry with a future grace
+deadline grants access until that deadline. The following calls both return
+`grace_period` on the wire.
+
+```swift
+import Foundation
+import MorpheusSubscriptions
+
+let now = Date(timeIntervalSince1970: 1_800_000_000)
+let status = SubscriptionStatus.transaction(
+    expiresAt: now, revoked: false, inBillingRetry: true,
+    graceExpiresAt: now.addingTimeInterval(60), now: now)
+```
+
+```ts
+import { subscriptionStatus } from "morpheus-kit/subscriptions";
+
+const now = 1_800_000_000_000;
+const status = subscriptionStatus({
+  expiresAtMs: now, revoked: false, inBillingRetry: true, graceExpiresAtMs: now + 60_000,
+}, now);
+```
+
+A revocation wins over all dates. A transaction still in retry after grace
+ends reports `billing_retry`. A stored grant that runs out of time reports
+`expired`. A future date alone cannot reopen a denied record. Only `active`
+and `grace_period` grant access.
+
+Keep signature verification, bundle and environment checks, account binding,
+catalog and period selection, explicit provider status overrides and storage
+validation in the host. Use the clock rules only after those checks. A client
+displaying a paid state does not authorize a server action. Update the Swift
+pin only after a release contains this product. Compare old and new results
+before switching callers. To roll back, restore the previous host mapping
+and dependency lock. There is no data migration.
 
 ## Consuming and changing a package
 
