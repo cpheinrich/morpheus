@@ -167,3 +167,39 @@ describe("credentials companions", () => {
     expect(spawnSync(wrapper, ["doctor"]).status).toBe(1);
   });
 });
+
+it("prefers the tracked HQ manager, never silently retries Git, and supports explicit recovery", async()=>{
+  const {root,path}=fixture();
+  store(path);
+  const out=vi.spyOn(console,"log").mockImplementation(()=>{});
+  const err=vi.spyOn(console,"error").mockImplementation(()=>{});
+  const file=join(root,".morpheus/hq-secrets.json");
+  try{
+    writeFileSync(file,JSON.stringify({provider:"hq-secrets",project:"sample-team",manager:"demo",consumer:"app",account:"active"}));
+    expect(await credentials(["status"],root)).toBe(0);
+    expect(out).toHaveBeenCalledWith("HQ secrets: sample-team/demo (app)");
+    writeFileSync(file,"{}");
+    expect(await credentials(["status"],root)).toBe(1);
+    expect(await credentials(["github-fallback","status"],root)).toBe(0);
+    expect(out).toHaveBeenCalledWith(expect.stringContaining("Credentials companion:"));
+    expect(await credentials(["github-fallback","setup","--create"],root)).toBe(1);
+  }finally{out.mockRestore();err.mockRestore();}
+});
+
+it("fails closed on broken enrollments while allowing deliberate companion commands", async()=>{
+  const {root,path}=fixture();
+  store(path);
+  const err=vi.spyOn(console,"error").mockImplementation(()=>{});
+  const shared=join(root,".morpheus/hq-secrets.json");
+  try{
+    symlinkSync("missing",shared);
+    expect(await credentials(["status"],root)).toBe(1);
+    expect(await credentials(["github-fallback","status"],root)).toBe(0);
+    rmSync(shared);
+    writeFileSync(shared,JSON.stringify({provider:"hq-secrets",project:"sample-team",manager:"demo",consumer:"app",account:"active"}));
+    symlinkSync("missing",join(root,".git/morpheus-hq-secrets.json"));
+    expect(await credentials(["status"],root)).toBe(1);
+    expect(await credentials(["github-fallback","run","--",process.execPath,"-e","process.exit(process.argv[1]==='--create'?0:7)","--","--create"],root)).toBe(0);
+    expect(await credentials(["github-fallback","setup","--create"],root)).toBe(1);
+  }finally{err.mockRestore();}
+});

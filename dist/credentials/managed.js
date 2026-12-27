@@ -1,8 +1,17 @@
+import { z } from "zod";
 import { spawnSync } from "node:child_process";
-import { namesOf, applies, googleStore, managerSchema } from "./catalog.js";
+import { canUse, namesOf, applies, googleStore, managerSchema } from "./catalog.js";
 import { runChild, validate } from "./google.js";
+function operator() {
+    const result = spawnSync("gcloud", ["auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet"], {
+        encoding: "utf8", timeout: 30000,
+    });
+    if (result.status !== 0)
+        throw new Error("Google authentication required");
+    return z.email().parse(result.stdout.trim().toLowerCase());
+}
 export function localStore(config) {
-    const result = spawnSync("gcloud", ["auth", "print-access-token", "--quiet", "--no-log-http", "--verbosity=error"], {
+    const result = spawnSync("gcloud", ["auth", "print-access-token", ...config.account ? ["--account=" + config.account] : [], "--quiet", "--no-log-http", "--verbosity=error"], {
         encoding: "utf8", timeout: 30000, env: { ...process.env, CLOUDSDK_CORE_DISABLE_FILE_LOGGING: "true" },
     });
     if (result.status || !result.stdout?.trim())
@@ -35,9 +44,13 @@ export async function managedCredentials(raw, action, args, cwd) {
             console.error("Manage entries in HQ. Use list, doctor or run -- <trusted-command>.");
             return 1;
         }
+        if (config.account === "active")
+            config.account = operator();
         const store = localStore(config);
         const { items, etag } = await store.read();
-        const visible = items.filter(i => applies(i, config.consumer));
+        if (!config.account && items.some(i => i.readers))
+            throw new Error("Team account required");
+        const visible = items.filter(i => canUse(i, config.account) && applies(i, config.consumer));
         if (action === "list") {
             for (const item of visible)
                 for (const field of item.fields)

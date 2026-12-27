@@ -195,3 +195,132 @@ it("can delete and restore every entry when no further saves fit", async () => {
   for (const id of ids) await s.save({op:"restore",id});
   expect((await s.store.read()).items.map(i=>i.id)).toEqual(ids);
 }, 20000);
+
+const alice = "alice@example.org";
+const bob = "bob@example.org";
+const team = { actor: alice, admins: [alice, bob] };
+
+function teamStore() {
+  const s = mockStore();
+  const policies:string[][] = [];
+  const request = s.store.request.bind(s.store);
+  s.store.request = async (path, method, body) => {
+    if (path.includes(":getIamPolicy")) return {etag:"policy-etag"};
+    if (path.endsWith(":setIamPolicy")) {
+      const {policy} = body as {policy:{etag:string;bindings:{members:string[]}[]}};
+      expect(policy.etag).toBe("policy-etag");
+      policies.push(policy.bindings[0]?.members ?? []);
+      return {};
+    }
+    return request(path,method,body);
+  };
+  async function write(value:unknown, actor=alice) {
+    const {etag}=await s.store.read();
+    await update(s.store,host.projects,etag,value,{...team,actor});
+    return (await s.store.read()).items[0]!;
+  }
+  return {...s,policies,write};
+}
+
+it("applies all-admin Google grants by default and limits both editing and injection after narrowing", async () => {
+  const s = teamStore();
+  const first = await s.write(change);
+  expect(first.readers).toBe("*");
+  expect(s.policies).toEqual([["user:"+alice,"user:"+bob]]);
+  const id=first.id;
+  const narrow={...change,id,readers:[alice],fields:change.fields.map(({name,file})=>({name,file}))};
+  await expect(s.write({...narrow,readers:[alice,"unknown@example.org"]})).rejects.toThrow(Invalid);
+  await expect(s.write({...narrow,readers:[bob]})).rejects.toThrow(Invalid);
+  await expect(s.write({...narrow,fields:change.fields})).rejects.toThrow(Invalid);
+  const only = await s.write(narrow);
+  expect(s.policies.at(-1)).toEqual(["user:"+alice]);
+  expect(s.versions).toHaveLength(2);
+  const {canUse}=await import("../src/credentials/catalog.js");
+  expect(canUse(only,bob)).toBe(false);
+  expect(canUse(only,alice)).toBe(true);
+  await expect(s.write({op:"delete",id},bob)).rejects.toThrow(Invalid);
+  await expect(s.write({...narrow,readers:"*"},bob)).rejects.toThrow(Invalid);
+  await s.write({...narrow,readers:"*"});
+  expect(s.policies.at(-1)).toEqual(["user:"+alice,"user:"+bob]);
+});
+
+it("hides private entries and fails closed outside the approved team",async()=>{
+  const s=teamStore();
+  await s.write({...change,readers:[alice]});
+  const res = await secretsResponse(new Request(origin),{...host,team:{...team,actor:bob}});
+  expect((await res.json()).items).toEqual([]);
+  await expect(s.write(change,"unknown@example.org")).rejects.toThrow();
+  await expect(s.save({...change,readers:"*"})).rejects.toThrow(Invalid);
+});
+
+it("reconciles the admin roster without retaining former readers",async()=>{
+  const {reconcileRoster}=await import("../src/credentials/team.js");
+  const s=teamStore();
+  await s.write(change);
+  await reconcileRoster(s.store,[bob]);
+  expect(s.policies.slice(-2)).toEqual([["user:"+bob],["user:"+bob]]);
+});
+
+it.each(["edit","roster"])("retires abandoned rotations before a %s grant",async mode=>{
+  const s=teamStore();
+  const first=await s.write({...change,readers:mode==="edit"?[alice]:"*"});
+  const request=s.store.request;
+  let adds=0;
+  s.store.request=async (path,method,body)=>{
+    if(path.endsWith(":addVersion") && ++adds===2) throw new Error("interrupted");
+    if(path.endsWith(":setIamPolicy")) expect(s.versions.map(v=>v.state)).toEqual(["ENABLED","ENABLED","DISABLED"]);
+    return request(path,method,body);
+  };
+  await expect(s.write({...change,id:first.id})).rejects.toThrow("interrupted");
+  expect(s.versions[2]?.state).toBe("ENABLED");
+  const { reconcileRoster }=await import("../src/credentials/team.js");
+  const expand=()=>mode==="edit"?s.write({...change,id:first.id,readers:"*",fields:change.fields.map(({name,file})=>({name,file}))})
+    :reconcileRoster(s.store,[alice,bob,"third@example.org"]);
+  s.fail(":disable");
+  await expect(expand()).rejects.toThrow();
+  expect(s.policies).toHaveLength(1);
+  s.fail("");
+  if(mode==="edit"){
+    const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+91000);
+    try {await s.write({op:"retry",id:first.id});} finally {clock.mockRestore()}
+  }else await expand();
+  expect(s.policies[1]).toContain("user:"+bob);
+});
+
+it("pins the operator account and never fetches hidden or pending team values", async()=>{
+  const spawnSync=vi.fn(()=>({status:0,stdout:"fake-token"}));
+  vi.doMock("node:child_process",()=>({spawnSync}));
+  vi.resetModules();
+  const output=vi.spyOn(console,"log").mockImplementation(()=>{});
+  const errors=vi.spyOn(console,"error").mockImplementation(()=>{});
+  try {
+    const {managedCredentials}=await import("../src/credentials/managed.js");
+    const ids=[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()];
+    const items=ids.map((id,index)=>({id,title:"Demo",updated:1,projects:"*",
+      fields:[{name:"VAR"+index,file:false,version:"1"}],
+      readers:index===1?[bob]:"*",pending:index===2?"grant":undefined}));
+    const accessed:string[]=[];
+    vi.stubGlobal("fetch",async (url:string)=>{
+      if(url.endsWith("catalog"))return Response.json({etag:"a",annotations:{entries:JSON.stringify(items)}});
+      accessed.push(url);
+      return Response.json({payload:{data:"YWJj"}});
+    });
+    const config={provider:"hq-secrets",project:"demo-example",manager:"demo",consumer:"app"};
+    expect(await managedCredentials(config,"doctor",[],".")).toBe(1);
+    expect(accessed).toEqual([]);
+    expect(await managedCredentials({...config,account:alice},"doctor",[],".")).toBe(0);
+    expect(spawnSync).toHaveBeenLastCalledWith("gcloud",["auth","print-access-token","--account="+alice,"--quiet","--no-log-http","--verbosity=error"],expect.anything());
+    const expected=["https://secretmanager.googleapis.com/v1/projects/demo-example/secrets/mhs_demo_"+ids[0]+"/versions/1:access"];
+    expect(accessed).toEqual(expected);
+    accessed.length=0;
+    spawnSync.mockReturnValueOnce({status:0,stdout:alice+"\n"});
+    expect(await managedCredentials({...config,account:"active"},"doctor",[],".")).toBe(0);
+    expect(spawnSync).toHaveBeenLastCalledWith("gcloud",["auth","print-access-token","--account="+alice,"--quiet","--no-log-http","--verbosity=error"],expect.anything());
+    expect(accessed).toEqual(expected);
+    spawnSync.mockReturnValueOnce({status:0,stdout:""});
+    expect(await managedCredentials({...config,account:"active"},"doctor",[],".")).toBe(1);
+    expect(accessed).toEqual(expected);
+  } finally {
+    output.mockRestore(); errors.mockRestore(); vi.doUnmock("node:child_process"); vi.resetModules();
+  }
+});
