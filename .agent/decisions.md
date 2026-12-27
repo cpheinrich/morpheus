@@ -1,5 +1,19 @@
 # Decisions
 
+## Shared subscription timing — 2026-12-26
+
+MO-26-12-26-20.04.52. A device deciding access offline and a server reading a
+membership between notifications need the same answer at the same instant.
+Use a small Swift product and TypeScript module with one corpus of synthetic
+examples. Separate the decision on a transaction from the clock check on a
+stored membership. A denial cannot turn into a grant on the strength of a date.
+
+Keep provider verification with the host. The registry lists
+`@apple/app-store-server-library` 4.0.0 (2026-12-18, six direct dependencies).
+It serves verification and provider integration. These local decisions use
+already verified facts, including on devices without a network connection.
+Neither module adds an SDK or a package dependency.
+
 ## Task worktrees use durable per-user storage — 2026-12-07
 
 MO-26-12-07-12.05.54, issue #423. The maintainer's follow-up asks for a durable root while
