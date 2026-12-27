@@ -122,12 +122,30 @@ export function mountWebQa(options) {
 function panelRoot(host, basic) {
     if (basic) {
         host.setAttribute("data-morpheus-qa-panel", "");
-        host.append(h("style", {}, `[data-morpheus-qa-panel] { ${CSS} }`));
         return host;
     }
     const root = host.attachShadow({ mode: "open" });
     applyStyles(root);
     return root;
+}
+function styleBasicPanel(host) {
+    const css = `[data-morpheus-qa-panel] { ${CSS} }`;
+    try {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(css);
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        return () => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet); };
+    }
+    catch {
+        host.append(h("style", {}, css));
+        return () => { };
+    }
+}
+function checkBasicPanel(panel) {
+    const style = getComputedStyle(panel);
+    if (style.position !== "fixed" || style.pointerEvents === "none") {
+        throw new Error("QA panel styles unavailable");
+    }
 }
 function mountPanel(options, basic) {
     const { project, accountKey, canBuild, captureEvidence, submit, onClose } = options;
@@ -641,6 +659,7 @@ function mountPanel(options, basic) {
         setStatus(`Press Esc again to delete pin ${session.drafts.indexOf(d) + 1}.`);
     }
     // Single-page navigation changes the path without an event this panel can rely on.
+    let removeStyles;
     let timer;
     function refresh() {
         if (!basic)
@@ -674,9 +693,14 @@ function mountPanel(options, basic) {
         captures.clear();
         pageStyle.marginInlineEnd = priorMargin;
         host.remove();
+        removeStyles?.();
     }
     try {
+        if (basic)
+            removeStyles = styleBasicPanel(host);
         document.body.append(host);
+        if (basic)
+            checkBasicPanel(panel);
         timer = window.setInterval(refresh, 500);
         window.addEventListener("scroll", follow, { capture: true, passive: true });
         window.addEventListener("resize", layout);

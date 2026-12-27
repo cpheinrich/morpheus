@@ -320,10 +320,11 @@ test("Mac Control-click places one pin without activating a button", async ({ pa
   await expect(page.getByRole("button", { name: "Activated" })).toBeVisible();
 });
 
-for (const failure of ["shadow", "theme"]) {
+for (const failure of ["shadow", "theme", "strict CSP"]) {
   test(`recovers from blocked ${failure} during startup without refreshing`, async ({ page }, testInfo) => {
     await page.route("https://qa.example.test/", route => route.fulfill({
-      contentType: "text/html", body: '<style>button { color: red }</style><button>Page</button>',
+      headers: failure === "strict CSP" ? { "Content-Security-Policy": "style-src 'self'" } : {},
+      contentType: "text/html", body: '<button>Page</button>',
     }));
     await page.goto("https://qa.example.test/");
     await page.addScriptTag({ content: await productionBundle() + `
@@ -342,8 +343,11 @@ for (const failure of ["shadow", "theme"]) {
     await comment.fill("First");
     await close.click();
     await page.evaluate(mode => {
+      const site = new CSSStyleSheet();
+      site.replaceSync("button { color: red }");
+      document.adoptedStyleSheets = [site];
       const refuse = () => { throw new DOMException("Blocked", "SecurityError"); };
-      if (mode === "shadow") Element.prototype.attachShadow = refuse;
+      if (mode !== "theme") Element.prototype.attachShadow = refuse;
       else {
         const original = window.getComputedStyle;
         window.getComputedStyle = (el, pseudo) => el === document.body ? refuse() : original(el, pseudo);
@@ -368,5 +372,7 @@ for (const failure of ["shadow", "theme"]) {
     await close.click();
     await expect(page.locator("[data-morpheus-qa-panel]")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.style.marginInlineEnd)).toBe("");
+    expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(1);
+    await expect(target).toHaveCSS("color", "rgb(255, 0, 0)");
   });
 }

@@ -139,12 +139,32 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
 function panelRoot(host: HTMLElement, basic: boolean): ShadowRoot | HTMLElement {
   if (basic) {
     host.setAttribute("data-morpheus-qa-panel", "");
-    host.append(h("style", {}, `[data-morpheus-qa-panel] { ${CSS} }`));
+
     return host;
   }
   const root = host.attachShadow({ mode: "open" });
   applyStyles(root);
   return root;
+}
+
+function styleBasicPanel(host: HTMLElement): () => void {
+  const css = `[data-morpheus-qa-panel] { ${CSS} }`;
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(css);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return () => { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet); };
+  } catch {
+    host.append(h("style", {}, css));
+    return () => {};
+  }
+}
+
+function checkBasicPanel(panel: HTMLElement): void {
+  const style = getComputedStyle(panel);
+  if (style.position !== "fixed" || style.pointerEvents === "none") {
+    throw new Error("QA panel styles unavailable");
+  }
 }
 
 function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
@@ -574,6 +594,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
   }
 
   // Single-page navigation changes the path without an event this panel can rely on.
+  let removeStyles: (() => void) | undefined;
   let timer: number | undefined;
   function refresh(): void {
     if (!basic) applyTheme();
@@ -602,10 +623,13 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     captures.clear();
     pageStyle.marginInlineEnd = priorMargin;
     host.remove();
+    removeStyles?.();
   }
 
   try {
+    if (basic) removeStyles = styleBasicPanel(host);
     document.body.append(host);
+    if (basic) checkBasicPanel(panel);
     timer = window.setInterval(refresh, 500);
     window.addEventListener("scroll", follow, { capture: true, passive: true });
     window.addEventListener("resize", layout);
