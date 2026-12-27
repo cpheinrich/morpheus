@@ -1909,10 +1909,15 @@ jobs:
  */
 export const commentQaSkill = (): string => `---
 name: comment-qa
-description: Find submitted iOS and live web QA feedback in Firestore, or run interactive comment QA for a local website or simulator. Use for QA comments, submitted snapshots, and starting, checking, or stopping a QA preview.
+description: Implement feedback from a pasted QA batch ID (DW-QA-A7B or QA-1ABC23EF-45DE), find submitted iOS and live web QA feedback in Firestore, or run interactive comment QA for a local website or simulator. Use for QA comments, submitted snapshots, and starting, checking, or stopping a QA preview.
 ---
 
 # Comment QA
+
+A QA batch ID pasted alone in a project session is a request to implement its clear
+feedback and merge through normal review and CI. Ask early about material decisions and
+hold only the affected changes. Honor explicit lookup-only requests and active preview
+ownership. Read the project’s QA intake instructions and run morpheus qa guide.
 
 For feedback that was already submitted, check Firestore first. Use the submitting website's
 Firebase project for live web feedback and the reporting build's Firebase project for in-app

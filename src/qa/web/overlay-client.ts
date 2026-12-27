@@ -875,8 +875,19 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
   function attach(win) {
     var doc = win.document;
     site = { win: win, doc: doc, offsetX: 0, offsetY: 0 };
+    // Match the embedded panel's Mac Control-click, including WebKit's trailing click.
+    var controlTarget = null;
+    doc.addEventListener("mousedown", function () { controlTarget = null; }, true);
+    doc.addEventListener("click", function (e) {
+      if (controlTarget && e.target === controlTarget && e.ctrlKey && e.button === 0) {
+        e.preventDefault(); e.stopImmediatePropagation();
+      }
+      controlTarget = null;
+    }, true);
     doc.addEventListener("contextmenu", function (e) {
-      if (e.button !== 2 || ours(e.target) || e.shiftKey) return;
+      var controlClick = e.button === 0 && e.ctrlKey;
+      if ((e.button !== 2 && !controlClick) || ours(e.target) || e.shiftKey) return;
+      if (controlClick) controlTarget = e.target;
       e.preventDefault(); e.stopPropagation();
       var el = targetAt(e.clientX, e.clientY); if (isElement(el)) addPin(el, e.clientX, e.clientY);
     }, true);

@@ -478,8 +478,12 @@ public final class ScreenCommentSession: ObservableObject {
     private var activeWaiter: UUID?
     private var lastUploadActivity = Date()
     public private(set) var sessionID = UUID().uuidString
+    private let batchReferences: ScreenQABatchReferences?
+    @Published private var reservedReference: String?
+
     var batchReference: String? {
         guard !records.isEmpty else { return nil }
+        if batchReferences != nil { return reservedReference }
         return Self.batchReference(for: sessionID)
     }
 
@@ -509,11 +513,13 @@ public final class ScreenCommentSession: ObservableObject {
     public init(
         appName: String = "this app", recordKind: String = "Bug report", folderName: String = "ScreenComments",
         reviewer: (any ScreenCommentReviewer)? = nil,
+        batchReferences: ScreenQABatchReferences? = nil,
         backgroundRuntime: (@MainActor () -> any ScreenQABackgroundRuntime)? = nil
     ) {
         self.appName = appName
         self.recordKind = recordKind
         self.folderName = folderName
+        self.batchReferences = batchReferences
         self.reviewer = reviewer
         makeBackgroundRuntime = backgroundRuntime ?? { UIKitScreenQABackgroundRuntime() }
         protectedDataObserver = NotificationCenter.default.addObserver(
@@ -554,6 +560,7 @@ public final class ScreenCommentSession: ObservableObject {
         isUploading = false
         uploadError = nil
         completedBatchReference = nil
+        reservedReference = nil
         didComplete = false
         for task in reviewTasks.values { task.cancel() }
         reviewTasks = [:]
@@ -837,6 +844,7 @@ public final class ScreenCommentSession: ObservableObject {
         }
         if !keepsPending { pendingDraft = nil }
         completedBatchReference = nil
+        reservedReference = nil
         didComplete = false
         records = []
         handoffOption = nil
@@ -1168,6 +1176,15 @@ public final class ScreenCommentSession: ObservableObject {
         }
     }
 
+    private func reserveReference(uid: String, sessionID: String, token: UUID) async throws {
+        guard let batchReferences, reservedReference == nil, !records.isEmpty else { return }
+        let reference = try await batchReferences.reference(accountID: uid, sessionID: sessionID) {
+            uploadToken == token
+        }
+        guard uploadToken == token else { throw CancellationError() }
+        reservedReference = reference
+    }
+
     private func uploadPending(
         uid: String, sessionID uploadSessionID: String, token: UUID, queue: HandoffQueue?,
         sendWithPhotos: ScreenQAConfiguration.PhotoSender?, send: @escaping Sender
@@ -1183,6 +1200,7 @@ public final class ScreenCommentSession: ObservableObject {
         defer { runtime.endFallback() }
         let batchNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         try await waitBrieflyForChecks()
+        try await reserveReference(uid: uid, sessionID: uploadSessionID, token: token)
         // Comments added while this send runs are picked up before it ends.
         while let index = records.firstIndex(where: { !$0.uploaded }) {
             let record = records[index]
@@ -1213,7 +1231,7 @@ public final class ScreenCommentSession: ObservableObject {
         guard uploadToken == token, records.allSatisfy(\.uploaded) else { return }
         try await handOffIfChosen(queue, token: token, sessionID: uploadSessionID)
         guard uploadToken == token else { return }
-        let reference = records.isEmpty ? nil : Self.batchReference(for: uploadSessionID)
+        let reference = batchReference
         try clearSession(keepingPendingDraft: true)
         uploadProgress = 0
         completedBatchReference = reference

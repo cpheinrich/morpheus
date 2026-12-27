@@ -343,6 +343,20 @@ describe("serve-sim and the guide", () => {
     expect(intake).toMatch(/Firebase project for the reporting build.*users\/\{uid\}\/bugReports/);
   });
 
+  it("treats a bare QA receipt as implementation while preserving explicit lookup and preview scope", () => {
+    const intake = QA_GUIDE.split("## Local preview and overlay inbox")[0]!.replace(/\s+/g, " ");
+    for (const text of [intake, commentQaSkill().replace(/\s+/g, " ")]) {
+      expect(text).toContain("DW-QA-A7B");
+      expect(text).toContain("QA-1ABC23EF-45DE");
+      expect(text).toMatch(/batch ID pasted alone.*implement.*merge/);
+      expect(text).toContain("lookup-only");
+      expect(text).toContain("hold only the affected changes");
+    }
+    expect(intake).toContain("Require one matching full session UUID");
+    expect(intake).toContain("merge to main after required CI");
+    expect(intake).toContain("keep changes on its session branch until the person ends it");
+  });
+
   it("keeps both repository copies of the skill identical to the template init writes", async () => {
     for (const dir of [".agents", ".claude"]) {
       expect(await readFile(join(import.meta.dirname, "..", dir, "skills/comment-qa/SKILL.md"), "utf8")).toBe(commentQaSkill());

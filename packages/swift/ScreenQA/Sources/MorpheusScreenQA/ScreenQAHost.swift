@@ -554,14 +554,16 @@ public struct ScreenQAHost<Content: View>: View {
     }
 
     private var completionTitle: String {
-        session.didQueueHandoff ? configuration.handoff?.completionTitle ?? "Comments saved" : "Comments saved"
+        let title = session.didQueueHandoff ? configuration.handoff?.completionTitle ?? "Comments saved" : "Comments saved"
+        // The system alert styles its title prominently even when it strips message formatting.
+        return session.completedBatchReference == nil ? title : "\(title)\nBatch ID copied to your clipboard"
     }
 
     private var completionMessage: String {
         let uploaded = "All screen comments and screenshots were uploaded."
         let message = session.didQueueHandoff ? configuration.handoff?.completionMessage ?? uploaded : uploaded
         guard let reference = session.completedBatchReference else { return message }
-        return "\(message)\n\nBatch ID: \(reference)\nBatch ID copied to your clipboard."
+        return "Batch ID: \(reference)\n\n\(message)"
     }
 
     private var gesture: some View {

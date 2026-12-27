@@ -19,6 +19,15 @@ so inspect that state before retrying a forcibly terminated release. The lock pr
 it does not repair artifacts left by a killed process. See architecture.md's iOS release contract.
 
 
+## Distribution identity
+
+Use a password-protected PKCS#12 export in the caller's protected environment.
+Prefer a modern OpenSSL export for new credentials. Existing Apple-compatible
+exports also work. The runner loads OpenSSL's legacy provider during conversion
+and verifies the supplied password before importing into its temporary keychain.
+An import failure happens before submission. Check the exact job and upload
+receipts before retrying.
+
 ## Scheme and configuration
 
 `scheme` accepts spaces, such as `Evo Production`. `configuration` defaults to `Release` and

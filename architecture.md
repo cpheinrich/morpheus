@@ -1946,7 +1946,11 @@ qa/
 | Human review | Preview link + screenshots + test plan | Deploy |
 
 Live web and in-app iOS QA feedback use the reporting site's or build's configured Firestore
-project. The shared `comment-qa` skill starts there for submitted feedback.
+project. The shared `comment-qa` skill starts there for submitted feedback. A pasted batch
+ID alone requests implementation of clear feedback through normal review, CI and merge.
+Active local previews retain their session branch until the person ends the session.
+The iOS package can reserve a short project-prefixed receipt through the host’s registry
+before upload. The full UUID remains the durable batch key. See [Swift packages](docs/swift-packages.md).
 Live web integrations that enable pin evidence freeze a redacted viewport JPEG and bounded
 browser diagnostics at placement. The site stores evidence in server-only child documents in
 the same commit as the batch, leaving ordinary batch reads small. Each saved pin points to its
