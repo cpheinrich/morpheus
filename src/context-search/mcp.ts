@@ -139,7 +139,8 @@ async function related(scope: Scope, input: { path: string; depth: number; limit
   if (!included.includes(input.path.split("#", 1)[0]!)) throw new Error("Choose an eligible project context record.");
   const sources = await readContextSources(scope.root, included);
   const origin = await sessionGit(scope.root, ["remote", "get-url", "origin"]).catch(() => undefined);
-  const found = relatedContext(buildRelationships(sources, origin), input.path, input.depth, input.limit);
+  const edges = buildRelationships(sources, origin, scope.config.roadmapRepositories);
+  const found = relatedContext(edges, input.path, input.depth, input.limit);
   const data = { ...found, outcome: found.relationships.length ? "ok" : "empty" };
   return result(JSON.stringify(data), data);
 }

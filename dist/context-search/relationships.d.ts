@@ -10,7 +10,7 @@ interface Source {
     text: string;
 }
 /** Derive explicit relationships from the same eligible records used by search. */
-export declare function buildRelationships(sources: readonly Source[], origin?: string): ContextRelationship[];
+export declare function buildRelationships(sources: readonly Source[], origin?: string, roadmapRepositories?: Readonly<Record<string, string>>): ContextRelationship[];
 export interface RelatedRelationship extends ContextRelationship {
     depth: number;
     direction: "outgoing" | "incoming";

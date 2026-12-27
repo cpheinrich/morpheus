@@ -28,6 +28,15 @@ afterEach(async () => {
 });
 
 describe("context rollout", () => {
+  it("accepts only roadmap prefixes and GitHub repository names as link overrides", () => {
+    const roadmapRepositories = { AB: "owner/old.app", ABCD: "team-1/another_repo" };
+    expect(parseSearchConfig({ roadmapRepositories }).roadmapRepositories).toEqual(roadmapRepositories);
+    for (const invalid of [{ A: "a/b" }, { abc: "a/b" }, { ABCDE: "a/b" }, { AB: 5 },
+      { AB: "https://github.com/a/b" }, { AB: "a/b/path" }, { AB: "a/.." }, { AB: "a/." }]) {
+      expect(() => parseSearchConfig({ roadmapRepositories: invalid })).toThrow("roadmapRepositories");
+    }
+  });
+
   it("honors the printed hook identity when the shell reports a different provider ID", () => {
     const env = { CODEX_THREAD_ID: "different-shell-id", MORPHEUS_CONTEXT_SESSION_ID: "hook-session-id" };
     expect(providerSessionId(env)).toBe("hook-session-id");

@@ -26,6 +26,7 @@ export interface SearchConfig {
   include: string[];
   exclude: string[];
   rollout?: SearchRollout;
+  roadmapRepositories?: Record<string, string>;
 }
 export interface ContextArm {
   /** The experiment ID from the manifest. */
@@ -82,6 +83,20 @@ function rolloutConfig(value: unknown): SearchRollout | undefined {
   return { id: raw.id, coreInputs };
 }
 
+function roadmapRepositories(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return;
+  const entries = Object.entries(object(value));
+  const repositories: Record<string, string> = {};
+  for (const [prefix, repo] of entries) {
+    if (!/^[A-Z]{2,4}$/.test(prefix) || typeof repo !== "string" ||
+        !/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) {
+      throw new Error("context.search.roadmapRepositories must map roadmap prefixes to GitHub owner/repository names.");
+    }
+    repositories[prefix] = repo;
+  }
+  return repositories;
+}
+
 export function parseSearchConfig(value: unknown): SearchConfig {
   const raw = value === undefined ? {} : object(value);
   if (raw.mode !== undefined && raw.mode !== "tantivy" && raw.mode !== "ripgrep") {
@@ -95,6 +110,7 @@ export function parseSearchConfig(value: unknown): SearchConfig {
     include: strings(raw.include, "include"),
     exclude: strings(raw.exclude, "exclude"),
     rollout: rolloutConfig(raw.rollout),
+    roadmapRepositories: roadmapRepositories(raw.roadmapRepositories),
   };
 }
 
