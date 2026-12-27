@@ -1,9 +1,9 @@
 /**
  * Production web QA (MO-26-11-15-18.52.12): the comment column mounted inline on a deployed site.
  *
- * The host renders its own launcher, checks that the signed-in account may run QA, then lazily
+ * The host renders its own launcher, checks that the signed-in account may run QA, then
  * imports this module and calls `mountWebQa`. Nothing here runs on import. The panel is ordinary
- * bundled script: no proxy, frame, eval or injected HTML, and its styles live in a shadow root so
+ * bundled script: no proxy, frame, eval or injected HTML, and its styles normally live in a shadow root so
  * neither the site nor the panel restyles the other.
  *
  * It shares the localhost overlay's look and keys (pin colour, column, site-derived theme; Enter
@@ -38,7 +38,7 @@ export interface WebQaMountOptions {
   onClose: () => void;
 }
 
-const CSS = `:host{all:initial}*{box-sizing:border-box}
+const CSS = `*{box-sizing:border-box}
 .panel{position:fixed;top:0;right:0;bottom:0;width:${QA_COLUMN_PX}px;display:flex;flex-direction:column;pointer-events:auto;overflow-y:auto;overscroll-behavior:contain;
 background:var(--qa-bg);color:var(--qa-fg);border-left:1px solid var(--qa-rule);font:13px/1.45 var(--qa-font);color-scheme:var(--qa-scheme);box-shadow:-2px 0 12px rgba(0,0,0,.12)}
 header{padding:12px 16px;border-bottom:1px solid var(--qa-rule);display:flex;flex-direction:column;gap:8px}
@@ -127,6 +127,27 @@ function evidenceLabel(evidence: WebQaEvidence | undefined, working: boolean): s
 
 /** Mount the QA panel and return its cleanup callback. */
 export function mountWebQa(options: WebQaMountOptions): () => void {
+  try {
+    return mountPanel(options, false);
+  } catch {
+    // A browser or extension can reject shadow DOM, theme reads or icon creation.
+    // Retry once without those APIs. Keep the same account, drafts and transport.
+    return mountPanel(options, true);
+  }
+}
+
+function panelRoot(host: HTMLElement, basic: boolean): ShadowRoot | HTMLElement {
+  if (basic) {
+    host.setAttribute("data-morpheus-qa-panel", "");
+    host.append(h("style", {}, `[data-morpheus-qa-panel] { ${CSS} }`));
+    return host;
+  }
+  const root = host.attachShadow({ mode: "open" });
+  applyStyles(root);
+  return root;
+}
+
+function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
   const { project, accountKey, canBuild, captureEvidence, submit, onClose } = options;
   const storage = safeStorage();
   const key = sessionKey(project, accountKey, location.origin);
@@ -140,10 +161,9 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
   const pageStyle = document.documentElement.style;
   const priorMargin = pageStyle.marginInlineEnd;
 
-  const host = h("morpheus-web-qa" as "div");
+  const host = h(basic ? "div" : "morpheus-web-qa" as "div", { "data-qa-chrome": true, class: "ph-no-capture ph-sensitive" });
   host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
-  const root = host.attachShadow({ mode: "open" });
-  applyStyles(root);
+  const root = panelRoot(host, basic);
 
   // ---- static structure -------------------------------------------------------------------------
   const closeBtn = h("button", { type: "button", class: "x", "aria-label": "Close QA" }, "✕");
@@ -162,6 +182,10 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
   const pinsEl = h("div", { class: "pins" });
   function tool(label: string, path: string) {
     const button = h("button", { type: "button", "aria-label": label, title: label });
+    if (basic) {
+      button.textContent = label === "Dictate comment" ? "Dictate" : "Photo";
+      return button;
+    }
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     icon.setAttribute("viewBox", "0 0 24 24");
     const line = document.createElementNS(icon.namespaceURI, "path");
@@ -182,6 +206,7 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
     task = undefined;
     taskPin = undefined;
     stopRecording = undefined;
+    if (basic) mic.textContent = "Dictate";
     mic.setAttribute("aria-pressed", "false");
     mic.title = "Dictate comment";
     mic.setAttribute("aria-label", mic.title);
@@ -199,6 +224,7 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
       const transcript = await dictate(options.dictationUrl ?? "", accountKey, signal, stop => {
         stopRecording = stop;
         mic.disabled = false;
+        if (basic) mic.textContent = "Stop";
         mic.title = "Stop recording";
         mic.setAttribute("aria-label", mic.title);
         mic.setAttribute("aria-pressed", "true");
@@ -206,7 +232,8 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
       }, () => {
         stopRecording = undefined;
         mic.disabled = true;
-        mic.setAttribute("aria-pressed", "false");
+        if (basic) mic.textContent = "Dictate";
+    mic.setAttribute("aria-pressed", "false");
         mic.title = "Dictate comment";
         mic.setAttribute("aria-label", mic.title);
         setStatus("Transcribing…");
@@ -364,7 +391,10 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
     frame = requestAnimationFrame(() => { frame = 0; renderPins(); });
   }
   function applyTheme(): void {
-    for (const [name, value] of Object.entries(themeVariables(siteTheme(window)))) host.style.setProperty(name, value);
+    const colors = basic
+      ? themeVariables({ bg: [255, 255, 255, 1], fg: [20, 20, 20, 1], dark: false, font: "system-ui" })
+      : themeVariables(siteTheme(window));
+    for (const [name, value] of Object.entries(colors)) host.style.setProperty(name, value);
   }
 
   // ---- pins and editing -------------------------------------------------------------------------
@@ -373,12 +403,16 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
     const result = pinAt(window, target, clientX, clientY, uuid());
     if ("error" in result) { setStatus(result.error, "err"); return; }
     if (input === "page") result.draft.scope = "page";
-    if (captureEvidence) startCapture(result.draft, target, input);
+    let unavailable = false;
+    if (captureEvidence) {
+      try { startCapture(result.draft, target, input); }
+      catch { unavailable = true; }
+    }
     deleteArm = null;
     focusedId = result.draft.id;
     textEl.value = "";
     update({ ...session, drafts: [...session.drafts, result.draft] });
-    setStatus(`Pin ${session.drafts.length} placed; type a comment.`);
+    setStatus(unavailable ? "Screenshot unavailable. Type a comment." : `Pin ${session.drafts.length} placed; type a comment.`);
     textEl.focus();
   }
   function startCapture(draft: WebQaDraft, target: Element, input: WebQaEvidenceInput): void {
@@ -540,16 +574,16 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
   }
 
   // Single-page navigation changes the path without an event this panel can rely on.
-  const timer = window.setInterval(() => {
-    applyTheme();
+  let timer: number | undefined;
+  function refresh(): void {
+    if (!basic) applyTheme();
     if (location.pathname !== lastPath) { lastPath = location.pathname; renderPins(); }
-  }, 500);
-  window.addEventListener("scroll", follow, { capture: true, passive: true });
+  }
   function layout(): void {
     pageStyle.marginInlineEnd = window.innerWidth >= 1000 ? `${QA_COLUMN_PX}px` : priorMargin;
     follow();
   }
-  window.addEventListener("resize", layout);
+
 
   function unmount(): void {
     if (!mounted) return;
@@ -572,6 +606,9 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
 
   try {
     document.body.append(host);
+    timer = window.setInterval(refresh, 500);
+    window.addEventListener("scroll", follow, { capture: true, passive: true });
+    window.addEventListener("resize", layout);
     if (captureEvidence) {
       window.addEventListener("error", countError, true);
       window.addEventListener("unhandledrejection", countError);

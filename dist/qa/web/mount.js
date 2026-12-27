@@ -1,9 +1,9 @@
 /**
  * Production web QA (MO-26-11-15-18.52.12): the comment column mounted inline on a deployed site.
  *
- * The host renders its own launcher, checks that the signed-in account may run QA, then lazily
+ * The host renders its own launcher, checks that the signed-in account may run QA, then
  * imports this module and calls `mountWebQa`. Nothing here runs on import. The panel is ordinary
- * bundled script: no proxy, frame, eval or injected HTML, and its styles live in a shadow root so
+ * bundled script: no proxy, frame, eval or injected HTML, and its styles normally live in a shadow root so
  * neither the site nor the panel restyles the other.
  *
  * It shares the localhost overlay's look and keys (pin colour, column, site-derived theme; Enter
@@ -18,7 +18,7 @@ import { QA_COLUMN_PX, QA_PIN_COLOR, siteTheme, themeVariables } from "./visuals
 /** The host uses this only for a response that rejected the request before writing. */
 export class WebQaRejectedError extends Error {
 }
-const CSS = `:host{all:initial}*{box-sizing:border-box}
+const CSS = `*{box-sizing:border-box}
 .panel{position:fixed;top:0;right:0;bottom:0;width:${QA_COLUMN_PX}px;display:flex;flex-direction:column;pointer-events:auto;overflow-y:auto;overscroll-behavior:contain;
 background:var(--qa-bg);color:var(--qa-fg);border-left:1px solid var(--qa-rule);font:13px/1.45 var(--qa-font);color-scheme:var(--qa-scheme);box-shadow:-2px 0 12px rgba(0,0,0,.12)}
 header{padding:12px 16px;border-bottom:1px solid var(--qa-rule);display:flex;flex-direction:column;gap:8px}
@@ -110,6 +110,26 @@ function evidenceLabel(evidence, working) {
 }
 /** Mount the QA panel and return its cleanup callback. */
 export function mountWebQa(options) {
+    try {
+        return mountPanel(options, false);
+    }
+    catch {
+        // A browser or extension can reject shadow DOM, theme reads or icon creation.
+        // Retry once without those APIs. Keep the same account, drafts and transport.
+        return mountPanel(options, true);
+    }
+}
+function panelRoot(host, basic) {
+    if (basic) {
+        host.setAttribute("data-morpheus-qa-panel", "");
+        host.append(h("style", {}, `[data-morpheus-qa-panel] { ${CSS} }`));
+        return host;
+    }
+    const root = host.attachShadow({ mode: "open" });
+    applyStyles(root);
+    return root;
+}
+function mountPanel(options, basic) {
     const { project, accountKey, canBuild, captureEvidence, submit, onClose } = options;
     const storage = safeStorage();
     const key = sessionKey(project, accountKey, location.origin);
@@ -122,10 +142,9 @@ export function mountWebQa(options) {
     const countError = () => { errorsSinceMount = Math.min(WEB_QA_COUNT_MAX, errorsSinceMount + 1); };
     const pageStyle = document.documentElement.style;
     const priorMargin = pageStyle.marginInlineEnd;
-    const host = h("morpheus-web-qa");
+    const host = h(basic ? "div" : "morpheus-web-qa", { "data-qa-chrome": true, class: "ph-no-capture ph-sensitive" });
     host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
-    const root = host.attachShadow({ mode: "open" });
-    applyStyles(root);
+    const root = panelRoot(host, basic);
     // ---- static structure -------------------------------------------------------------------------
     const closeBtn = h("button", { type: "button", class: "x", "aria-label": "Close QA" }, "✕");
     const list = h("ol", { "aria-label": "Comments" });
@@ -143,6 +162,10 @@ export function mountWebQa(options) {
     const pinsEl = h("div", { class: "pins" });
     function tool(label, path) {
         const button = h("button", { type: "button", "aria-label": label, title: label });
+        if (basic) {
+            button.textContent = label === "Dictate comment" ? "Dictate" : "Photo";
+            return button;
+        }
         const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         icon.setAttribute("viewBox", "0 0 24 24");
         const line = document.createElementNS(icon.namespaceURI, "path");
@@ -163,6 +186,8 @@ export function mountWebQa(options) {
         task = undefined;
         taskPin = undefined;
         stopRecording = undefined;
+        if (basic)
+            mic.textContent = "Dictate";
         mic.setAttribute("aria-pressed", "false");
         mic.title = "Dictate comment";
         mic.setAttribute("aria-label", mic.title);
@@ -185,6 +210,8 @@ export function mountWebQa(options) {
             const transcript = await dictate(options.dictationUrl ?? "", accountKey, signal, stop => {
                 stopRecording = stop;
                 mic.disabled = false;
+                if (basic)
+                    mic.textContent = "Stop";
                 mic.title = "Stop recording";
                 mic.setAttribute("aria-label", mic.title);
                 mic.setAttribute("aria-pressed", "true");
@@ -192,6 +219,8 @@ export function mountWebQa(options) {
             }, () => {
                 stopRecording = undefined;
                 mic.disabled = true;
+                if (basic)
+                    mic.textContent = "Dictate";
                 mic.setAttribute("aria-pressed", "false");
                 mic.title = "Dictate comment";
                 mic.setAttribute("aria-label", mic.title);
@@ -376,7 +405,10 @@ export function mountWebQa(options) {
         frame = requestAnimationFrame(() => { frame = 0; renderPins(); });
     }
     function applyTheme() {
-        for (const [name, value] of Object.entries(themeVariables(siteTheme(window))))
+        const colors = basic
+            ? themeVariables({ bg: [255, 255, 255, 1], fg: [20, 20, 20, 1], dark: false, font: "system-ui" })
+            : themeVariables(siteTheme(window));
+        for (const [name, value] of Object.entries(colors))
             host.style.setProperty(name, value);
     }
     // ---- pins and editing -------------------------------------------------------------------------
@@ -392,13 +424,20 @@ export function mountWebQa(options) {
         }
         if (input === "page")
             result.draft.scope = "page";
-        if (captureEvidence)
-            startCapture(result.draft, target, input);
+        let unavailable = false;
+        if (captureEvidence) {
+            try {
+                startCapture(result.draft, target, input);
+            }
+            catch {
+                unavailable = true;
+            }
+        }
         deleteArm = null;
         focusedId = result.draft.id;
         textEl.value = "";
         update({ ...session, drafts: [...session.drafts, result.draft] });
-        setStatus(`Pin ${session.drafts.length} placed; type a comment.`);
+        setStatus(unavailable ? "Screenshot unavailable. Type a comment." : `Pin ${session.drafts.length} placed; type a comment.`);
         textEl.focus();
     }
     function startCapture(draft, target, input) {
@@ -602,19 +641,19 @@ export function mountWebQa(options) {
         setStatus(`Press Esc again to delete pin ${session.drafts.indexOf(d) + 1}.`);
     }
     // Single-page navigation changes the path without an event this panel can rely on.
-    const timer = window.setInterval(() => {
-        applyTheme();
+    let timer;
+    function refresh() {
+        if (!basic)
+            applyTheme();
         if (location.pathname !== lastPath) {
             lastPath = location.pathname;
             renderPins();
         }
-    }, 500);
-    window.addEventListener("scroll", follow, { capture: true, passive: true });
+    }
     function layout() {
         pageStyle.marginInlineEnd = window.innerWidth >= 1000 ? `${QA_COLUMN_PX}px` : priorMargin;
         follow();
     }
-    window.addEventListener("resize", layout);
     function unmount() {
         if (!mounted)
             return;
@@ -638,6 +677,9 @@ export function mountWebQa(options) {
     }
     try {
         document.body.append(host);
+        timer = window.setInterval(refresh, 500);
+        window.addEventListener("scroll", follow, { capture: true, passive: true });
+        window.addEventListener("resize", layout);
         if (captureEvidence) {
             window.addEventListener("error", countError, true);
             window.addEventListener("unhandledrejection", countError);

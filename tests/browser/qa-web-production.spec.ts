@@ -319,3 +319,54 @@ test("Mac Control-click places one pin without activating a button", async ({ pa
   await target.click({ position: { x: 5, y: 8 } });
   await expect(page.getByRole("button", { name: "Activated" })).toBeVisible();
 });
+
+for (const failure of ["shadow", "theme"]) {
+  test(`recovers from blocked ${failure} during startup without refreshing`, async ({ page }, testInfo) => {
+    await page.route("https://qa.example.test/", route => route.fulfill({
+      contentType: "text/html", body: '<style>button { color: red }</style><button>Page</button>',
+    }));
+    await page.goto("https://qa.example.test/");
+    await page.addScriptTag({ content: await productionBundle() + `
+      window.launch = () => ProductionQA.mountWebQa({
+        project: "Fixture", accountKey: "test", canBuild: false, captureEvidence: true, onClose() {},
+        submit: async batch => {
+          document.body.dataset.saved = batch.comments.map(c => c.text).join();
+          return {batchId: batch.batchId, factory: "not-requested"};
+        }
+      });
+      launch();` });
+    const target = page.getByRole("button", { name: "Page", exact: true });
+    const comment = page.getByRole("textbox", { name: "Comment" });
+    const close = page.getByRole("button", { name: "Close QA" });
+    await target.click({ button: "right" });
+    await comment.fill("First");
+    await close.click();
+    await page.evaluate(mode => {
+      const refuse = () => { throw new DOMException("Blocked", "SecurityError"); };
+      if (mode === "shadow") Element.prototype.attachShadow = refuse;
+      else {
+        const original = window.getComputedStyle;
+        window.getComputedStyle = (el, pseudo) => el === document.body ? refuse() : original(el, pseudo);
+      }
+      (window as unknown as { launch(): void }).launch();
+    }, failure);
+    await expect(page.locator("morpheus-web-qa")).toHaveCount(0);
+    await expect(page.getByRole("complementary")).toHaveCSS("position", "fixed");
+    await expect(target).toHaveCSS("color", "rgb(255, 0, 0)");
+    await expect(page.getByRole("button", { name: /^First/ })).toBeVisible();
+    await page.mouse.click(240, 150, { button: "right" });
+    await comment.fill("Second");
+    await expect(page.locator(".pin")).toHaveCount(2);
+    const send = page.getByRole("button", { name: "Send", exact: true });
+    await expect(send).toBeEnabled({ timeout: 8000 });
+    if (process.env.QA_EVIDENCE_DIR) {
+      await mkdir(process.env.QA_EVIDENCE_DIR, { recursive: true });
+      await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `${failure}-${testInfo.project.name}.png`) });
+    }
+    await send.click();
+    await expect(page.locator("body")).toHaveAttribute("data-saved", "First,Second");
+    await close.click();
+    await expect(page.locator("[data-morpheus-qa-panel]")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.style.marginInlineEnd)).toBe("");
+  });
+}

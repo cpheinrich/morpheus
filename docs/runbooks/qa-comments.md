@@ -432,6 +432,10 @@ adapters. Mark a launcher with `data-qa-chrome` to exclude it from pin placement
 ordinary desktop preview and its local batch transport continue to use the
 loopback overlay.
 
+If startup throws, the panel retries once with scoped HTML, fixed colors and
+text buttons, preserving the same drafts and submission adapter. Mac Control-click
+also places a pin when the browser opens a context menu.
+
 Production uses a narrower capture contract. A pin records the pathname,
 viewport, scroll offset and normalized point, with an optional short
 `data-qa-anchor` that the site explicitly assigned. Private areas use
