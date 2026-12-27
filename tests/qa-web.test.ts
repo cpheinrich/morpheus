@@ -303,6 +303,20 @@ describe("the injected client", () => {
     expect(w.document.documentElement.style.getPropertyValue("margin-right")).toBe("340px");
   });
 
+  it("pins a Mac Control-click without activating the target", async () => {
+    const w = (await load(`<body><h1>Title</h1></body>`)) as unknown as typeof globalThis & Window;
+    const h1 = w.document.querySelector("h1")!;
+    w.document.elementFromPoint = () => h1;
+    const fire = (type: string) => h1.dispatchEvent(new w.MouseEvent(type, {
+      bubbles: true, cancelable: true, ctrlKey: true, button: 0, clientX: 5, clientY: 5,
+    }));
+    expect(fire("contextmenu")).toBe(false);
+    expect(fire("click")).toBe(false);
+    expect(w.document.querySelector("morpheus-qa")!.shadowRoot!.querySelectorAll(".pin")).toHaveLength(1);
+    fire("mousedown");
+    expect(fire("click")).toBe(true);
+  });
+
   it("saves on the first Esc in the comment box and deletes only on the second", async () => {
     const w = (await load(`<body><h1>Title</h1></body>`)) as unknown as typeof globalThis & Window;
     const qa = (w as unknown as { __morpheusQa: { pins: () => unknown[] } }).__morpheusQa;
