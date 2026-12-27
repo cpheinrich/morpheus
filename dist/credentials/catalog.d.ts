@@ -6,7 +6,7 @@ export declare const managerSchema: z.ZodObject<{
     project: z.ZodString;
     manager: z.ZodString;
     consumer: z.ZodString;
-    account: z.ZodOptional<z.ZodEmail>;
+    account: z.ZodOptional<z.ZodUnion<readonly [z.ZodEmail, z.ZodLiteral<"active">]>>;
 }, z.core.$strict>;
 export type Manager = z.infer<typeof managerSchema>;
 export declare const key: z.ZodString;

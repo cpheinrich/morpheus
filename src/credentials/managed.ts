@@ -1,6 +1,15 @@
+import { z } from "zod";
 import { spawnSync } from "node:child_process";
 import { canUse, namesOf, applies, googleStore, managerSchema, type Item, type Manager, type Store } from "./catalog.js";
 import { runChild, validate } from "./google.js";
+
+function operator() {
+  const result = spawnSync("gcloud", ["auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet"], {
+    encoding: "utf8", timeout: 30000,
+  });
+  if (result.status !== 0) throw new Error("Google authentication required");
+  return z.email().parse(result.stdout.trim().toLowerCase());
+}
 
 export function localStore(config: Manager) {
   const result = spawnSync("gcloud", ["auth", "print-access-token", ...config.account ? ["--account=" + config.account] : [], "--quiet", "--no-log-http", "--verbosity=error"], {
@@ -37,6 +46,7 @@ export async function managedCredentials(raw: unknown, action: string, args: str
       console.error("Manage entries in HQ. Use list, doctor or run -- <trusted-command>.");
       return 1;
     }
+    if (config.account === "active") config.account = operator();
     const store = localStore(config);
     const { items, etag } = await store.read();
     if (!config.account && items.some(i => i.readers)) throw new Error("Team account required");

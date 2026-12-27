@@ -11,6 +11,8 @@ actor, pin Google CLI accounts and manage per-resource reader policies.
 Focused synthetic tests cover access narrowing, hidden rows, recovery, roster
 reconciliation and the original single-owner and Git modes.
 
+The operator authorized rollout. Added shared checkout enrollment, active Google account selection, and an explicit recovery command. Existing Git repositories remain unchanged.
+
 ## Independent review
 
 The reviewer identified abandoned versions exposed by later grants, missing CLI coverage and unrealistic edit fixtures. The follow-up confirmed cleanup before grants, operator isolation and replacement controls at all three widths. Live team delivery remains on hold.

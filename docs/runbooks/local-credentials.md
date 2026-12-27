@@ -216,3 +216,21 @@ current approved list. Reconcile outstanding operations first. Verify Google
 permissions and member removal before reopening. Keep a recovery operator
 outside the application. A sole remaining selected admin who leaves can leave
 an entry without a reader. Recover explicitly through the Google owner.
+
+### Shared enrollment and temporary GitHub recovery
+
+For an enrolled team checkout, commit .morpheus/hq-secrets.json containing
+`{"provider":"hq-secrets","project":"example-project","manager":"team","consumer":"app","account":"active"}`.
+The agent uses its operator's active Google login, pinned for the command.
+A private Git-common enrollment still takes precedence. Update the CLI first
+and confirm `morpheus credentials status` reports HQ secrets. Use doctor,
+then run through the usual trusted command. No value belongs in chat or logs.
+
+Keep the previous .morpheus/credentials.json and private companion during
+transition. When the manager is unavailable, an already authorized operator
+may use `morpheus credentials github-fallback status`, then
+`morpheus credentials github-fallback run -- <trusted-command>` for a known
+current legacy credential. Never use recovery to override a denial, project
+restriction, removal or rotation. Check with an admin if uncertain. No
+automatic failover or dual writes. The old copies can be stale. Never add
+new secrets there. Keep the repositories until a separate retirement decision.

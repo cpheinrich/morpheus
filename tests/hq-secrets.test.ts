@@ -310,7 +310,16 @@ it("pins the operator account and never fetches hidden or pending team values", 
     expect(accessed).toEqual([]);
     expect(await managedCredentials({...config,account:alice},"doctor",[],".")).toBe(0);
     expect(spawnSync).toHaveBeenLastCalledWith("gcloud",["auth","print-access-token","--account="+alice,"--quiet","--no-log-http","--verbosity=error"],expect.anything());
-    expect(accessed).toEqual(["https://secretmanager.googleapis.com/v1/projects/demo-example/secrets/mhs_demo_"+ids[0]+"/versions/1:access"]);
+    const expected=["https://secretmanager.googleapis.com/v1/projects/demo-example/secrets/mhs_demo_"+ids[0]+"/versions/1:access"];
+    expect(accessed).toEqual(expected);
+    accessed.length=0;
+    spawnSync.mockReturnValueOnce({status:0,stdout:alice+"\n"});
+    expect(await managedCredentials({...config,account:"active"},"doctor",[],".")).toBe(0);
+    expect(spawnSync).toHaveBeenLastCalledWith("gcloud",["auth","print-access-token","--account="+alice,"--quiet","--no-log-http","--verbosity=error"],expect.anything());
+    expect(accessed).toEqual(expected);
+    spawnSync.mockReturnValueOnce({status:0,stdout:""});
+    expect(await managedCredentials({...config,account:"active"},"doctor",[],".")).toBe(1);
+    expect(accessed).toEqual(expected);
   } finally {
     output.mockRestore(); errors.mockRestore(); vi.doUnmock("node:child_process"); vi.resetModules();
   }

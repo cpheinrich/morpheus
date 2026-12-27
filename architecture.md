@@ -4874,3 +4874,7 @@ handler. Publish new entries only after Google grants are in place. Access
 changes use the shared pending-operation mechanism. Google enforces payload
 access and the CLI filters by the configured operator and project. Administrators
 share catalog metadata. Roster changes require explicit IAM reconciliation.
+
+Teams can commit a shared HQ enrollment alongside the retained companion.
+The CLI pins the active Google account and only uses the companion for an
+explicit github-fallback invocation when enrolled.
