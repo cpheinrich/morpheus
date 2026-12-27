@@ -485,8 +485,20 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
     }
     return path[0];
   }
+  // WebKit may dispatch a primary click after a Mac Control-click context menu.
+  let controlTarget: EventTarget | null = null;
+  function resetControlClick(): void { controlTarget = null; }
+  function onClick(e: MouseEvent): void {
+    if (controlTarget && e.target === controlTarget && e.ctrlKey && e.button === 0) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+    resetControlClick();
+  }
   function onContextMenu(e: MouseEvent): void {
-    if (e.button !== 2 || e.shiftKey || ours(e)) return;
+    const controlClick = e.button === 0 && e.ctrlKey;
+    if ((e.button !== 2 && !controlClick) || e.shiftKey || ours(e)) return;
+    if (controlClick) controlTarget = e.target;
     e.preventDefault();
     e.stopImmediatePropagation();
     const target = pinTarget(e);
@@ -543,6 +555,8 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
     if (!mounted) return;
     mounted = false;
     task?.abort();
+    window.removeEventListener("mousedown", resetControlClick, true);
+    window.removeEventListener("click", onClick, true);
     window.removeEventListener("contextmenu", onContextMenu, true);
     window.clearInterval(timer);
     if (frame) cancelAnimationFrame(frame);
@@ -564,6 +578,8 @@ export function mountWebQa(options: WebQaMountOptions): () => void {
     }
     layout();
     applyTheme();
+    window.addEventListener("mousedown", resetControlClick, true);
+    window.addEventListener("click", onClick, true);
     window.addEventListener("contextmenu", onContextMenu, true);
     render();
     if (session.pending) setStatus(outcomeMessage(session.pending.state === "build-retry" ? "build-retry" : "unconfirmed", session.pending.batch.comments.length), "err");

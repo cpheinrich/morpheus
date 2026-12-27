@@ -112,6 +112,23 @@ describe("mountWebQa", () => {
     expect(pin(link)).toBe(true);
   });
 
+  it("handles Mac Control-click only when a context menu fires", () => {
+    mount();
+    const link = document.getElementById("link")!;
+    const ctrl = { button: 0, ctrlKey: true, bubbles: true, cancelable: true };
+    const clickLink = () => link.dispatchEvent(new MouseEvent("click", ctrl));
+    expect(pin(link, { ...ctrl, shiftKey: true })).toBe(true);
+    expect(clickLink()).toBe(true);
+    expect(pin(link, ctrl)).toBe(false);
+    expect(stored().drafts).toHaveLength(1);
+    expect(clickLink()).toBe(false);
+    expect(pageClicks).toHaveBeenCalledTimes(1);
+    expect(pin(link, ctrl)).toBe(false);
+    link.dispatchEvent(new MouseEvent("mousedown", ctrl));
+    expect(clickLink()).toBe(true);
+    expect(pageClicks).toHaveBeenCalledTimes(2);
+  });
+
   it("sends exactly the contract: pathname, point, viewport and anchor, never page text or values", async () => {
     const { submit } = mount();
     pin(document.getElementById("card")!);

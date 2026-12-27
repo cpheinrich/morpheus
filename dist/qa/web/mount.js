@@ -521,9 +521,22 @@ export function mountWebQa(options) {
         }
         return path[0];
     }
+    // WebKit may dispatch a primary click after a Mac Control-click context menu.
+    let controlTarget = null;
+    function resetControlClick() { controlTarget = null; }
+    function onClick(e) {
+        if (controlTarget && e.target === controlTarget && e.ctrlKey && e.button === 0) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+        resetControlClick();
+    }
     function onContextMenu(e) {
-        if (e.button !== 2 || e.shiftKey || ours(e))
+        const controlClick = e.button === 0 && e.ctrlKey;
+        if ((e.button !== 2 && !controlClick) || e.shiftKey || ours(e))
             return;
+        if (controlClick)
+            controlTarget = e.target;
         e.preventDefault();
         e.stopImmediatePropagation();
         const target = pinTarget(e);
@@ -607,6 +620,8 @@ export function mountWebQa(options) {
             return;
         mounted = false;
         task?.abort();
+        window.removeEventListener("mousedown", resetControlClick, true);
+        window.removeEventListener("click", onClick, true);
         window.removeEventListener("contextmenu", onContextMenu, true);
         window.clearInterval(timer);
         if (frame)
@@ -629,6 +644,8 @@ export function mountWebQa(options) {
         }
         layout();
         applyTheme();
+        window.addEventListener("mousedown", resetControlClick, true);
+        window.addEventListener("click", onClick, true);
         window.addEventListener("contextmenu", onContextMenu, true);
         render();
         if (session.pending)

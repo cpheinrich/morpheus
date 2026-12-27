@@ -298,3 +298,24 @@ test("checks setup, records and shows progress on automatic stop", async ({ page
   finish();
   await expect(page.getByLabel("Comment", {exact:true})).toHaveValue("Dictated words");
 });
+
+test("Mac Control-click places one pin without activating a button", async ({ page }, testInfo) => {
+  test.skip(process.platform !== "darwin", "Native Mac secondary click");
+  await page.route("https://qa.example.test/", route => route.fulfill({
+    contentType: "text/html", body: '<button onclick="this.textContent=\'Activated\'">Target</button>',
+  }));
+  await page.goto("https://qa.example.test/");
+  await page.addScriptTag({ content: await productionBundle() + `
+    ProductionQA.mountWebQa({ project:"Fixture", accountKey:"test", canBuild:false, onClose(){} });` });
+  const target = page.getByRole("button", { name: "Target" });
+  await target.click({ modifiers: ["Control"] });
+  await expect(page.locator("morpheus-web-qa .pin")).toHaveCount(1);
+  await expect(page.getByRole("textbox", { name: "Comment" })).toBeFocused();
+  await expect(target).toBeVisible();
+  if (process.env.QA_EVIDENCE_DIR) {
+    await mkdir(process.env.QA_EVIDENCE_DIR, { recursive: true });
+    await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `control-${testInfo.project.name}.png`) });
+  }
+  await target.click({ position: { x: 5, y: 8 } });
+  await expect(page.getByRole("button", { name: "Activated" })).toBeVisible();
+});
