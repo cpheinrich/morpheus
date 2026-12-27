@@ -22,7 +22,7 @@ The reviewer identified abandoned versions exposed by later grants, missing CLI 
   "version": 2,
   "base": "eeba5263ed76b654c37c807e8047614d5d73589b",
   "reviewed": "a344c934b1464348402f05563af4101ba275be77",
-  "covered": "e45166236141876c9203e94c3efdb978070b7887",
+  "covered": "57583df49d54ee474e108419c55a33104f9ff837",
   "authorSession": "01a2b409-1238-7b13-a237-6e14c94a7280",
   "reviewerSession": "/root/team_review",
   "risk": "high",
@@ -42,7 +42,8 @@ The reviewer identified abandoned versions exposed by later grants, missing CLI 
     "AGENTS.md",
     "docs/runbooks/test-quality.md",
     "docs/runbooks/hq-product-design.md",
-    "docs/runbooks/independent-review.md"
+    "docs/runbooks/independent-review.md",
+    ".agent/worklog/2026-09-26-portable-credentials.md"
   ],
   "findings": [
     {
@@ -74,6 +75,48 @@ The reviewer identified abandoned versions exposed by later grants, missing CLI 
       ],
       "disposition": "fixed",
       "response": "Use versioned synthetic data, compact spacing and recapture."
+    },
+    {
+      "id": "T04",
+      "description": "Broken symlinks could select a different provider.",
+      "response": "Use lstat for enrollment presence. Test both broken paths and explicit fallback.",
+      "severity": "substantive",
+      "paths": [
+        "src/credentials/index.ts"
+      ],
+      "disposition": "fixed",
+      "condition": {
+        "paths": [
+          "src/credentials/index.ts",
+          "dist/credentials/index.js",
+          "dist/credentials/index.js.map",
+          "tests/credentials.test.ts",
+          ".agent/worklog/2026-12-26-prepare-team-secrets.md"
+        ],
+        "evidence": "Regression tests for broken private and shared paths, explicit fallback and child arguments. Typecheck, compile and complexity."
+      },
+      "conditionMet": "45 focused tests passed including dangling symlinks, recovery, --create forwarding and denial on setup. Typecheck, compile and complexity passed with the existing cognitive advisory."
+    },
+    {
+      "id": "T05",
+      "description": "Child arguments containing --create were rejected.",
+      "response": "Restrict the flag check to setup. Test both operations.",
+      "severity": "minor",
+      "paths": [
+        "src/credentials/index.ts"
+      ],
+      "disposition": "fixed",
+      "condition": {
+        "paths": [
+          "src/credentials/index.ts",
+          "dist/credentials/index.js",
+          "dist/credentials/index.js.map",
+          "tests/credentials.test.ts",
+          ".agent/worklog/2026-12-26-prepare-team-secrets.md"
+        ],
+        "evidence": "Regression tests for broken private and shared paths, explicit fallback and child arguments. Typecheck, compile and complexity."
+      },
+      "conditionMet": "45 focused tests passed including dangling symlinks, recovery, --create forwarding and denial on setup. Typecheck, compile and complexity passed with the existing cognitive advisory."
     }
   ],
   "followUps": [
@@ -87,6 +130,19 @@ The reviewer identified abandoned versions exposed by later grants, missing CLI 
         "source": "clock",
         "durationMs": 14000,
         "evidence": "UTC clock 2026-12-26 21:14:01 through 21:14:15 bracketing reviewer turn"
+      }
+    },
+    {
+      "reviewerSession": "/root/team_review",
+      "commit": "a06dccdb5424eaa98d873553abe3de14363ecd20",
+      "scopeReason": "Rollout approved with additional requirements for team enrollment and explicit legacy recovery.",
+      "outcome": "cleared",
+      "summary": "Conditional clearance for dangling enrollments and forwarding child arguments. Both fixed within the permitted scope.",
+      "elapsedMinutes": 0.5,
+      "timing": {
+        "source": "clock",
+        "durationMs": 30000,
+        "evidence": "UTC 2026-12-27 03:28:45 through 03:29:15"
       }
     }
   ]
