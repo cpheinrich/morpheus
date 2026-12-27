@@ -1,0 +1,15 @@
+{
+  "originHash" : "c0ad45a4ff6214b7c4e32b5e312039f49e62dd5e30c780531ea12d04bce59f92",
+  "pins" : [
+    {
+      "identity" : "morpheus",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/cpheinrich/morpheus",
+      "state" : {
+        "revision" : "c9e5eb9c27cf675076a5bc9139aee95464f80b95",
+        "version" : "0.11.0"
+      }
+    }
+  ],
+  "version" : 3
+}

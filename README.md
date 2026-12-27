@@ -7,7 +7,7 @@ a product idea into working software and keep improving it across projects.
 - **Start a project.** `morpheus init` creates the repository structure, operating
   records and agent instructions. `morpheus web init` handles the website, Firebase
   setup and private HQ. Each project owns its design, data and access decisions.
-- **Build an Apple app.** Bring a native target and adopt the
+- **Build an Apple app.** Try the [iOS starter](examples/ios/) or bring a native target and adopt the
   [Swift packages](docs/swift-packages.md), QA tools and reusable workflows
   that fit its platforms. The initializer does not create an Xcode project.
 - **Keep decisions useful.** [Search project records](docs/runbooks/context-search.md)
