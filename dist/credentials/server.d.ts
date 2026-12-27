@@ -1,8 +1,10 @@
+import { type Team } from "./team.js";
 import { type Store } from "./catalog.js";
 export declare class Invalid extends Error {
 }
-export declare function update(store: Store, projects: string[], revision: string, raw: unknown): Promise<void>;
+export declare function update(store: Store, projects: string[], revision: string, raw: unknown, context?: Team): Promise<void>;
 export type Host = {
+    team?: Team;
     origin: string;
     project: string;
     manager: string;

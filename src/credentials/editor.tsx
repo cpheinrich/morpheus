@@ -2,6 +2,7 @@
 
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { Team } from "./team.js";
 import type { Item } from "./catalog.js";
 
 type Draft = { aliases?: string[]; name: string; file: boolean; version?: string };
@@ -22,7 +23,7 @@ function Field({ field, index, set }: { field: Draft; index: number; set: (f?: D
   return <fieldset><legend>Field {index + 1}</legend>
     <div className="mhs-bar">
       <input required aria-label="Environment variable" placeholder="API_KEY" autoCapitalize="characters"
-        readOnly={!!field.version} value={field.name} pattern="[A-Z][A-Z0-9_]{0,126}"
+        readOnly={!!field.version} value={field.name} pattern="[A-Z][A-Za-z0-9_]{0,126}"
         onChange={e => set({ ...field, name: e.target.value.toUpperCase() })}/>
       <select aria-label="Format" disabled={!!field.version} value={field.file ? "File" : "Value"}
         onChange={e => set({ ...field, file: e.target.value === "File" })}>
@@ -46,10 +47,29 @@ function Projects({all, setAll, projects, entry}: {all:boolean; setAll:(v:boolea
       </fieldset>;
 }
 
+function Audience({team, entry}: {team:Team; entry?:Item}) {
+  const [all, setAll] = useState(!entry?.readers || entry.readers === "*");
+  return <fieldset><legend>Accessible by</legend>
+    <label><input name="everyone" type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/> All project admins</label>
+    {!all && team.admins.map(email => <label key={email}>
+      <input type="checkbox" name="admin" value={email} disabled={email === team.actor}
+        defaultChecked={email === team.actor || entry?.readers?.includes(email)}/> {email}
+    </label>)}
+    {entry && <small>Save access changes separately from replacements.</small>}
+  </fieldset>;
+}
+
+function audience(form:FormData, team?:Team) {
+  if (!team) return;
+  if (form.has("everyone")) return "*";
+  return team.admins.filter(a => a === team.actor || form.getAll("admin").includes(a));
+}
+
 type EditorProps = {
+  team?: Team;
   entry?: Item; projects: string[]; send: Send; close: () => void; busy: boolean;
 };
-export function Editor({entry, projects, send, close, busy}: EditorProps) {
+export function Editor({team, entry, projects, send, close, busy}: EditorProps) {
   const [fields, setFields] = useState(() => (entry?.fields ?? [blank()]).map((field, id) => ({ field, id })));
   const next = useRef(fields.length);
   const [all, setAll] = useState(!entry || entry.projects === "*");
@@ -64,7 +84,11 @@ export function Editor({entry, projects, send, close, busy}: EditorProps) {
     if (!projects.length) return setError("Select at least one project.");
     try {
       const encoded = await Promise.all(fields.map(({field}, i) => encode(field, i, form)));
-      await send({ op: "save", id: entry?.id, title: form.get("title"), projects, fields: encoded });
+      const readers = audience(form, team);
+      if (entry && JSON.stringify(readers) !== JSON.stringify(entry.readers) && encoded.some(f => f.data)) {
+        return setError("Save the access change before replacing a value.");
+      }
+      await send({ op: "save", readers, id: entry?.id, title: form.get("title"), projects, fields: encoded });
     } catch { setError("Check the fields. Each value or file must contain 1 to 65,536 bytes."); }
   }
   return <dialog ref={dialog} aria-label="Manage secret" onCancel={close}>
@@ -79,6 +103,7 @@ export function Editor({entry, projects, send, close, busy}: EditorProps) {
       {fields.map(({field,id}, index) => <Field key={id} {...{ field, index }}
         set={f => setFields(f ? fields.map((v, i) => i === index ? {id, field:f} : v) : fields.filter((_, i) => i !== index))}/>)}
       {fields.length < 12 && <button type="button" onClick={() => setFields([...fields, { field: blank(), id: next.current++ }])}>+ Add field</button>}
+      {team && <Audience team={team} entry={entry}/>}
       <Projects {...{all, setAll, projects, entry}}/>
       {error && <p role="alert">{error}</p>}
       <div className="mhs-bar">

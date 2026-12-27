@@ -2,18 +2,19 @@ import { z } from "zod";
 export const projectId = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/);
 export const slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
 export const managerSchema = z.strictObject({
-    provider: z.literal("hq-secrets"), project: projectId, manager: slug, consumer: slug,
+    provider: z.literal("hq-secrets"), project: projectId, manager: slug, consumer: slug, account: z.union([z.email(), z.literal("active")]).optional(),
 });
 const reserved = /^(PATH$|HOME$|SHELL$|ENV$|IFS$|TMPDIR$|BASH|ZDOTDIR$|LD_|DYLD_|NODE_|NPM_|GIT_|PYTHON|RUBY|PERL|JAVA_TOOL_OPTIONS$|CLOUDSDK_(?!AUTH_CREDENTIAL_FILE_OVERRIDE$)|MORPHEUS_)/;
-export const key = z.string().regex(/^[A-Z][A-Z0-9_]{0,126}$/).refine(name => !reserved.test(name));
+export const key = z.string().regex(/^[A-Z][A-Za-z0-9_]{0,126}$/).refine(name => !reserved.test(name));
 const field = z.strictObject({
     name: key, aliases: z.array(key).max(6).optional(), file: z.boolean(), version: z.string().regex(/^[1-9][0-9]{0,18}$/),
 });
+export const readers = z.union([z.literal("*"), z.array(z.email()).min(1).max(30)]);
 export const item = z.strictObject({
-    id: z.uuid(), title: z.string().trim().min(1).max(80),
+    readers: readers.optional(), id: z.uuid(), title: z.string().trim().min(1).max(80),
     projects: z.union([z.literal("*"), z.array(slug).min(1)]),
     fields: z.array(field).min(1).max(12), updated: z.number().int(),
-    pending: z.enum(["activate", "rotate", "delete", "restore"]).optional(), deleted: z.number().int().optional(),
+    pending: z.enum(["grant", "activate", "rotate", "delete", "restore"]).optional(), deleted: z.number().int().optional(),
 });
 export function namesOf(field) {
     return [field.name, ...field.aliases ?? []];
@@ -26,7 +27,8 @@ export const catalog = z.array(item).superRefine((items, ctx) => {
 });
 export const week = 7 * 86_400_000;
 export const prefix = (manager) => "mhs_" + slug.parse(manager) + "_";
-export const applies = (i, project) => !i.deleted && i.pending !== "activate" && (i.projects === "*" || i.projects.includes(project));
+export const canUse = (i, account) => !i.readers || !!account && (i.readers === "*" || i.readers.includes(account));
+export const applies = (i, project) => !i.deleted && i.pending !== "grant" && i.pending !== "activate" && (i.projects === "*" || i.projects.includes(project));
 export class MissingResource extends Error {
 }
 export function googleStore(project, manager, token) {

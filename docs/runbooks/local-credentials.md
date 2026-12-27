@@ -191,3 +191,46 @@ stale or failed edit requires reload. Retry incomplete operations after the 90 s
 write lease. Failed staging can leave unreferenced versions until a later rotation
 or deletion. Disabling versions doesn't revoke third-party keys or end storage charges.
 Deletion schedules expiry in seven days. The metadata is pruned on the next change.
+
+### Team manager (separate enrollment)
+
+Use a dedicated team project with no inherited payload readers. The catalog and
+group secrets must use a fresh prefix. Scope a production-only service identity
+to the existing writer permissions and getIamPolicy/setIamPolicy on these
+resources. This writer is highly trusted because policy management can grant
+access. Do not use a preview deployment identity. Give approved operators viewer
+access to the catalog alone and accessor on authorized group secrets only.
+Only the operator's signed-in account can read payloads through the CLI.
+
+The host supplies team.actor from a revocation-checked Google session and
+team.admins from the reviewed roster. Bind the editor endpoint to the session.
+Keep all group changes in this manager. New entries default to all admins.
+Selected admins include the editor. Save access changes separately from byte
+replacement. Project scope never grants IAM access. Catalog metadata is visible
+to the trusted roster through Google, even though HQ and CLI filter entries.
+
+Add account (the operator's approved Google login) to the private managed pointer.
+The CLI passes it explicitly to gcloud. Before enabling writes, and whenever
+the roster changes, take the editor offline and call reconcileRoster with the
+current approved list. Reconcile outstanding operations first. Verify Google
+permissions and member removal before reopening. Keep a recovery operator
+outside the application. A sole remaining selected admin who leaves can leave
+an entry without a reader. Recover explicitly through the Google owner.
+
+### Shared enrollment and temporary GitHub recovery
+
+For an enrolled team checkout, commit .morpheus/hq-secrets.json containing
+`{"provider":"hq-secrets","project":"example-project","manager":"team","consumer":"app","account":"active"}`.
+The agent uses its operator's active Google login, pinned for the command.
+A private Git-common enrollment still takes precedence. Update the CLI first
+and confirm `morpheus credentials status` reports HQ secrets. Use doctor,
+then run through the usual trusted command. No value belongs in chat or logs.
+
+Keep the previous .morpheus/credentials.json and private companion during
+transition. When the manager is unavailable, an already authorized operator
+may use `morpheus credentials github-fallback status`, then
+`morpheus credentials github-fallback run -- <trusted-command>` for a known
+current legacy credential. Never use recovery to override a denial, project
+restriction, removal or rotation. Check with an admin if uncertain. No
+automatic failover or dual writes. The old copies can be stale. Never add
+new secrets there. Keep the repositories until a separate retirement decision.
