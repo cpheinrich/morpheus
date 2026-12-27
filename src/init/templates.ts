@@ -944,7 +944,7 @@ it passes this time. Record the focused commands, and why that scope, in the PR 
 plan and worklog.
 
 - **iOS:** focused tests only, with the repository's build/test wrapper and explicit test
-  filters. Do not run the full iOS test suite locally unless Chris explicitly requests it. Keep
+  filters. Do not run the full iOS test suite locally unless the project owner explicitly requests it. Keep
   adding or updating tests and doing the relevant simulator/visual QA.
 
 ## Branch protection
@@ -1084,7 +1084,8 @@ database document shapes; generated client types and provider-specific adapters 
 export const contextCore = (): string => `# Session core
 
 Read the project instructions and applicable runbooks. Search for governing decisions, lessons and
-prior attempts once the task is known. Read the relevant inbox when handling replies.
+prior attempts once the task is known. Follow links to corrections and read the current rule
+for this project before acting. Read the relevant inbox when handling replies.
 
 Add project rules here only when every session needs them.
 `;

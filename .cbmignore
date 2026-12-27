@@ -11,4 +11,5 @@
 /hq/product/**/*.md
 /docs/**/*.md
 /hq/team/meeting-notes/**/*.md
+/work-station/README.md
 # <<< morpheus context records <<<

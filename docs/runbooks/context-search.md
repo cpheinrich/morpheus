@@ -207,6 +207,19 @@ Search time includes source discovery, local engine work and excerpt packing. Co
 Context-related reminders need separate review of real tasks. A fast query
 does not establish task success or show why a person intervened.
 
+## Which instruction applies now?
+
+When a result describes an earlier decision, use `get_related_context` on that path.
+Check incoming `supersedes` edges and related links. Open the declaring passage with
+`read_project_record`. Check its scope and the current project instructions. An
+older record can explain a design even when a newer decision governs its use.
+For deployment questions, also verify the target environment and running revision.
+
+When recording a correction, link back from the current rule using the
+[decision link format](pm-workflow.md#links-in-new-project-records). Leave the
+original evidence intact. A source ranking or a missing backlink alone cannot
+establish which instruction applies.
+
 ## Roadmap links after a repository move
 
 If imported tasks keep a distinct ID prefix, set `context.search.roadmapRepositories`

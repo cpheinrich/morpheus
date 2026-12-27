@@ -1,21 +1,26 @@
 # Morpheus
 
-An operating system for building and running companies, designed to be operated by agents.
+Morpheus is an opinionated system for building and running companies with agents.
+It gives one owner or a small group of trusted collaborators a shared way to turn
+a product idea into working software and keep improving it across projects.
 
-Morpheus does two things:
+- **Start a project.** `morpheus init` creates the repository structure, operating
+  records and agent instructions. `morpheus web init` handles the website, Firebase
+  setup and private HQ. Each project owns its design, data and access decisions.
+- **Build an Apple app.** Bring a native target and adopt the
+  [Swift packages](docs/swift-packages.md), QA tools and reusable workflows
+  that fit its platforms. The initializer does not create an Xcode project.
+- **Keep decisions useful.** [Search project records](docs/runbooks/context-search.md)
+  for earlier work and its corrections. [Work Station](work-station/README.md)
+  connects people and agents in an HQ. Projects control membership and deployment.
+- **Share a fix.** Put common behavior in a maintained package or workflow.
+  [How an update reaches a project](architecture.md#18-distribution-three-mechanisms)
+  depends on what it consumes and which version it runs.
 
-1. **Initializes** a new company repository with the full structure, tooling, and third-party wiring already in place.
-2. **Maintains** the reusable packages that repository depends on, so an improvement made once propagates everywhere.
+See the [architecture](architecture.md) for the operating model and the
+[roadmap](hq/product/roadmap/) for current work.
 
-Named for the Greek god who gives shape to formless things — from *morphē*, "form."
-
-## Status
-
-Early. The project management layer is built and in use; the initializer is not written yet —
-deliberately, since the first hand-retrofit of a real project is meant to be its specification.
-
-Current work is tracked in [`hq/product/roadmap/`](./hq/product/roadmap/), which Morpheus
-generates with its own tooling.
+The name comes from the Greek god who gives shape to formless things, from *morphē*, “form.”
 
 ## Install
 
