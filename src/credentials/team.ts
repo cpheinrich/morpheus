@@ -1,16 +1,10 @@
 import { z } from "zod";
-import { canUse, readers, type Item, type Store } from "./catalog.js";
+import { type Item, type Store } from "./catalog.js";
 
 export const teamSchema = z.strictObject({
   actor: z.email(), admins: z.array(z.email()).min(1).max(30),
 }).refine(({actor, admins}) => admins.includes(actor) && admins.every(a => a === a.toLowerCase()));
 export type Team = z.infer<typeof teamSchema>;
-
-export function validateAudience(team: Team | undefined, value: Item["readers"]) {
-  if (!team) return value === undefined;
-  if (value === "*") return true;
-  return !!value && value.includes(team.actor) && value.every(email => team.admins.includes(email));
-}
 
 // Each resource in this namespace is managed exclusively by this service.
 // Keep the inherited, prefix-scoped writer role separate from direct reader grants.
@@ -29,11 +23,10 @@ async function grant(store: Store, name: string, role: string, emails: string[])
 
 export async function applyReaders(store: Store, entry: Item, team?: Team) {
   if (!entry.readers && !team) return;
-  if (!team || !entry.readers) throw new Error("Wrong manager mode");
+  if (!team || entry.readers !== "*") throw new Error("Wrong manager mode");
   // Google grants apply to every enabled version, including interrupted writes.
   await retire(store, "/" + store.base + entry.id, entry);
-  const recipients = team.admins.filter(a => canUse(entry, a));
-  await grant(store, entry.id, "roles/secretmanager.secretAccessor", recipients);
+  await grant(store, entry.id, "roles/secretmanager.secretAccessor", team.admins);
 }
 
 // Run with the HQ editor offline on initial enrollment and whenever the roster changes.
@@ -49,9 +42,10 @@ export async function reconcileRoster(store: Store, admins: string[]) {
 }
 
 export function authorized(team: Team | undefined, old: Item | undefined, requested: unknown) {
-  if (old && (!!old.readers !== !!team || !canUse(old, team?.actor))) return false;
-  if (requested === undefined) return true;
-  return validateAudience(team, readers.parse(requested));
+  // Never widen an older selected-reader entry on edit or recovery.
+  const expected = team ? "*" : undefined;
+  if (old && old.readers !== expected) return false;
+  return requested === undefined || requested === expected;
 }
 
 export async function setEnabled(store: Store, path: string, version: string, enabled: boolean) {

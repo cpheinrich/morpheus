@@ -1,11 +1,11 @@
 import { retire, setEnabled, applyReaders, authorized, teamSchema, type Team } from "./team.js";
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
-import { canUse, readers, MissingResource, catalog, googleStore, item, key, slug, week, type Item, type Store } from "./catalog.js";
+import { MissingResource, catalog, googleStore, item, key, slug, week, type Item, type Store } from "./catalog.js";
 
 const input = z.strictObject({ name: key, aliases: z.array(key).max(6).optional(), file: z.boolean(), data: z.base64().min(4).max(87384).optional() });
 const change = z.discriminatedUnion("op", [
-  z.strictObject({ op: z.literal("save"), id: z.uuid().optional(), title: item.shape.title, readers: readers.optional(),
+  z.strictObject({ op: z.literal("save"), id: z.uuid().optional(), title: item.shape.title, readers: z.literal("*").optional(),
     projects: item.shape.projects, fields: z.array(input).min(1).max(12) }),
   ...(["delete", "restore", "retry"] as const).map(op => z.strictObject({ op: z.literal(op), id: z.uuid() })),
 ]);
@@ -61,7 +61,6 @@ async function stage(store: Store, v: Save, previous: Item | undefined, items: I
     fields[index]!.version = z.string().regex(/^[1-9]\d*$/).parse(response.name.split("/").pop());
   }
   if (!previous) next.pending = "activate";
-  else if (JSON.stringify(previous.readers) !== JSON.stringify(next.readers)) next.pending = "grant";
   return next;
 }
 
@@ -109,12 +108,7 @@ async function saveEntry({store,projects,items,others,etag,cmd,old,team}: {
 }) {
     check((!cmd.id || old) && !old?.deleted);
     check(cmd.projects === "*" || cmd.projects.every(p => projects.includes(p)));
-    if (team) {
-      cmd.readers ??= old?.readers ?? "*";
-      if (old && JSON.stringify(old.readers) !== JSON.stringify(cmd.readers)) {
-        check(!cmd.fields.some(f => f.data));
-      }
-    }
+    if (team) cmd.readers = "*";
     const lease = await publish(store, items, etag, true);
     let next: Item;
     try {
@@ -188,7 +182,7 @@ export async function secretsResponse(request: Request, host: Host) {
       await update(store, projects, revision, change, team);
     }
     const { etag, items } = await store.read();
-    const visible = items.filter(i => !!i.readers === !!team && canUse(i,team?.actor));
+    const visible = items.filter(i => authorized(team, i, undefined));
     return send(200, { team, projects, revision: etag, items: visible.filter(i => i.pending || !i.deleted || i.deleted + week > Date.now()) });
   } catch (error) {
     return send(error instanceof Invalid ? 409 : 503);

@@ -4891,8 +4891,7 @@ flowchart TB
 ### Team catalog extension
 
 The host passes the approved project roster and verified actor to the same
-handler. Publish new entries only after Google grants are in place. Access
-changes use the shared pending-operation mechanism. Google enforces payload
+handler. Publish new entries only after Google grants are in place. All team secrets are available to every primary admin and their agents. The editor lists the roster. A requested subset is invalid. Google enforces payload
 access and the CLI filters by the configured operator and project. Administrators
 share catalog metadata. Roster changes require explicit IAM reconciliation.
 

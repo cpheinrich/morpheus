@@ -1,15 +1,7 @@
 import { z } from "zod";
-import { canUse, readers } from "./catalog.js";
 export const teamSchema = z.strictObject({
     actor: z.email(), admins: z.array(z.email()).min(1).max(30),
 }).refine(({ actor, admins }) => admins.includes(actor) && admins.every(a => a === a.toLowerCase()));
-export function validateAudience(team, value) {
-    if (!team)
-        return value === undefined;
-    if (value === "*")
-        return true;
-    return !!value && value.includes(team.actor) && value.every(email => team.admins.includes(email));
-}
 // Each resource in this namespace is managed exclusively by this service.
 // Keep the inherited, prefix-scoped writer role separate from direct reader grants.
 async function grant(store, name, role, emails) {
@@ -27,12 +19,11 @@ async function grant(store, name, role, emails) {
 export async function applyReaders(store, entry, team) {
     if (!entry.readers && !team)
         return;
-    if (!team || !entry.readers)
+    if (!team || entry.readers !== "*")
         throw new Error("Wrong manager mode");
     // Google grants apply to every enabled version, including interrupted writes.
     await retire(store, "/" + store.base + entry.id, entry);
-    const recipients = team.admins.filter(a => canUse(entry, a));
-    await grant(store, entry.id, "roles/secretmanager.secretAccessor", recipients);
+    await grant(store, entry.id, "roles/secretmanager.secretAccessor", team.admins);
 }
 // Run with the HQ editor offline on initial enrollment and whenever the roster changes.
 export async function reconcileRoster(store, admins) {
@@ -48,11 +39,11 @@ export async function reconcileRoster(store, admins) {
     await grant(store, "catalog", "roles/secretmanager.viewer", team.admins);
 }
 export function authorized(team, old, requested) {
-    if (old && (!!old.readers !== !!team || !canUse(old, team?.actor)))
+    // Never widen an older selected-reader entry on edit or recovery.
+    const expected = team ? "*" : undefined;
+    if (old && old.readers !== expected)
         return false;
-    if (requested === undefined)
-        return true;
-    return validateAudience(team, readers.parse(requested));
+    return requested === undefined || requested === expected;
 }
 export async function setEnabled(store, path, version, enabled) {
     const target = path + "/versions/" + version;
