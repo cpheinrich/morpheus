@@ -86,6 +86,39 @@ it("exposes five tools, follows roadmap backlinks and GitHub IDs, and reports re
     .toEqual([{ path: ".agent/decisions.md", from: 1, to: 3, kind: "decision" }]);
 });
 
+it("routes imported PRs and issues by issuing ID while preserving native and explicit links", async () => {
+  const { root, call } = await fixture();
+  const path = "hq/product/roadmap/old.md";
+  await writeFile(join(root, path), [
+    "---", "id: AA-26-12-01-00.00.01", "prs: [7, 7]", "issues: [8]", "---",
+    "[Evidence](https://github.com/example/another/pull/7)",
+    "```", "[Ignored](https://github.com/example/another/issues/99)", "```",
+  ].join("\n"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+  git("add", path);
+  await writeFile(join(root, "morpheus.json"), JSON.stringify({
+    prefix: "MO", context: { search: { roadmapRepositories: { AA: "Example/Former" } } },
+  }));
+  const links = async (path: string) => (await call("get_related_context", { path })).structuredContent?.relationships;
+  const expected = [
+    { kind: "pull_request", to: "https://github.com/example/former/pull/7", sourceLine: 3 },
+    { kind: "issue", to: "https://github.com/example/former/issues/8", sourceLine: 4 },
+    { kind: "pull_request", to: "https://github.com/example/another/pull/7", sourceLine: 6 },
+  ].map(edge => ({ ...edge, from: path, depth: 1, direction: "outgoing" }));
+  expect(await links(path)).toEqual(expected);
+  expect(await links(taskPath)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ to: "https://github.com/example/fixture/pull/7" }),
+    expect.objectContaining({ to: "https://github.com/example/fixture/issues/8" }),
+  ]));
+  git("remote", "remove", "origin");
+  expect(await links(path)).toEqual(expected);
+  expect(await links(taskPath)).toEqual([expect.objectContaining({ kind: "roadmap", direction: "incoming" })]);
+  const copy = "hq/product/roadmap/duplicate.md";
+  await writeFile(join(root, copy), await readFile(join(root, path)));
+  git("add", copy);
+  expect(await links(path)).toEqual([expected[2]]);
+});
+
 it("serves current citations from the last ready index until edited, added and deleted records are rebuilt", async () => {
   const { root, call } = await fixture();
   const stable = ".agent/decisions.md";

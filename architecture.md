@@ -1021,7 +1021,10 @@ architecture sections, and a read cut short by its budget names the range to con
 The host read hook validates visible excerpts against their source, in the form each host
 presents them.
 Explicit Markdown and project record links provide traversable relationships, with the declaring
-path and line retained as evidence.
+path and line retained as evidence. For numeric PR and issue references on a unique roadmap
+ID, the issuing repository follows the [project's prefix mapping](docs/runbooks/context-search.md#roadmap-links-after-a-repository-move)
+when declared. Other prefixes use the checkout's GitHub origin. This preserves links when
+a project imports another roadmap without rewriting its history.
 
 ```mermaid
 flowchart TB

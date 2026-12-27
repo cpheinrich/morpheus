@@ -83,6 +83,16 @@ function githubNumbers(value: unknown): number[] {
   return Array.isArray(value) ? value.filter(number => Number.isSafeInteger(number) && number > 0) : [];
 }
 
+// Numeric references belong to the repository that issued the unique roadmap ID.
+function roadmapRepository(
+  { path, data }: RecordSource, ids: ReadonlyMap<string, string>,
+  repositories: Readonly<Record<string, string>>, fallback?: string,
+): string | undefined {
+  if (typeof data.id !== "string" || ids.get(data.id) !== path) return;
+  const issuer = repositories[data.id.split("-", 1)[0]!];
+  return issuer ? `https://github.com/${issuer.toLowerCase()}` : fallback;
+}
+
 function metadataEdges(
   record: RecordSource, ids: ReadonlyMap<string, string>, eligible: ReadonlySet<string>, repo?: string,
 ): ContextRelationship[] {
@@ -92,7 +102,7 @@ function metadataEdges(
     edges.push({ kind, from: path, to, sourceLine: fieldLine(record, field) });
   const roadmap = typeof data.roadmap === "string" ? ids.get(data.roadmap) : undefined;
   if (roadmap && roadmap !== path) add("roadmap", roadmap, "roadmap");
-  if (repo && typeof data.id === "string" && ids.get(data.id) === path) {
+  if (repo) {
     for (const [field, segment, kind] of [["prs", "pull", "pull_request"], ["issues", "issues", "issue"]] as const) {
       for (const number of githubNumbers(data[field])) add(kind, `${repo}/${segment}/${number}`, field);
     }
@@ -133,14 +143,18 @@ function markdownEdges(record: RecordSource, eligible: ReadonlySet<string>): Con
 }
 
 /** Derive explicit relationships from the same eligible records used by search. */
-export function buildRelationships(sources: readonly Source[], origin?: string): ContextRelationship[] {
+export function buildRelationships(
+  sources: readonly Source[], origin?: string, roadmapRepositories: Readonly<Record<string, string>> = {},
+): ContextRelationship[] {
   const records = [...sources].sort((a, b) => a.path.localeCompare(b.path)).map(recordSource);
   const eligible = new Set(records.map(record => record.path));
   const ids = roadmapIds(records);
-  const repo = githubRepo(origin)?.toLowerCase();
+  const fallback = githubRepo(origin)?.toLowerCase();
   const edges = new Map<string, ContextRelationship>();
   for (const record of records) {
-    for (const edge of [...metadataEdges(record, ids, eligible, repo), ...markdownEdges(record, eligible)]) {
+    const repo = roadmapRepository(record, ids, roadmapRepositories, fallback);
+    const metadata = metadataEdges(record, ids, eligible, repo);
+    for (const edge of [...metadata, ...markdownEdges(record, eligible)]) {
       const key = JSON.stringify([edge.kind, edge.from, edge.to]);
       if (!edges.has(key)) edges.set(key, edge);
     }
