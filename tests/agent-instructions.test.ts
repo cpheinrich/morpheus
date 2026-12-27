@@ -158,7 +158,11 @@ describe("the scaffolded AGENTS.md", () => {
     expect(text).toContain("CI runs the full suites and must pass before merge");
     expect(text).toContain("at most\nonce per PR");
     expect(text).toContain("never re-run an unchanged suite");
-    expect(text).toContain("Do not run the full iOS test suite locally unless Chris explicitly requests it");
+    const otherOwner = agents({ ...SEED, owner: "sample-owner" });
+    for (const instructions of [text, otherOwner]) {
+      expect(instructions).toContain("Do not run the full iOS test suite locally unless the project owner explicitly requests it");
+      expect(instructions).not.toContain("unless Chris explicitly requests it");
+    }
     expect(text).not.toContain("## iOS testing");
   });
 
