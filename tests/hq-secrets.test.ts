@@ -222,35 +222,28 @@ function teamStore() {
   return {...s,policies,write};
 }
 
-it("applies all-admin Google grants by default and limits both editing and injection after narrowing", async () => {
-  const s = teamStore();
-  const first = await s.write(change);
+it("shares with all enrolled admins and rejects narrower or foreign grants",async()=>{
+  const s=teamStore();
+  const first=await s.write(change);
   expect(first.readers).toBe("*");
   expect(s.policies).toEqual([["user:"+alice,"user:"+bob]]);
-  const id=first.id;
-  const narrow={...change,id,readers:[alice],fields:change.fields.map(({name,file})=>({name,file}))};
-  await expect(s.write({...narrow,readers:[alice,"unknown@example.org"]})).rejects.toThrow(Invalid);
-  await expect(s.write({...narrow,readers:[bob]})).rejects.toThrow(Invalid);
-  await expect(s.write({...narrow,fields:change.fields})).rejects.toThrow(Invalid);
-  const only = await s.write(narrow);
-  expect(s.policies.at(-1)).toEqual(["user:"+alice]);
-  expect(s.versions).toHaveLength(2);
-  const {canUse}=await import("../src/credentials/catalog.js");
-  expect(canUse(only,bob)).toBe(false);
-  expect(canUse(only,alice)).toBe(true);
-  await expect(s.write({op:"delete",id},bob)).rejects.toThrow(Invalid);
-  await expect(s.write({...narrow,readers:"*"},bob)).rejects.toThrow(Invalid);
-  await s.write({...narrow,readers:"*"});
-  expect(s.policies.at(-1)).toEqual(["user:"+alice,"user:"+bob]);
-});
-
-it("hides private entries and fails closed outside the approved team",async()=>{
-  const s=teamStore();
-  await s.write({...change,readers:[alice]});
-  const res = await secretsResponse(new Request(origin),{...host,team:{...team,actor:bob}});
-  expect((await res.json()).items).toEqual([]);
+  for(const readers of [[alice],[bob],[alice,bob],["unknown@example.org"]]){
+    await expect(s.write({...change,readers})).rejects.toThrow(Invalid);
+    await expect(s.write({...change,id:first.id,readers})).rejects.toThrow(Invalid);
+  }
   await expect(s.write(change,"unknown@example.org")).rejects.toThrow();
   await expect(s.save({...change,readers:"*"})).rejects.toThrow(Invalid);
+  expect(s.versions).toHaveLength(2);
+  expect((await s.write({...change,id:first.id},"bob@example.org")).readers).toBe("*");
+});
+
+it("never widens an older restricted entry on save or reconciliation",async()=>{
+  const {authorized,applyReaders}=await import("../src/credentials/team.js");
+  const s=teamStore();
+  const entry={...await s.write(change),readers:[alice]};
+  expect(authorized(team,entry,undefined)).toBe(false);
+  await expect(applyReaders(s.store,entry,team)).rejects.toThrow("Wrong manager mode");
+  expect(s.policies).toHaveLength(1);
 });
 
 it("reconciles the admin roster without retaining former readers",async()=>{
@@ -261,9 +254,9 @@ it("reconciles the admin roster without retaining former readers",async()=>{
   expect(s.policies.slice(-2)).toEqual([["user:"+bob],["user:"+bob]]);
 });
 
-it.each(["edit","roster"])("retires abandoned rotations before a %s grant",async mode=>{
+it("retires abandoned rotations before roster grants",async()=>{
   const s=teamStore();
-  const first=await s.write({...change,readers:mode==="edit"?[alice]:"*"});
+  const first=await s.write(change);
   const request=s.store.request;
   let adds=0;
   s.store.request=async (path,method,body)=>{
@@ -274,16 +267,12 @@ it.each(["edit","roster"])("retires abandoned rotations before a %s grant",async
   await expect(s.write({...change,id:first.id})).rejects.toThrow("interrupted");
   expect(s.versions[2]?.state).toBe("ENABLED");
   const { reconcileRoster }=await import("../src/credentials/team.js");
-  const expand=()=>mode==="edit"?s.write({...change,id:first.id,readers:"*",fields:change.fields.map(({name,file})=>({name,file}))})
-    :reconcileRoster(s.store,[alice,bob,"third@example.org"]);
+  const expand=()=>reconcileRoster(s.store,[alice,bob,"third@example.org"]);
   s.fail(":disable");
   await expect(expand()).rejects.toThrow();
   expect(s.policies).toHaveLength(1);
   s.fail("");
-  if(mode==="edit"){
-    const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+91000);
-    try {await s.write({op:"retry",id:first.id});} finally {clock.mockRestore()}
-  }else await expand();
+  await expand();
   expect(s.policies[1]).toContain("user:"+bob);
 });
 

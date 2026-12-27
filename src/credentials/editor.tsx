@@ -47,22 +47,11 @@ function Projects({all, setAll, projects, entry}: {all:boolean; setAll:(v:boolea
       </fieldset>;
 }
 
-function Audience({team, entry}: {team:Team; entry?:Item}) {
-  const [all, setAll] = useState(!entry?.readers || entry.readers === "*");
-  return <fieldset><legend>Accessible by</legend>
-    <label><input name="everyone" type="checkbox" checked={all} onChange={e => setAll(e.target.checked)}/> All project admins</label>
-    {!all && team.admins.map(email => <label key={email}>
-      <input type="checkbox" name="admin" value={email} disabled={email === team.actor}
-        defaultChecked={email === team.actor || entry?.readers?.includes(email)}/> {email}
-    </label>)}
-    {entry && <small>Save access changes separately from replacements.</small>}
+function Audience({team}: {team:Team}) {
+  return <fieldset><legend>Shared with all project admins</legend>
+    <div>These accounts and their agents can use this secret.</div>
+    {team.admins.map(email => <small key={email}>{email}</small>)}
   </fieldset>;
-}
-
-function audience(form:FormData, team?:Team) {
-  if (!team) return;
-  if (form.has("everyone")) return "*";
-  return team.admins.filter(a => a === team.actor || form.getAll("admin").includes(a));
 }
 
 type EditorProps = {
@@ -84,11 +73,7 @@ export function Editor({team, entry, projects, send, close, busy}: EditorProps) 
     if (!projects.length) return setError("Select at least one project.");
     try {
       const encoded = await Promise.all(fields.map(({field}, i) => encode(field, i, form)));
-      const readers = audience(form, team);
-      if (entry && JSON.stringify(readers) !== JSON.stringify(entry.readers) && encoded.some(f => f.data)) {
-        return setError("Save the access change before replacing a value.");
-      }
-      await send({ op: "save", readers, id: entry?.id, title: form.get("title"), projects, fields: encoded });
+      await send({ op: "save", id: entry?.id, title: form.get("title"), projects, fields: encoded });
     } catch { setError("Check the fields. Each value or file must contain 1 to 65,536 bytes."); }
   }
   return <dialog ref={dialog} aria-label="Manage secret" onCancel={close}>
@@ -103,7 +88,7 @@ export function Editor({team, entry, projects, send, close, busy}: EditorProps) 
       {fields.map(({field,id}, index) => <Field key={id} {...{ field, index }}
         set={f => setFields(f ? fields.map((v, i) => i === index ? {id, field:f} : v) : fields.filter((_, i) => i !== index))}/>)}
       {fields.length < 12 && <button type="button" onClick={() => setFields([...fields, { field: blank(), id: next.current++ }])}>+ Add field</button>}
-      {team && <Audience team={team} entry={entry}/>}
+      {team && <Audience team={team}/>}
       <Projects {...{all, setAll, projects, entry}}/>
       {error && <p role="alert">{error}</p>}
       <div className="mhs-bar">
