@@ -65,7 +65,7 @@ Fresh independent high-risk review cleared the exact candidate with no findings.
   "version": 2,
   "base": "cf8d566b6572a58fa227aa7a21aca4a168ba8162",
   "reviewed": "21aba3a4c9f8e1f6011cf4cfb880b8ba25d62d7d",
-  "covered": "21aba3a4c9f8e1f6011cf4cfb880b8ba25d62d7d",
+  "covered": "8a583090e0866f7a16f8ce150241943182571ac1",
   "authorSession": "01a2be40-3ef2-7473-9739-0b0206e04f8a",
   "reviewerSession": "/root/review_factory481",
   "risk": "high",
@@ -89,6 +89,27 @@ Fresh independent high-risk review cleared the exact candidate with no findings.
     "hq/product/roadmap/MO-26-12-28-12.06.43-preserve-factory-cache.md",
     "hq/product/roadmap/MO-26-12-28-09.21.02-accept-opencode-review-ids.md"
   ],
-  "findings": []
+  "findings": [],
+  "followUps": [
+    {
+      "reviewerSession": "/root/review_factory481",
+      "commit": "8a583090e0866f7a16f8ce150241943182571ac1",
+      "outcome": "cleared",
+      "elapsedMinutes": 1.35,
+      "timing": {
+        "source": "clock",
+        "durationMs": 81000,
+        "evidence": "Author observed invocation start 2026-12-28 20:25:38 UTC and completed response receipt 2026-12-28 20:26:59 UTC. Includes tool execution and waits."
+      },
+      "scopeReason": "Late CI correction: the macOS installer fixture nested Unix sockets under the runner temporary HOME beyond the socket path limit. Only the fixture path and worklog changed.",
+      "summary": "Cleared with no findings or conditions. Reviewer verified both changed files against the prior clearance, confirmed runtime and assertions unchanged, and independently passed all nine installer tests without a TMPDIR override.",
+      "contextRead": [
+        ".agent/worklog/2026-12-28-preserve-factory-cache.md",
+        "docs/runbooks/independent-review.md",
+        "hq/product/roadmap/MO-26-12-28-12.06.43-preserve-factory-cache.md",
+        ".agent/worklog/2026-11-04-factory-task-owned-multi.md"
+      ]
+    }
+  ]
 }
 ```
