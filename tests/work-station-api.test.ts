@@ -334,6 +334,26 @@ describe.runIf(process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18186")(
         request: shared.id,
         outcome: "Approved",
       });
+
+      // Model a pre-brief question, then deliver its original retry on the new reader.
+      const root = project.database().collection("agentInboxes").doc(project.namespace);
+      const legacy = { category: "question", to: "Either" };
+      const { id } = (await note("legacy-1", { ...legacy, brief })).result.task;
+      const refs = ["messages", "pending"].map(name => root.collection(name).doc(id));
+      for (const ref of refs) await ref.update({ work: legacy });
+      const snapshot = () => Promise.all(refs.map(ref => ref.get().then(doc => doc.data())));
+      const before = await snapshot();
+      const count = (await root.collection("messages").get()).size;
+      const replies = await Promise.all([note("legacy-1", legacy), note("legacy-1", legacy)]);
+      for (const r of replies) {
+        expect(r.result.task.id).toBe(id);
+        expect(r.result.task.metadata.work).toEqual(legacy);
+      }
+      expect((await note("legacy-1", { ...legacy, brief })).error.code).toBe(-32602);
+      expect((await note("legacy-2", legacy)).error.code).toBe(-32602);
+      expect((await root.collection("messages").get()).size).toBe(count);
+      expect(await snapshot()).toEqual(before);
+
       vi.mocked(writingUser).mockResolvedValue(null);
       expect((await events(new Request(fileUrl))).status).toBe(403);
       vi.mocked(writingUser).mockResolvedValue("beta");
