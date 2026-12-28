@@ -100,6 +100,16 @@ Fresh normal-risk review cleared the exact remediation head with no findings. Th
     "hq/product/roadmap/MO-26-12-14-13.23.16-report-graph-bootstrap-failures.md",
     "hq/product/roadmap/MO-26-12-14-13.50.43-stabilize-artifact-readback.md"
   ],
-  "findings": []
+  "findings": [],
+  "trunkIntegrations": [
+    {
+      "commit": "29c1ff23f3b80f474161607dc964e6a09bf75bd1",
+      "reason": "Merged current main and preserved both independently added decision entries. The workflow and test integrations were automatic."
+    }
+  ]
 }
 ```
+
+## 2026-12-28 refresh
+
+Integrated main at `38e97257eff3`. The only conflict was additive decision text. Preserved both entries. The three focused workflow suites passed 284 tests on the integrated tree.
