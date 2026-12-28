@@ -12,7 +12,7 @@
  */
 import {
   canPin, freeze, loadSession, outcomeMessage, pinAt, markerPoint, reopenPending, saveSession,
-  sessionKey, settle, skipBuild, type WebQaDraft, type WebQaSession,
+  sessionKey, settle, skipBuild, type SendOutcome, type WebQaDraft, type WebQaSession,
 } from "./drafts.js";
 import { dictate, readPhoto } from "./media.js";
 import { captureViewport, evidenceMetadata } from "./evidence.js";
@@ -511,26 +511,9 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     session = next;
     render();
     setStatus("Sending…");
-    // Safari needs the write inside the click. Release the text only for a matching receipt.
-    let confirm: (saved: boolean) => void = () => {};
-    const clipboard = (async () => {
-      try {
-        if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
-          const saved = new Promise<boolean>(resolve => { confirm = resolve; });
-          const text = saved.then(ok => {
-            if (!ok) throw new Error("Unconfirmed batch");
-            return new Blob([frozen.batch.batchId], { type: "text/plain" });
-          });
-          // A browser can reject the write before it consumes the deferred data.
-          void text.catch(() => {});
-          await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
-        } else {
-          if (!await new Promise<boolean>(resolve => { confirm = resolve; })) return false;
-          await navigator.clipboard.writeText(frozen.batch.batchId);
-        }
-        return true;
-      } catch { return false; }
-    })();
+    let confirm!: (saved: boolean) => void;
+    const saved = new Promise<boolean>(resolve => { confirm = resolve; });
+    const clipboard = copyOnReceipt(frozen.batch.batchId, saved);
     let receipt: unknown;
     try {
       receipt = await submit(structuredClone(frozen.batch));
@@ -550,15 +533,19 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     session = result.session;
     persist();
     render();
-    const message = outcomeMessage(result.outcome, frozen.batch.comments.length);
-    const kind = result.outcome === "saved" || result.outcome === "queued" ? "ok" : "err";
+    await showReceipt(result.outcome, frozen.batch, clipboard);
+  }
+
+  async function showReceipt(outcome: SendOutcome, batch: WebQaBatch, clipboard: Promise<boolean>): Promise<void> {
+    const message = outcomeMessage(outcome, batch.comments.length);
+    const kind = outcome === "saved" || outcome === "queued" ? "ok" : "err";
     setStatus(message, kind);
     const version = statusVersion;
-    if (result.outcome === "unconfirmed") return;
+    if (outcome === "unconfirmed") return;
     const copied = await clipboard;
     if (!mounted || version !== statusVersion) return;
     if (!copied) {
-      setStatus(message + " Copy batch ID manually: " + frozen.batch.batchId, kind);
+      setStatus(message + " Copy batch ID manually: " + batch.batchId, kind);
       return;
     }
     setStatus(message + " Batch ID copied to clipboard.", kind);
@@ -688,4 +675,23 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     unmount();
     throw error;
   }
+}
+
+// Safari needs the write inside the click. Release the text only for a matching receipt.
+async function copyOnReceipt(id: string, saved: Promise<boolean>): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+      const text = saved.then(ok => {
+        if (!ok) throw new Error("Unconfirmed batch");
+        return new Blob([id], { type: "text/plain" });
+      });
+      // A browser can reject the write before it consumes the deferred data.
+      void text.catch(() => {});
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+    } else {
+      if (!await saved) return false;
+      await navigator.clipboard.writeText(id);
+    }
+    return true;
+  } catch { return false; }
 }

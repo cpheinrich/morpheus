@@ -67,6 +67,12 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
     await expect(page.locator("body")).toHaveAttribute("data-copied", (await page.locator("body").getAttribute("data-batch"))!);
     if (process.env.QA_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `copied-${viewport.width}-${testInfo.project.name}.png`) });
     await expect(page.getByRole("status")).toHaveText("Saved 1 comment; build and deploy queued.", { timeout: 7000 });
+    await page.evaluate(() => { navigator.clipboard.write = async () => { throw new Error("Denied"); }; });
+    await heading.click({ button: "right" });
+    await page.getByRole("textbox", { name: "Comment" }).fill("Another comment");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("Copy batch ID manually: " + await page.locator("body").getAttribute("data-batch"));
+    if (process.env.QA_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `manual-${viewport.width}-${testInfo.project.name}.png`) });
   });
 }
 

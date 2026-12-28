@@ -178,6 +178,32 @@ describe("mountWebQa", () => {
     expect(stored().drafts[0].text).toBe("Please move the navigation");
   });
 
+  it("withholds mismatched IDs and clears only the five-second copy confirmation", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.useFakeTimers();
+    try {
+      let mismatch = true;
+      mount({ submit: async batch => ({ batchId: mismatch ? crypto.randomUUID() : batch.batchId, factory: "not-requested" }) });
+      pin(document.getElementById("card")!);
+      type("First");
+      click(button("Send"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(writeText).not.toHaveBeenCalled();
+      expect(status()).toMatch(/^Send not confirmed/);
+      mismatch = false;
+      click(button("Retry"));
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(status()).toContain("Batch ID copied to clipboard.");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(status()).toBe("Saved 1 comment.");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("marks a rejected retry unconfirmed before sending, including across remount", async () => {
     const submit = vi.fn<(batch: WebQaBatch) => Promise<WebQaReceipt>>()
       .mockRejectedValueOnce(new WebQaRejectedError("Too long"))
