@@ -628,6 +628,70 @@ describe("review evidence floors and shapes", () => {
     expect(check(save({ ...record(), reviewerSession: "A1B2C3D4E5F6A7B8C" }))[0]?.message).toContain("already appears");
     expect(check(save({ ...record(), reviewerSession: "c3d4e5f6a7b8c9d0e" }))).toEqual([]);
   });
+  it.each([1, 2] as const)("accepts OpenCode initial and follow-up identities in version %s", version => {
+    const timing = { source: "clock" as const, durationMs: 180000, evidence: "Measured independent review from start to finish." };
+    const r: LocalReviewRecord = {
+      ...record(), version, timing,
+      authorSession: "ses_d5f246513ffecBikRIrp5tKOmX",
+      reviewerSession: "ses_d5f265768ffes0Khbo4m3Dk2ai",
+      followUp: {
+        reviewerSession: "opencode:ses_d5f265768ffes0Khbo4m3Dk2ai", commit: reviewed,
+        scopeReason: "Late correction verified by the original reviewer", outcome: "cleared",
+        elapsedMinutes: 3, timing, summary: "Verified the correction and focused tests.",
+      },
+    };
+    expect(check(save(r))).toEqual([]);
+  });
+  it("rejects malformed OpenCode reviewer IDs at the issued-format boundaries", () => {
+    for (const id of [
+      "ses_d5f265768ffes0Khbo4m3Dk2a", "ses_d5f265768ffes0Khbo4m3Dk2aiX",
+      "ses_g5f265768ffes0Khbo4m3Dk2ai", "ses_d5f265768ffes0Khbo4m3Dk2a_",
+      "SES_d5f265768ffes0Khbo4m3Dk2ai", "ses_review_session_label",
+    ]) {
+      expect(check(save({ ...record(), reviewerSession: id }))[0]?.message, id).toContain("runner-issued");
+    }
+  });
+  it("rejects prefixed OpenCode self-review in initial and follow-up turns", () => {
+    const authorSession = "ses_d5f246513ffecBikRIrp5tKOmX";
+    expect(check(save({ ...record(), authorSession, reviewerSession: `opencode/${authorSession}` }))[0]?.message).toContain("independent");
+    const r: LocalReviewRecord = { ...record(), authorSession, reviewerSession: "ses_d5f265768ffes0Khbo4m3Dk2ai" };
+    r.followUp = {
+      reviewerSession: `opencode:${authorSession}`, commit: reviewed, outcome: "cleared", elapsedMinutes: 2,
+      scopeReason: "Late correction after the first review", summary: "Verified the correction and focused tests.",
+      handoff: { reason: "Original reviewer session is no longer available.", findings: [] },
+    };
+    expect(check(save(r))[0]?.message).toContain("independent");
+  });
+  it("keeps differently cased OpenCode suffixes independent and requires their handoff", () => {
+    const authorSession = "ses_d5f265768ffes0Khbo4m3Dk2ai";
+    const reviewerSession = "ses_d5f265768ffeS0Khbo4m3Dk2ai";
+    expect(check(save({ ...record(), authorSession, reviewerSession }))).toEqual([]);
+    const r: LocalReviewRecord = { ...record(), reviewerSession: authorSession };
+    r.followUp = {
+      reviewerSession, commit: reviewed, outcome: "cleared", elapsedMinutes: 2,
+      scopeReason: "Late correction after the first review", summary: "Verified the correction and focused tests.",
+    };
+    expect(check(save(r))[0]?.message).toContain("fresh reviewer session; record handoff");
+    r.followUp.handoff = { reason: "Original reviewer session is no longer available.", findings: [] };
+    expect(check(save(r))).toEqual([]);
+  });
+  it("rejects reused OpenCode IDs but preserves case when searching historical records", () => {
+    const reviewerSession = "ses_d5f265768ffes0Khbo4m3Dk2ai";
+    writeFileSync(join(root, ".agent/worklog/earlier.md"), `Earlier review.\n\n\`\`\`morpheus-review\n${JSON.stringify({ ...record(), reviewerSession: `opencode:${reviewerSession}` })}\n\`\`\`\n`);
+    reviewed = commit();
+    for (const session of [reviewerSession, `opencode/${reviewerSession}`]) {
+      expect(check(save({ ...record(), reviewerSession: session }))[0]?.message).toContain("already appears");
+    }
+    expect(check(save({ ...record(), reviewerSession: "ses_d5f265768ffeS0Khbo4m3Dk2ai" }))).toEqual([]);
+  });
+  it("scopes task-path reuse to the exact OpenCode parent ID", () => {
+    const authorSession = "ses_d5f265768ffes0Khbo4m3Dk2ai";
+    const previous = { ...record(), authorSession, reviewerSession: "/root/review" };
+    writeFileSync(join(root, ".agent/worklog/earlier.md"), `\`\`\`morpheus-review\n${JSON.stringify(previous)}\n\`\`\`\n`);
+    reviewed = commit();
+    expect(check(save({ ...record(), authorSession: `opencode:${authorSession}`, reviewerSession: "/root/review" }))[0]?.message).toContain("already appears");
+    expect(check(save({ ...record(), authorSession: "ses_d5f265768ffeS0Khbo4m3Dk2ai", reviewerSession: "/root/review" }))).toEqual([]);
+  });
   it("requires a globally scoped parent session for task paths and rejects malformed paths", () => {
     expect(check(save({ ...record(), reviewerSession: "/root/review", authorSession: "author-label" }))[0]?.message).toContain("parent session");
     for (const id of ["/root", "/root/../review", "/root/review/", "/root//review", "/root/review-name", "codex:/root/review"]) {

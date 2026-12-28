@@ -425,7 +425,11 @@ and a substantive `response`. A `deferred` or `open` finding also carries `roadm
 item tracking it. A reviewer-set `condition` (`paths`, `evidence`) with the author's `conditionMet`
 records a conditional clearance. `reviewerSession` is the id the runner issued for the reviewer
 session: the subagent id a tool result reports, or a thread id, optionally behind a provider
-prefix such as `claude-code-subagent/`. It is never a label the author composes, and `check pr`
+prefix such as `claude-code-subagent/`. Supported global forms are UUIDs, hexadecimal IDs,
+and OpenCode's `ses_` followed by 12 lowercase hex characters and 14 base62 characters.
+Keep OpenCode IDs exactly as issued: their suffix is case-sensitive. These IDs also qualify
+as globally scoped `authorSession` values; provider prefixes do not change identity.
+It is never a label the author composes, and `check pr`
 refuses an id that already appears in another worklog on the branch, because a reviewer session
 reviews one task.
 Codex collaboration runners may instead issue a canonical task path such as

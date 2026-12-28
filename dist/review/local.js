@@ -11,10 +11,17 @@ const Text = z.string().trim().min(8);
 const Session = z.string().trim().min(3);
 /** IDs are attested from the runner, never invented to satisfy a format check. */
 const GlobalSession = /^(?:[a-z][a-z0-9-]*[:/])?(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+const OpenCodeSession = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
+const SessionPrefix = /^[a-z][a-z0-9-]*[:/]/i;
 const TaskSession = /^\/root(?:\/[a-z0-9_]+)+$/;
-const ReviewerSession = z.string().trim().refine(value => GlobalSession.test(value) || TaskSession.test(value), "reviewerSession must be the runner-issued session id, not an author-chosen label");
+const ReviewerSession = z.string().trim().refine(value => isGlobalSession(value) || TaskSession.test(value), "reviewerSession must be the runner-issued session id, not an author-chosen label");
+function isGlobalSession(value) {
+    return GlobalSession.test(value) || OpenCodeSession.test(value.replace(SessionPrefix, ""));
+}
 function bareSession(value) {
-    return value.replace(/^[a-z][a-z0-9-]*[:/]/i, "").toLowerCase();
+    const bare = value.replace(SessionPrefix, "");
+    // OpenCode's random suffix is base62: case distinguishes actual sessions.
+    return OpenCodeSession.test(bare) ? bare : bare.toLowerCase();
 }
 const Path = z.string().regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\s\\]+$/);
 /** Author-captured elapsed time, with an auditable source rather than a workload estimate. */
@@ -195,7 +202,7 @@ export const ReviewRecord = z.object({
     /** Follow-up turns in order; the last one must clear `covered`. */
     followUps: z.array(FollowUp).min(1).max(20).optional(),
 }).strict().refine(record => [record, ...(record.followUps ?? []), ...(record.followUp ? [record.followUp] : [])]
-    .every(turn => !TaskSession.test(turn.reviewerSession)) || GlobalSession.test(record.authorSession), {
+    .every(turn => !TaskSession.test(turn.reviewerSession)) || isGlobalSession(record.authorSession), {
     message: "task-path reviewerSession requires the runner-issued parent session id in authorSession",
 }).refine(record => !(record.followUp && record.followUps), { message: "record follow-up turns as either followUp or followUps, not both" });
 /** Follow-up turns in order, whichever field the record used. */
@@ -204,7 +211,7 @@ export function followUpTurns(record) {
 }
 /**
  * Whether two turns were taken by one reviewer session. A Codex task path is exact, because the
- * runner issued that spelling; a global id ignores a provider prefix and case, as reuse checks do.
+ * runner issued that spelling. Global IDs ignore provider prefixes; only UUID/hex IDs ignore case.
  */
 export function sameReviewer(a, b) {
     if (TaskSession.test(a) || TaskSession.test(b))
@@ -1019,11 +1026,11 @@ function checkFreshReviewer(root, record, worklog, head) {
     }
 }
 function reusedIn(root, authorSession, session, worklog, head) {
-    // Compare the bare id: a provider prefix or a change of case is the same session, not a new one.
+    // Provider prefixes never make a session fresh; OpenCode's base62 suffix keeps its case.
     const bare = bareSession(session);
     let hits = [];
     try {
-        hits = git(root, ["grep", "-l", "-i", "-F", bare, head, "--", ".agent/worklog"]).split("\n").filter(Boolean);
+        hits = git(root, ["grep", "-l", ...(OpenCodeSession.test(bare) ? [] : ["-i"]), "-F", bare, head, "--", ".agent/worklog"]).split("\n").filter(Boolean);
     }
     catch {
         hits = [];

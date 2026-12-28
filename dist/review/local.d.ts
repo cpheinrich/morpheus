@@ -280,7 +280,7 @@ export type LocalReviewRecord = z.infer<typeof ReviewRecord>;
 export declare function followUpTurns(record: LocalReviewRecord): ReviewFollowUp[];
 /**
  * Whether two turns were taken by one reviewer session. A Codex task path is exact, because the
- * runner issued that spelling; a global id ignores a provider prefix and case, as reuse checks do.
+ * runner issued that spelling. Global IDs ignore provider prefixes; only UUID/hex IDs ignore case.
  */
 export declare function sameReviewer(a: string, b: string): boolean;
 /** Every distinct reviewer session in the record, initial first. */

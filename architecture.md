@@ -739,7 +739,9 @@ approval queue — the gate stands, and the browser being where it happens chang
 applies only where browser use is the *single, entire* obstacle.
 
 
-Reviewer identity accepts runner-issued UUID/hex IDs and canonical Codex task paths. Task
+Reviewer identity accepts runner-issued UUID/hex IDs, OpenCode `ses_` IDs (12 lowercase hex
+plus 14 base62 characters), and canonical Codex task paths. OpenCode identity is case-sensitive;
+UUID/hex identity remains case-insensitive, and provider prefixes do not change either. Task
 paths are scoped by the globally identified parent runner session in `authorSession`, so
 independent roots may reuse a task name without falsely appearing to reuse a reviewer.
 The same parent/path pair cannot review two tasks; provenance remains an attestation.
