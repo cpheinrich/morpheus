@@ -30,3 +30,5 @@ Factory CI on main failed in one xcodes SMS fixture. The audit makes the fixture
 - [Draft #868](https://github.com/cpheinrich/morpheus/pull/868) was refreshed onto the exact baseline. Its only manual merge resolution preserved the independently added decision sections. The workflow, focused tests, and review record validate.
 
 The audit PR stays open and non-draft under its existing WIP hold.
+
+The reused roadmap remains the historical recurring claim. Its December 21 title and baseline identify that earlier cycle. The dated report above records the current baseline and scope.
