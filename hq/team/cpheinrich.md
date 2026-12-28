@@ -1,21 +1,22 @@
 ---
 owner: cpheinrich
-date: 2026-12-21
+date: 2026-12-28
 agents:
   - codex
-previous: .agent/inbox-archive/2026-12-21-2030-cpheinrich.md
+previous: .agent/inbox-archive/2026-12-28-1739-cpheinrich.md
 ---
-# Inbox — 2026-12-21
+# Inbox — 2026-12-28
 
-The issue automation reconciled all open issues, comments, timelines and linked PRs. The ledger
-now records 102 of 108 tracked issues closed: #771 shipped in [PR #871](https://github.com/cpheinrich/morpheus/pull/871)
-between runs. Its merge is on current main and its remote branch is deleted.
+The issue automation verified **106 of 112 tracked issues closed**. It reconciled owner-delivered
+#888, #900 and #902 through merged PRs [#889](https://github.com/cpheinrich/morpheus/pull/889),
+[#901](https://github.com/cpheinrich/morpheus/pull/901) and [#903](https://github.com/cpheinrich/morpheus/pull/903),
+including current-main ancestry, source and deleted branches.
 
-[PR #884](https://github.com/cpheinrich/morpheus/pull/884) implements truthful recovery of incomplete
-legacy reviews for #628. It retains a committed historical archive, findings and spent review turns,
-and requires fresh measured independent clearance. It merged after independent review and final-head CI; #628 is closed and the remote branch is deleted.
-All186 review-validator tests passed. The local full suite had one context-index timing failure;
-that test passed alone and hosted Node suites passed.
+[PR #920](https://github.com/cpheinrich/morpheus/pull/920) fixed OpenCode session-ID compatibility
+in independent-review records and closed #891. It preserves case-sensitive identity, self-review
+refusal and historical reuse checks. Independent review cleared with no findings; 193 focused
+author tests, 16 reviewer tests and the full 5,077-test suite passed (one skip). Required checks
+passed on the final head; the PR merged and its remote branch is deleted.
 The previous inbox is archived and both unanswered items below are preserved.
 
 ## ❗ 1. Kairos certificate-chain evidence · `codex`
@@ -37,8 +38,9 @@ The previous inbox is archived and both unanswered items below are preserved.
 
 ## ✅ 3. Remaining work is tracked · `codex`
 
-Source work remains for active Factory cache preservation (#481) and shared physical-phone leases
-across Fleet slots (#808). #791 needs a reproduced stale-rollup/REST discrepancy. #707 needs separately
-authorized per-host live qualification; #451 remains the intentional Manager log. Unrelated claims
-and PRs were preserved. Operational details remain in local/issue-triage/progress.json and progress.md.
-No production, credential, enrollment or schedule changes were made.
+Source work remains for active Factory cache preservation (#481) and physical-phone leases
+across Fleet slots (#808). #791 needs a failing rollup/REST discrepancy; this run's required-check
+waiter returned green. #707 needs separately authorized live qualification on each host from both
+controllers. #451 remains the intentional Manager log. Unrelated claims and PRs were preserved.
+Operational evidence remains in local/issue-triage/progress.json and progress.md. No production,
+credential, enrollment or schedule changes were made.
