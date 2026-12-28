@@ -37,6 +37,11 @@ export class MissingResource extends Error {
 }
 // A refusal and an outage call for different responses, so they are different errors.
 export class Denied extends Error {
+    status;
+    constructor(status) {
+        super("Secret Manager refused the request");
+        this.status = status;
+    }
 }
 export class Failed extends Error {
     status;
@@ -57,7 +62,7 @@ export function googleStore(project, manager, token) {
         if (response.status === 404)
             throw new MissingResource();
         if (response.status === 401 || response.status === 403)
-            throw new Denied();
+            throw new Denied(response.status);
         if (!response.ok)
             throw new Failed(response.status);
         return response.json();

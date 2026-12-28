@@ -39,7 +39,9 @@ export const applies = (i: Item, project: string) => !i.deleted && i.pending !==
 
 export class MissingResource extends Error {}
 // A refusal and an outage call for different responses, so they are different errors.
-export class Denied extends Error {}
+export class Denied extends Error {
+  constructor(readonly status: number) { super("Secret Manager refused the request"); }
+}
 export class Failed extends Error {
   constructor(readonly status: number) { super("Secret Manager request failed"); }
 }
@@ -54,7 +56,7 @@ export function googleStore(project: string, manager: string, token: string) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (response.status === 404) throw new MissingResource();
-    if (response.status === 401 || response.status === 403) throw new Denied();
+    if (response.status === 401 || response.status === 403) throw new Denied(response.status);
     if (!response.ok) throw new Failed(response.status);
     return response.json();
   }

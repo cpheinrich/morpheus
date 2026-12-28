@@ -4909,5 +4909,5 @@ explicit github-fallback invocation when enrolled.
 
 A pointer may list `names`. The CLI then fetches and delivers only those, so a variable
 added to the catalog reaches a checkout's commands only after its pointer names it. A
-failed read names its cause and says whether it is a refusal or a possible outage, since
-recovery applies only to an outage.
+failed read names its cause. It says so when the cause is a refusal or a possible outage,
+since recovery applies only to an outage.

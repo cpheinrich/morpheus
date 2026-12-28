@@ -234,21 +234,32 @@ new secrets there. Keep the repositories until a separate retirement decision.
 
 ### Declared names and named failures
 
-A pointer may list the names its checkout accepts:
+Update the CLI first. An older CLI rejects a pointer that carries `names`. Then a
+pointer may list the names its checkout accepts:
 
 ```json
 {"provider":"hq-secrets","project":"example-project","manager":"team","consumer":"app","account":"active","names":["API_TOKEN","SIGNING_KEY"]}
 ```
 
 With `names`, list, doctor and run load only those names. A field declared by an alias
-alone arrives under that alias. No other catalog field is fetched, and an inherited
-variable with a catalog name is still removed from the child. Doctor fails on a declared
-name the catalog lacks and lists what it did not load. Run warns and starts the command.
+alone arrives under that alias. No other catalog field is fetched. Every catalog name
+and every declared name is removed from the inherited environment, so a stale exported
+value never stands in for one HQ no longer supplies. Doctor fails on a declared name the
+catalog lacks and lists the fields it did not load. Run warns and starts the command.
 Without `names` every catalog field for the consumer is delivered, so a variable saved in
 HQ reaches commands at once. Declare names when a change to a command's environment
 should need a reviewed pull request. A private Git-common pointer replaces the committed
 one whole, including its names.
 
-Each failure prints one line naming its cause and no provider text. A refusal says it is
-an access denial, not an outage, and recovery never applies to it. Only a line that says
-"may be an outage" describes the case github-fallback exists for.
+A failed read ends with one line naming its cause, and no provider text. Read it before
+reaching for recovery:
+
+| The line says | It means | github-fallback |
+|---|---|---|
+| "may be an outage" | No answer, or HTTP 408, 429 or 5xx | The only case it exists for |
+| "access denial" | HTTP 403: this account may not read it, or the pointer is wrong | Never |
+| "is not an outage" | HTTP 401, or another 4xx such as a disabled or removed version | Never |
+| anything else | gcloud, the login, the pointer, the catalog's shape, or the command | Never. Fix what it names |
+
+A token that gcloud cannot issue is reported as an expired login or an unreachable
+Google. It cannot tell which, so it does not say outage.

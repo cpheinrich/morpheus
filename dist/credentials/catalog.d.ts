@@ -63,6 +63,8 @@ export declare const applies: (i: Item, project: string) => boolean;
 export declare class MissingResource extends Error {
 }
 export declare class Denied extends Error {
+    readonly status: number;
+    constructor(status: number);
 }
 export declare class Failed extends Error {
     readonly status: number;

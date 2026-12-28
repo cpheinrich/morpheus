@@ -379,7 +379,7 @@ it("delivers only the names the pointer declares and never fetches the rest", as
       expect(h.accessed).toEqual([]);
 
       expect(await h.managedCredentials({ ...pointer, names }, "doctor", [], ".")).toBe(0);
-      expect(h.logs().slice(2)).toEqual(["Verified 2 HQ fields for app.", "Not declared here, so not loaded: VAR0, HTTPS_PROXY, SSL_CERT_FILE."]);
+      expect(h.logs().slice(2)).toEqual(["Verified 2 HQ fields for app.", "Not declared here, so not loaded: HTTPS_PROXY, SSL_CERT_FILE."]);
       const fetched = [ids[0] + "/versions/1:access", ids[1] + "/versions/2:access"];
       expect(h.accessed).toEqual(fetched);
 
@@ -416,6 +416,8 @@ it("fails a check on a declared name the catalog lacks, and still runs the comma
   const { ids, items } = groups();
   const names = ["VAR0", "ABSENT", "ALSO_ABSENT"];
   const missing = "Declared here but not in the catalog for app: ABSENT, ALSO_ABSENT.";
+  const before = process.env.ABSENT;
+  process.env.ABSENT = "inherited-stale";
   await reader(async h => {
     expect(await h.managedCredentials({ ...pointer, names }, "doctor", [], ".")).toBe(1);
     expect(h.errors()).toEqual([missing + " Add them in HQ or remove them from the pointer."]);
@@ -424,11 +426,39 @@ it("fails a check on a declared name the catalog lacks, and still runs the comma
     expect(h.errors().slice(1)).toEqual([missing]);
     expect(h.child()!.VAR0).toBe(ids[0] + "/versions/1");
     expect("ALIAS0" in h.child()!).toBe(false);
+    // A declared name is HQ's to supply. An inherited value must not stand in for a missing one.
+    expect("ABSENT" in h.child()!).toBe(false);
+  }, items).finally(() => { if (before === undefined) delete process.env.ABSENT; else process.env.ABSENT = before; });
+});
+
+it("delivers one field under each of its declared names", async () => {
+  const { ids, items } = groups();
+  await reader(async h => {
+    const config = { ...pointer, names: ["ALIAS0", "VAR0"] };
+    expect(await h.managedCredentials(config, "list", [], ".")).toBe(0);
+    expect(h.logs()).toEqual(["VAR0\nALIAS0"]);
+    expect(await h.managedCredentials(config, "run", ["--", "node", "-v"], ".")).toBe(0);
+    expect([h.child()!.VAR0, h.child()!.ALIAS0]).toEqual([ids[0] + "/versions/1", ids[0] + "/versions/1"]);
+    expect(h.accessed).toEqual([ids[0] + "/versions/1:access"]);
   }, items);
 });
 
+it("refuses stray arguments before asking Google for anything", async () => {
+  await reader(async h => {
+    const usage = "Manage entries in HQ. Use list, doctor or run -- <trusted-command>.";
+    expect(await h.managedCredentials(pointer, "list", ["extra"], ".")).toBe(1);
+    expect(await h.managedCredentials(pointer, "run", ["node"], ".")).toBe(1);
+    expect(await h.managedCredentials(pointer, "set", [], ".")).toBe(1);
+    expect(h.errors()).toEqual([usage, usage, usage]);
+    expect(h.spawnSync).not.toHaveBeenCalled();
+  });
+});
+
 const catalogName = "the catalog mhs_demo_catalog in demo-example";
-const denial = " This is an access denial, not an outage. Do not use github-fallback for it.";
+const denial = ", or the pointer names something that does not exist. This is an access denial, not an outage. Do not use github-fallback for it.";
+const notOutage = " This is not an outage. Do not use github-fallback for it.";
+const answered = (status: number, what: string) => "Secret Manager answered HTTP " + status + " for " + what + ". Run again if HQ just saved a change. Otherwise this may be an outage.";
+const refused = (status: number, what: string) => "Secret Manager refused " + what + " with HTTP " + status + ". Its pinned version may be disabled or removed. Run again if HQ just saved a change." + notOutage;
 const versionOf = (url: string) => url.includes("/versions/");
 type Harness = Parameters<Parameters<typeof reader>[0]>[0];
 it.each<[string, (h: Harness) => void, string, unknown?]>([
@@ -437,26 +467,41 @@ it.each<[string, (h: Harness) => void, string, unknown?]>([
   ["no active account", h => h.spawnSync.mockReturnValue({ status: 0, stdout: "\n" }),
     "gcloud has no active account here. Sign in with the enrolled Google identity.", { ...pointer, account: "active" }],
   ["an expired login", h => h.spawnSync.mockReturnValue({ status: 1, stdout: "" }),
-    "gcloud could not issue a token for " + alice + ". Its login may have expired. Sign in again."],
+    "gcloud could not issue a token for " + alice + ". Its login may have expired, or Google could not be reached."],
+  ["an empty token", h => h.spawnSync.mockReturnValue({ status: 0, stdout: "\n" }),
+    "gcloud returned no token for " + alice + ". Sign in again."],
+  ["an unreadable account list", h => h.spawnSync.mockReturnValue({ status: 1, stdout: "" }),
+    "gcloud could not list its accounts. Check the Google Cloud CLI installation.", { ...pointer, account: "active" }],
+  ["a shared manager read without an account", () => {},
+    "This manager shares entries by Google account. Add account to the pointer.", { ...pointer, account: undefined }],
+  ["a login Google no longer accepts", h => h.google(() => new Response("sensitive diagnostic", { status: 401 })),
+    "Google did not accept the login of " + alice + " for " + catalogName + ". Sign in again." + notOutage],
   ["a refused catalog", h => h.google(() => new Response("sensitive diagnostic", { status: 403 })),
-    alice + " may not read " + catalogName + "." + denial],
+    alice + " may not read " + catalogName + denial],
   ["an absent catalog", h => h.google(() => new Response(null, { status: 404 })),
     "Not found: " + catalogName + ". Check the pointer, or run again if HQ just saved a change."],
   ["a provider error", h => h.google(() => new Response("sensitive diagnostic", { status: 500 })),
-    "Secret Manager answered HTTP 500 for " + catalogName + ". Run again if HQ just saved a change. Otherwise this may be an outage."],
+    answered(500, catalogName)],
+  ["a throttled provider", h => h.google(() => new Response(null, { status: 429 })), answered(429, catalogName)],
+  ["a provider timeout", h => h.google(() => new Response(null, { status: 408 })), answered(408, catalogName)],
+  ["a refusal just below the server range", h => h.google(() => new Response(null, { status: 499 })), refused(499, catalogName)],
   ["no answer", h => h.google(() => { throw new TypeError("fetch failed"); }),
     "Secret Manager did not answer for " + catalogName + ". This may be an outage."],
   ["an unreadable catalog", h => h.google(url => versionOf(url) ? undefined : Response.json({ etag: "a", annotations: { entries: "{" } })),
     "Could not parse " + catalogName + ". Update Morpheus."],
   ["a refused field", h => h.google(url => versionOf(url) ? new Response(null, { status: 403 }) : undefined),
-    alice + " may not read VAR0." + denial],
+    alice + " may not read VAR0" + denial],
   ["a disabled field", h => h.google(url => versionOf(url) ? new Response(null, { status: 400 }) : undefined),
-    "Secret Manager answered HTTP 400 for VAR0. Run again if HQ just saved a change. Otherwise this may be an outage."],
+    refused(400, "VAR0")],
+  ["a value its format does not allow", h => h.google(url => versionOf(url) ? Response.json({ payload: { data: "AA==" } }) : undefined),
+    "VAR0 holds bytes its format does not allow. Save it again in HQ."],
   ["a concurrent change", h => { let reads = 0; h.google(url => versionOf(url) ? undefined :
     Response.json({ etag: "revision-" + ++reads, annotations: { entries: JSON.stringify(groups().items.slice(0, 0)) } })); },
     "The catalog changed while it was being read. Run again."],
   ["an invalid pointer", () => {},
-    "The HQ secrets pointer is not valid. It takes provider, project, manager, consumer, and optionally account and names.", { ...pointer, names: ["PATH"] }],
+    "The HQ secrets pointer is not valid. It takes provider, project, manager, consumer, and optionally account and names. Check names.", { ...pointer, names: ["PATH"] }],
+  ["a pointer key it does not know", () => {},
+    "The HQ secrets pointer is not valid. It takes provider, project, manager, consumer, and optionally account and names. Check an unrecognised key.", { ...pointer, extra: 1 }],
   ["a command that cannot start", h => h.spawn.mockImplementation(() => { throw new Error("spawn ENOENT"); }),
     "Could not run the trusted command or clean up temporary credentials."],
   ["a response it does not recognise", h => h.google(url => versionOf(url) ? Response.json({}) : undefined),
