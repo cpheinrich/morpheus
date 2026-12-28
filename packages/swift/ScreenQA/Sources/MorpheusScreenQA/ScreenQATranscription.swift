@@ -80,6 +80,7 @@ extension ScreenCommentSession {
         reviewTasks.removeValue(forKey: id)?.cancel()
         reviewTaskTokens.removeValue(forKey: id)
         retryClips[id] = nil
+        unauthorizedClips.remove(id)
         do {
             retryClips[id] = try finish()
             retryTranscription(id)
@@ -115,11 +116,22 @@ extension ScreenCommentSession {
                 try self.commitTranscript(words, at: i, uid: uid)
             } catch {
                 guard let self, self.transcriptions[id]?.token == token else { return }
-                self.uploadError = "Transcription failed. Open Review to retry or edit the comment."
+                if error is ScreenQAAuthenticationError {
+                    self.unauthorizedClips.insert(id)
+                } else {
+                    self.unauthorizedClips.remove(id)
+                }
+                self.uploadError = self.transcriptionFailure(id)
             }
             if self?.transcriptions[id]?.token == token { self?.transcriptions[id] = nil }
         }
         transcriptions[id] = (token, task)
+    }
+
+    func transcriptionFailure(_ id: String) -> String {
+        unauthorizedClips.contains(id)
+            ? "Sign-in could not be verified. Keep this draft and retry with the same account."
+            : "Transcription unfinished. Retry or edit the comment in Review, then send again."
     }
 
     private func commitTranscript(_ words: String, at index: Int, uid: String) throws {
@@ -130,6 +142,7 @@ extension ScreenCommentSession {
         records[index].qa = reviewer == nil ? nil : ScreenCommentReviewState()
         do { try persist() } catch { records[index] = old; throw error }
         retryClips[old.id] = nil
+        unauthorizedClips.remove(old.id)
         if failedRecordID == old.id || !records.contains(where: { $0.queuedDraft != nil }) {
             failedRecordID = nil
             uploadError = nil
@@ -141,6 +154,7 @@ extension ScreenCommentSession {
         for job in transcriptions.values { job.task.cancel() }
         transcriptions = [:]
         retryClips = [:]
+        unauthorizedClips = []
     }
 }
 
@@ -165,4 +179,33 @@ public final class ScreenQAClip {
     }
 
     public func cancel() { task?.cancel() }
+}
+
+/// Hosts map only a rejected credential (HTTP 401) to this error.
+/// Never replay permission denials, timeouts or ambiguous server failures.
+public enum ScreenQAAuthenticationError: Error {
+    case unauthorized
+}
+
+/// Retry one immutable clip with fresh credentials for its original owner.
+/// The host must bind token acquisition and upload to that owner, including across awaits.
+@MainActor
+public func transcribeScreenQAClip(
+    isCurrentOwner: () -> Bool,
+    attempt: (_ forceRefresh: Bool) async throws -> String
+) async throws -> String {
+    func checkOwner() throws {
+        try Task.checkCancellation()
+        guard isCurrentOwner() else { throw ScreenCommentSessionError.wrongAccount }
+    }
+    try checkOwner()
+    let words: String
+    do {
+        words = try await attempt(false)
+    } catch ScreenQAAuthenticationError.unauthorized {
+        try checkOwner()
+        words = try await attempt(true)
+    }
+    try checkOwner()
+    return words
 }

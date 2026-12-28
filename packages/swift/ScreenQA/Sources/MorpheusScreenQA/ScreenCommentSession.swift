@@ -464,6 +464,7 @@ public final class ScreenCommentSession: ObservableObject {
     /// The Application Support folder that holds each account's protected draft.
     private let folderName: String
     @Published var transcriptions: [String: (token: UUID, task: Task<Void, Never>)] = [:]
+    var unauthorizedClips = Set<String>()
     var retryClips: [String: ScreenQATranscription] = [:]
     let makeBackgroundRuntime: @MainActor () -> any ScreenQABackgroundRuntime
     /// How long a send may go without any progress before the screen stops waiting on it. The
@@ -797,6 +798,7 @@ public final class ScreenCommentSession: ObservableObject {
         }
         transcriptions.removeValue(forKey: record.id)?.task.cancel()
         retryClips[record.id] = nil
+        unauthorizedClips.remove(record.id)
         reviewTasks.removeValue(forKey: record.id)?.cancel()
         reviewTaskTokens.removeValue(forKey: record.id)
         try? FileManager.default.removeItem(at: imageURL(for: record, uid: uid))
@@ -1051,7 +1053,7 @@ public final class ScreenCommentSession: ObservableObject {
         }
         if let pending = records.first(where: { $0.queuedDraft != nil }) {
             failedRecordID = pending.id
-            uploadError = "Transcription unfinished. Retry or edit the comment in Review, then send again."
+            uploadError = transcriptionFailure(pending.id)
             return false
         }
         return true
