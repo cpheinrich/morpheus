@@ -3581,7 +3581,12 @@ It is an experimental personal Codex/Claude Code integration installed separatel
 manifest, skill, hooks, runtime, lockfile, tests and installation documentation. Neither
 `morpheus init` nor the CLI installer activates it. Explicit per-device installation copies
 the package into a personal marketplace; execution remains off until enabled. Personal
-settings and session records stay outside the repository. The release status (`experimental`,
+settings and session records stay outside the repository. Before replacing an installed copy or
+plugin cache, the installer holds the bridge's existing startup lock, requests idle-only shutdown
+and serves a temporary refusal socket through commit or rollback. Active work refuses before
+marketplace changes; old clients cannot start a replacement during the swap. Default legacy
+migration reserves its store too. No worker is killed and unknown startup/worker state is retained.
+The release status (`experimental`,
 default `off`) is repository-owned; the only per-machine switch is the private settings
 file's `mode`, which reinstalling never overwrites. `manual` and the legacy `automatic` value both
 mean model-directed delegation: hooks never dispatch a user prompt. Both roots see the same

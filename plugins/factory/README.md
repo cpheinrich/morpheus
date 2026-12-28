@@ -96,9 +96,18 @@ A first install uses `personal` when no catalog exists. A contract error lists t
 missing, unexpected, and observed tool names. The saved Factory mode survives installation.
 
 **Updating.** Re-run the installer from an updated source; nothing else updates an install. It
-keeps `config.json`, so the saved `mode`, gateways, `keyRef`s and admin references survive. Finish
-delegated runs first: the next client replaces an idle older bridge service and refuses while it
-still owns work. Start a new Codex task or Claude session afterwards; an open one keeps the tools
+keeps `config.json`, so the saved `mode`, gateways, `keyRef`s and admin references survive. The installer reserves the existing bridge startup lock before changing the marketplace,
+standalone copy or either plugin cache. It asks an existing bridge to shut down through its
+idle-only operation; active or starting work refuses the update with the old files intact.
+While the update or rollback runs, a temporary socket refuses new bridge requests, including
+from older clients. The reservation is released on success or failure.
+
+Finish delegated runs first. An old bridge without the shutdown operation must idle out
+(about six minutes without bridge requests); the installer never kills it. Existing startup
+locks and unresolved worker records are preserved, never cleared by age. Diagnose an interrupted
+startup or worker through its existing owner before retrying. This coordinates the local bridge
+and default legacy store; separately installed Fleet services still require their operator's
+normal drain/update procedure. Start a new Codex task or Claude session afterwards; an open one keeps the tools
 and skills it loaded.
 
 **Migrating from `codex-claude`** (this package's name until 2026-10-31) is part of the same

@@ -17,6 +17,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
+import { withInstallReservation } from "./install-guard.mjs";
 import {
   LEGACY,
   legacyPaths,
@@ -356,9 +357,13 @@ async function install() {
     pathToFileURL(join(staged, "scripts", "probe.mjs")).href
   );
   await stampInstallation(staged);
-  const snapshot = await readCatalog();
-  const nextCatalog = withFactoryMarketplaceEntry(snapshot.catalog);
-  await swapInstall(staged, snapshot, nextCatalog, probes);
+  const homes = [factoryHome];
+  if (await legacyPresent((await readCatalog()).catalog)) homes.push(legacy.store);
+  await withInstallReservation(homes, async () => {
+    const snapshot = await readCatalog();
+    const nextCatalog = withFactoryMarketplaceEntry(snapshot.catalog);
+    await swapInstall(staged, snapshot, nextCatalog, probes);
+  });
   console.log(
     `Installed a standalone copy at ${destination}. Factory is experimental; routing remains at this machine's saved setting (off on first install). Start a new Codex task${withClaude ? " and Claude session" : ""} to load the plugin and review/trust its hooks. Then run doctor and explicitly enable model-directed mode with \`enable manual\` (\`automatic\` remains a compatibility alias).`,
   );
