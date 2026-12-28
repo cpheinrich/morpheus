@@ -145,7 +145,7 @@ describe("mountWebQa", () => {
       comments: [{ text: "Price is cut off", path: "/billing", scope: "view", x: 0.25, y: 0.25, viewportWidth: 1024, viewportHeight: 768, scrollX: 0, scrollY: 0, anchor: "plan-card" }],
     });
     expect(JSON.stringify(batch)).not.toMatch(/Jane|SECRET_VALUE|Plan for|<|"id"/);
-    expect(status()).toBe("Saved 1 comment.");
+    expect(status()).toBe("Saved 1 comment. Copy batch ID manually: " + batch.batchId);
     expect(stored().drafts).toEqual([]);
     expect(stored().pending).toBeNull();
   });
@@ -176,6 +176,32 @@ describe("mountWebQa", () => {
     click(button("Edit again"));
     expect(stored().pending).toBeNull();
     expect(stored().drafts[0].text).toBe("Please move the navigation");
+  });
+
+  it("withholds mismatched IDs and clears only the five-second copy confirmation", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.useFakeTimers();
+    try {
+      let mismatch = true;
+      mount({ submit: async batch => ({ batchId: mismatch ? crypto.randomUUID() : batch.batchId, factory: "not-requested" }) });
+      pin(document.getElementById("card")!);
+      type("First");
+      click(button("Send"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(writeText).not.toHaveBeenCalled();
+      expect(status()).toMatch(/^Send not confirmed/);
+      mismatch = false;
+      click(button("Retry"));
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(status()).toContain("Batch ID copied to clipboard.");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(status()).toBe("Saved 1 comment.");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("marks a rejected retry unconfirmed before sending, including across remount", async () => {
@@ -306,7 +332,7 @@ describe("mountWebQa", () => {
     await flush();
     expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0]);
     expect(submit.mock.calls[1]![0].comments.map(c => c.text)).toEqual(["First"]);
-    expect(status()).toBe("Saved 1 comment.");
+    expect(status()).toContain("Saved 1 comment.");
     expect(stored().drafts.map((d: { text: string }) => d.text)).toEqual(["Second"]);
   });
 
@@ -355,7 +381,7 @@ describe("mountWebQa", () => {
     await flush();
     expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0]);
     expect(submit.mock.calls[0]![0]).toMatchObject({ buildAndDeploy: true, makeFeatureFlag: true });
-    expect(status()).toBe("Saved 1 comment; build and deploy queued.");
+    expect(status()).toContain("Saved 1 comment; build and deploy queued.");
     expect(build!.checked).toBe(false);
 
     build!.checked = false; build!.dispatchEvent(new Event("change"));

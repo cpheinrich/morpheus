@@ -41,7 +41,7 @@ textarea{width:100%;min-height:80px;resize:vertical;font:inherit;color:var(--qa-
 textarea:disabled{opacity:.5}select{font:inherit}
 label{display:flex;align-items:center;gap:6px}
 .batch-notes{display:grid;gap:5px;padding:12px 16px 0;font-weight:600}.batch-notes textarea{min-height:58px;font-weight:400}
-.status{min-height:1.3em;font-size:12px;color:var(--qa-muted);margin:0}.status.ok{color:var(--qa-ok)}.status.err{color:#d93025}
+.status{overflow-wrap:anywhere;user-select:text;min-height:1.3em;font-size:12px;color:var(--qa-muted);margin:0}.status.ok{color:var(--qa-ok)}.status.err{color:#d93025}
 button{font:inherit;color:var(--qa-fg);background:transparent;border:1px solid var(--qa-rule);border-radius:6px;padding:6px 10px;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
 button.primary{background:var(--qa-fg);color:var(--qa-bg);border-color:var(--qa-fg);font-weight:600;padding:8px 12px}
@@ -327,7 +327,11 @@ function mountPanel(options, basic) {
         if (!saveSession(storage, key, session))
             setStatus("This browser would not keep the draft; it is lost on reload.", "err");
     }
+    let statusVersion = 0;
+    let copyTimer;
     function setStatus(message, kind = "") {
+        statusVersion++;
+        window.clearTimeout(copyTimer);
         statusEl.textContent = message;
         statusEl.className = `status ${kind}`.trim();
     }
@@ -546,12 +550,16 @@ function mountPanel(options, basic) {
         session = next;
         render();
         setStatus("Sending…");
+        let confirm;
+        const saved = new Promise(resolve => { confirm = resolve; });
+        const clipboard = copyOnReceipt(frozen.batch.batchId, saved);
         let receipt;
         try {
             receipt = await submit(structuredClone(frozen.batch));
         }
         catch (error) {
             if (mounted && canCorrect && error instanceof WebQaRejectedError && session.pending) {
+                confirm(false);
                 busy = false;
                 update({ ...session, pending: { ...session.pending, state: "rejected" } });
                 setStatus(error.message, "err");
@@ -559,13 +567,31 @@ function mountPanel(options, basic) {
             }
         }
         busy = false;
+        const result = settle(session, receipt);
+        confirm(result.outcome !== "unconfirmed");
         if (!mounted)
             return;
-        const result = settle(session, receipt);
         session = result.session;
         persist();
         render();
-        setStatus(outcomeMessage(result.outcome, frozen.batch.comments.length), result.outcome === "saved" || result.outcome === "queued" ? "ok" : "err");
+        await showReceipt(result.outcome, frozen.batch, clipboard);
+    }
+    async function showReceipt(outcome, batch, clipboard) {
+        const message = outcomeMessage(outcome, batch.comments.length);
+        const kind = outcome === "saved" || outcome === "queued" ? "ok" : "err";
+        setStatus(message, kind);
+        const version = statusVersion;
+        if (outcome === "unconfirmed")
+            return;
+        const copied = await clipboard;
+        if (!mounted || version !== statusVersion)
+            return;
+        if (!copied) {
+            setStatus(message + " Copy batch ID manually: " + batch.batchId, kind);
+            return;
+        }
+        setStatus(message + " Batch ID copied to clipboard.", kind);
+        copyTimer = window.setTimeout(() => setStatus(message, kind), 5000);
     }
     // ---- page events ----------------------------------------------------------------------------
     const ours = (e) => e.composedPath().some(node => node === host || (node instanceof Element && node.hasAttribute("data-qa-chrome")));
@@ -677,6 +703,7 @@ function mountPanel(options, basic) {
         if (!mounted)
             return;
         mounted = false;
+        window.clearTimeout(copyTimer);
         task?.abort();
         window.removeEventListener("mousedown", resetControlClick, true);
         window.removeEventListener("click", onClick, true);
@@ -721,6 +748,30 @@ function mountPanel(options, basic) {
     catch (error) {
         unmount();
         throw error;
+    }
+}
+// Safari needs the write inside the click. Release the text only for a matching receipt.
+async function copyOnReceipt(id, saved) {
+    try {
+        if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+            const text = saved.then(ok => {
+                if (!ok)
+                    throw new Error("Unconfirmed batch");
+                return new Blob([id], { type: "text/plain" });
+            });
+            // A browser can reject the write before it consumes the deferred data.
+            void text.catch(() => { });
+            await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+        }
+        else {
+            if (!await saved)
+                return false;
+            await navigator.clipboard.writeText(id);
+        }
+        return true;
+    }
+    catch {
+        return false;
     }
 }
 //# sourceMappingURL=mount.js.map

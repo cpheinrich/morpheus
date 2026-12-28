@@ -490,6 +490,8 @@ flowchart TB
 
 ### Embedded comment tools
 
+Send copies the batch ID after a matching receipt. The confirmation clears after five seconds. If the browser denies access, select the ID in the status line to copy it manually.
+
 Import the mount with the signed-in launcher so an open tab needs no additional script fetch on click. Supply a same-origin dictationUrl. The POST route must verify origin, current QA permission and X-QA-Account before calling dictateWebQa from morpheus-kit/qa/web/dictation. Configure OPENAI_API_KEY or OPENAI_DEFAULT_API_KEY on the server. The mic checks configuration before requesting permission, records up to two minutes, and sends audio for transcription when stopped. Review the resulting text before Send.
 
 Right-click to choose a pin. The picture button attaches one selected photo per pin (four per batch). Add text to send it. A JPEG copy travels in comment.photo with dimensions, separately from any automatic evidence. Keep it private and account for its size when storing batches. Existing consumers must upgrade their batch parser before enabling the updated panel.
