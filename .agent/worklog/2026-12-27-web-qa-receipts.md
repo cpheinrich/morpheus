@@ -42,7 +42,7 @@ Initial review requested lower Send complexity, receipt and timer tests and manu
   ],
   "findings": [
     {
-      "id": "R1",
+      "id": "QA-R1",
       "severity": "substantive",
       "description": "Send complexity exceeded 15.",
       "paths": [
@@ -52,7 +52,7 @@ Initial review requested lower Send complexity, receipt and timer tests and manu
       "response": "Extracted clipboard handling and status updates. Complexity passes."
     },
     {
-      "id": "R2",
+      "id": "QA-R2",
       "severity": "substantive",
       "description": "Insufficient receipt mismatch, clipboard denial and timeout coverage.",
       "paths": [
