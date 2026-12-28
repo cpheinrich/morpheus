@@ -25,3 +25,39 @@ Keep verification, identity, subscription grouping, provider overrides, deduplic
 None. Consumers can adopt this additive export separately.
 
 ## Independent review
+
+Independent high-risk review cleared d24fc8f767ecfa6dbf517f69a427074fb119d75d without findings. The reviewer exercised 3,888 combinations through the public export, reproduced the generated files and inspected the changed source directly after a graph diagnostic timeout. The author ran the consumer and emulator checks separately.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "518ecae210373659554e5608c3e088f76e8d021b",
+  "reviewed": "d24fc8f767ecfa6dbf517f69a427074fb119d75d",
+  "covered": "d24fc8f767ecfa6dbf517f69a427074fb119d75d",
+  "authorSession": "01a2ba4e-092d-7381-84c3-543fbba5a6fe",
+  "reviewerSession": "01a2bab9-70c4-7971-99e2-3f7758e39fb9",
+  "risk": "high",
+  "elapsedMinutes": 1.65,
+  "timing": {
+    "source": "clock",
+    "durationMs": 99000,
+    "evidence": "Controller UTC clock from Factory delegation fd38c72f-b990-4288-b639-37f4ed0f8d73 at 2026-12-28 03:37:24 UTC to completion observed 2026-12-28 03:39:03 UTC."
+  },
+  "outcome": "complete",
+  "summary": "Independent high-risk review cleared d24fc8f767ecfa6dbf517f69a427074fb119d75d without findings. The reviewer exercised 3,888 combinations through the public export, reproduced the generated files and inspected the changed source directly after a graph diagnostic timeout. The author ran the consumer and emulator checks separately.",
+  "contextRead": [
+    "AGENTS.md",
+    ".agent/context-core.md",
+    "architecture.md",
+    "docs/swift-packages.md",
+    ".agent/decisions.md",
+    ".agent/worklog/2026-12-26-share-subscription-status.md",
+    ".agent/worklog/2026-12-27-select-subscription-period.md",
+    "hq/product/roadmap/MO-26-12-27-19.34.15-select-subscription-period.md",
+    "docs/runbooks/test-quality.md",
+    "docs/runbooks/independent-review.md",
+    "docs/runbooks/context-freshness.md"
+  ],
+  "findings": []
+}
+```
