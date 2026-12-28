@@ -3864,7 +3864,10 @@ opt-in Swift products with sources and tests under `packages/swift/`.
 `MorpheusScreenQA` hosts the comment interface. `MorpheusSubscriptions` and the
 `morpheus-kit/subscriptions` module share [subscription timing rules](docs/swift-packages.md#subscription-status)
 and one set of examples. The host verifies the provider, identifies the account,
-selects the period and decides which features that membership allows.
+groups events by subscription and decides which features membership allows.
+For one verified subscription, a server can use the TypeScript
+[period selector](docs/swift-packages.md#server-ledger-ordering) before evaluating access.
+The host still owns event deduplication, atomic updates and provider overrides.
 Swift products use Apple frameworks only and share this repository’s SemVer release tags, because SwiftPM
 reads a dependency's manifest from the repository root. Apps pin a release tag; shared behavior
 changes upstream, never in an app's copy. The project-facing `morpheus-swift-packages` skill

@@ -108,7 +108,7 @@ xcrun xcresulttool export attachments \
 
 `MorpheusSubscriptions` and `morpheus-kit/subscriptions` share [timing cases](../packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests/cases.json).
 They decide whether **one** verified period is active at an explicit instant.
-The Swift product uses Foundation. The TypeScript module uses Unix milliseconds.
+The Swift product uses Foundation. The TypeScript timing functions use Unix milliseconds.
 Neither reads the clock, fetches account data or performs writes.
 
 | Input | Swift | TypeScript |
@@ -146,12 +146,37 @@ ends reports `billing_retry`. A stored grant that runs out of time reports
 and `grace_period` grant access.
 
 Keep signature verification, bundle and environment checks, account binding,
-catalog and period selection, explicit provider status overrides and storage
+catalog and subscription grouping, explicit provider status overrides and storage
 validation in the host. Use the clock rules only after those checks. A client
 displaying a paid state does not authorize a server action. Update the Swift
 pin only after a release contains this product. Compare old and new results
 before switching callers. To roll back, restore the previous host mapping
 and dependency lock. There is no data migration.
+
+### Server ledger ordering
+
+Use `selectSubscriptionPeriod(existing, incoming, signedAt)` from
+`morpheus-kit/subscriptions` on the server after validation. Supply the
+current `{ period, lastSignedAt }` or `null` and an incoming period for the
+same subscription, owner and environment. Each period has a transaction ID
+(`transactionId`) and optional `purchasedAt`, `expiresAt` and `revokedAt`.
+Omit missing fields. Use UTC `Date.toISOString()` strings for these dates and
+both signing times. Compare signing times from the provider, never arrival times.
+
+- `stale` means an older signature. Ignore that statement even if it names
+  a different transaction. Equal times are eligible for processing.
+- A matching ID updates the current period. Omission of `revokedAt` clears
+  a previous refund, while omitted purchase and expiry dates are retained.
+- For different IDs the later purchase wins, even when a short trial
+  replaces a longer plan. For missing or tied starts, compare expiry,
+  falling back on each side to purchase time and then the Unix epoch.
+  A tie keeps the current period.
+- `historical` retains the current period. The host can still process a
+  current provider status attached to a refund of an earlier period.
+
+The result selects one period. Verify signatures and ownership first,
+handle replay by event ID, recheck concurrent updates and apply the host’s
+storage rules before writing. The selector neither grants access nor writes data.
 
 ## Consuming and changing a package
 
