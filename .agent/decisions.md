@@ -1,5 +1,16 @@
 # Decisions
 
+## OpenCode review identity keeps base62 case — 2026-12-28
+
+MO-26-12-28-09.21.02, issue #891. Accept the runner-issued OpenCode format in the existing
+review validator: `ses_`, 12 lowercase hex characters, then 14 base62 characters. The
+[upstream generator](https://github.com/anomalyco/opencode/blob/71b3473cb3078abb020afa0f247e008ea9ad3034/packages/schema/src/identifier.ts)
+and [session prefix](https://github.com/anomalyco/opencode/blob/71b3473cb3078abb020afa0f247e008ea9ad3034/packages/schema/src/session-id.ts)
+define that spelling. Preserve its case in self-review, follow-up, reuse and parent-session
+comparisons; provider prefixes remain aliases. UUID/hex behavior stays compatible. This is
+a narrow runner-format extension using existing regex, Zod and Git handling, with no new
+generic dependency or configurable identity policy. Syntax still attests rather than proves provenance.
+
 ## Shared subscription timing — 2026-12-26
 
 MO-26-12-26-20.04.52. A device deciding access offline and a server reading a
