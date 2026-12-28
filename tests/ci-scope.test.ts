@@ -43,6 +43,7 @@ describe("Morpheus CI inputs", () => {
     [".agent/worklog/delivery.md", none], ["qa/acceptance/task.md", none],
     ["docs/runbooks/independent-review.md", node], ["docs/examples/firebase-release/backend.yml", node],
     ["src/cd/control.ts", node], ["tests/pm.test.ts", node],
+    ["src/research-library/client.ts", { ...node, browser: true }],
     ["src/qa/web/server.ts", { ...node, browser: true }],
     ["dist/qa/store.js", { ...node, browser: true }], ["tests/browser/fixture.html", { ...node, browser: true }],
     ["plugins/factory/src/service.mjs", { ...node, bridge: true }],
@@ -68,11 +69,11 @@ describe("Morpheus CI inputs", () => {
   });
 
   it("covers every repository import used by the actual browser and bridge tests", () => {
-    const suites = ["tests/browser/qa-comments.spec.ts", "tests/browser/qa-web-context.spec.ts"];
+    const suites = readdirSync(join(root, "tests/browser")).filter(file => file.endsWith(".spec.ts"));
     const plugin = join(root, "plugins/factory");
     const pluginFiles = readdirSync(plugin, { recursive: true }).filter((p): p is string => typeof p === "string" && p.endsWith(".mjs") && !p.includes("node_modules"));
     for (const [roots, flag, sentinel] of [
-      [suites.map(p => join(root, p)), "browser", "src/qa/web/server.ts"],
+      [suites.map(p => join(root, "tests/browser", p)), "browser", "src/qa/web/server.ts"],
       [pluginFiles.map(p => join(plugin, p)), "bridge", "plugins/factory/src/service.mjs"],
     ] as const) {
       const program = ts.createProgram([...roots], { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ESNext, allowJs: true, skipLibCheck: true });

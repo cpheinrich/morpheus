@@ -3154,10 +3154,11 @@ The reusable runtime is split deliberately:
 - `push`, `pull`, and `verify` use the shared publisher shipped with the CLI. Pull refuses a
   divergent directory unless the operator explicitly passes `--replace`.
 - `morpheus-kit/research-library` holds shared contracts, while explicit `/server` and `/client`
-  entries isolate filesystem catalog loading from browser byte verification. A client import must
-  never reach `node:fs`.
+  entries isolate filesystem catalog loading from browser verification and preparation of
+  verified HTML for sandboxed `srcdoc`. A client import must never reach `node:fs`.
 - Each project still owns its routes, Firebase rules, catalog entries, and visual shell. The kit
-  owns integrity and transport, not the meaning or presentation of a book.
+  owns integrity, transport and chapter navigation within the document. The host owns the
+  iframe sandbox and referrer policy. See [reader integration](docs/runbooks/research-library.md#web-surface).
 
 Objects have no floating name: `research-library/books/<slug>/<sha256>.zip` and `.html`. The
 shape id is `research-library-book-2`, not a sequence disguised as a schema version. The browser
