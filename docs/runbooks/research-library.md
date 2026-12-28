@@ -60,6 +60,25 @@ Import shared types and parsing from `morpheus-kit/research-library`, filesystem
 from `morpheus-kit/research-library/server`, and browser verification from
 `morpheus-kit/research-library/client`. The explicit split prevents a client component from
 pulling `node:fs` into its bundle. The project supplies its repository root and bucket contract on
-the server, and a Firebase-authenticated `getBlob` callback in the browser. Render HTML through a
-blob URL in `<iframe sandbox="">`;
-the generated document has no scripts, no referrer, and a restrictive content security policy.
+the server, and a Firebase-authenticated `getBlob` callback in the browser.
+
+For the publisher's self-contained HTML, verify the bytes before preparing the document.
+Use `srcdoc` so chapter links stay inside the book. Keep the empty sandbox and referrer
+policy on the iframe in the host.
+
+```ts
+import { prepareBookReaderHtml, verifiedResearchLibraryBlob } from "morpheus-kit/research-library/client";
+
+const blob = await verifiedResearchLibraryBlob(reader, load);
+frame.setAttribute("sandbox", "");
+frame.referrerPolicy = "no-referrer";
+frame.srcdoc = prepareBookReaderHtml(await blob.text());
+```
+
+In React use `srcDoc`, `sandbox=""` and `referrerPolicy="no-referrer"`. The helper replaces
+inherited base URLs and targets and appends scrolling styles. It preserves the publisher's
+content security policy. It does not sanitize arbitrary HTML. Never put the book into
+the parent page's DOM or enable scripts or same-origin access.
+
+Run `pnpm exec playwright test tests/browser/research-library.spec.ts --workers=1`
+to check navigation and sandbox isolation in Chromium and WebKit.
