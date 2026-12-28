@@ -14,32 +14,38 @@ gets built.
 
 ## 1. What Morpheus is
 
-Morpheus is a company-building machine: a single repository that can instantiate a complete,
-running business — software product, brand, dashboards, automations, third-party integrations —
-and then keep every business it created up to date.
-
-The observation behind it: across five web projects built in quick succession, roughly 80% of the
-technology and company stack was either *entirely reusable* (design token pipeline, auth gate, CI
-workflows, deploy config) or *structurally reusable* (brand documents, roadmap format, QA
-checklists — same shape, different content). Rebuilding that 80% each time is waste, and the
-copies drift.
-
-Morpheus makes the 80% a dependency instead of a copy.
-
-### The two halves
-
-| Half | What it is | How it reaches a project |
-|---|---|---|
-| **Initializer** | A CLI that creates a new company repo with full scaffolding | Copied at `init`, then owned by the project |
-| **Kit** | One versioned package of reusable runtime code and tooling | Depended on, upgraded over time |
+Morpheus is an opinionated, agent-operated system for building and running products
+and companies. It turns an owner's preferences into defaults that people and agents
+can apply, inspect and improve across projects. A new agent should be able to find
+the governing decision, understand the project’s exceptions and verify the result
+without reconstructing an old conversation.
 
 ### Who this is for
 
-Chris, plus a small number of family and friends. It is not a product. Three consequences:
+Design for one owner or a small trusted group working with many agents. A different
+owner can adopt the same conventions. Trust makes coordination simpler. Identity,
+authority to act and evidence that an action succeeded remain separate. A Work
+Station reply records a decision. The host still checks who can access the resource,
+and the release owner verifies what reached users.
 
-- **Opinionation is free.** No user wants Vue. Canonical choices are hard-coded.
-- **Public namespace collisions do not matter.**
-- **Multi-tenancy, billing, and onboarding UX are out of scope.** Forever.
+### What belongs where
+
+| Owner | Responsibilities |
+|---|---|
+| Service provider | Model inference, source hosting, identity services, cloud storage, distribution and other native capabilities |
+| Morpheus | The common stack, integration code, workflows, QA, conventions for durable context and ways to verify them |
+| Project | Product behavior, branding, data model, environment selection, authorized people and resources, and acceptance evidence |
+
+Apple apps are a primary use case. An iPhone app might share Screen QA, Firebase
+services, a website and private HQ with its peers. A Mac app can keep its offline
+behavior. A TV app can use the same build workflow while retaining remote navigation.
+Choose the common stack as the starting point. Share a contract when real callers
+can evolve together and keep the differences visible in the consuming project.
+
+A repeated correction is a useful test. Could a change to a shared convention or
+dependency prevent the next occurrence? Record the decision where it applies.
+For a shared change, verify what each project actually adopted. Keep personal
+profiles, private project data and credentials within their authorized boundary.
 
 ## 2. Design principles
 
@@ -416,7 +422,9 @@ to AppTweak.** The two vocabularies overlap enough — "keywords", "rank", "comp
 app-store search volume and Google search volume are different quantities that look identical in
 a table.
 
-OpenSEO supersedes Semrush for website research. Chris corrected the earlier Appeeky policy:
+Supersedes: [the earlier primary ASO choice](.agent/worklog/2026-08-05-swap-seo-aso-tools.md#seo-and-aso-canonical-tools-become-openseo-and-appeeky).
+
+OpenSEO supersedes Semrush for website research.
 **AppTweak supersedes Appeeky as the primary ASO research source.** AppTweak MCP can examine
 public store data, followed workspaces and competitors, and connected App Store Connect or Play
 Console performance when the integration and plan expose it. Its Volume Estimate, difficulty,
@@ -661,6 +669,7 @@ authoritative for the ticket, branch ownership and durable worklog.
 The [Work Station source kit](work-station/README.md) distributes the HQ page,
 human and agent routes, Firestore store and paired listener together. Each HQ
 supplies verified identity, membership, origins, storage and local enrollment.
+Agents use the [decision request format](work-station/README.md#asking-for-a-decision) for human input.
 Human decisions record outcomes. They never grant access or execute requests.
 
 An opt-in [gstack pilot](docs/runbooks/gstack-lifecycle.md) maps planning, review preparation,
@@ -1020,7 +1029,10 @@ architecture sections, and a read cut short by its budget names the range to con
 The host read hook validates visible excerpts against their source, in the form each host
 presents them.
 Explicit Markdown and project record links provide traversable relationships, with the declaring
-path and line retained as evidence.
+path and line retained as evidence. For numeric PR and issue references on a unique roadmap
+ID, the issuing repository follows the [project's prefix mapping](docs/runbooks/context-search.md#roadmap-links-after-a-repository-move)
+when declared. Other prefixes use the checkout's GitHub origin. This preserves links when
+a project imports another roadmap without rewriting its history.
 
 ```mermaid
 flowchart TB
@@ -1945,7 +1957,11 @@ qa/
 | Human review | Preview link + screenshots + test plan | Deploy |
 
 Live web and in-app iOS QA feedback use the reporting site's or build's configured Firestore
-project. The shared `comment-qa` skill starts there for submitted feedback.
+project. The shared `comment-qa` skill starts there for submitted feedback. A pasted batch
+ID alone requests implementation of clear feedback through normal review, CI and merge.
+Active local previews retain their session branch until the person ends the session.
+The iOS package can reserve a short project-prefixed receipt through the host’s registry
+before upload. The full UUID remains the durable batch key. See [Swift packages](docs/swift-packages.md).
 Live web integrations that enable pin evidence freeze a redacted viewport JPEG and bounded
 browser diagnostics at placement. The site stores evidence in server-only child documents in
 the same commit as the batch, leaving ordinary batch reads small. Each saved pin points to its
@@ -2740,6 +2756,12 @@ because a stylesheet built from a half-read token file still renders, which is h
 survives to production; and it **emits a TS module as well as CSS**, because a deleted custom
 property renders as nothing while a deleted key does not compile.
 
+Web consumers can pass `adaptiveColors: true` to `renderCss` from `morpheus-kit/design`.
+Set CSS `color-scheme: light dark` on the token selector and override that scheme for
+a manual preference. Matched color pairs follow the scheme on that selector.
+Unpaired primitives and unsupported browsers retain their original values.
+Default CLI and API output remains stable.
+
 **Swift is opt-in:** `morpheus tokens build --swift packages/shared/generated/ios/BrandPalette.swift`.
 Add `--css ''` for Swift-only generation; otherwise existing CSS defaults and explicit `--ts`
 outputs remain unchanged. Repeat the same options with `--check` in CI: missing or stale output
@@ -3132,10 +3154,11 @@ The reusable runtime is split deliberately:
 - `push`, `pull`, and `verify` use the shared publisher shipped with the CLI. Pull refuses a
   divergent directory unless the operator explicitly passes `--replace`.
 - `morpheus-kit/research-library` holds shared contracts, while explicit `/server` and `/client`
-  entries isolate filesystem catalog loading from browser byte verification. A client import must
-  never reach `node:fs`.
+  entries isolate filesystem catalog loading from browser verification and preparation of
+  verified HTML for sandboxed `srcdoc`. A client import must never reach `node:fs`.
 - Each project still owns its routes, Firebase rules, catalog entries, and visual shell. The kit
-  owns integrity and transport, not the meaning or presentation of a book.
+  owns integrity, transport and chapter navigation within the document. The host owns the
+  iframe sandbox and referrer policy. See [reader integration](docs/runbooks/research-library.md#web-surface).
 
 Objects have no floating name: `research-library/books/<slug>/<sha256>.zip` and `.html`. The
 shape id is `research-library-book-2`, not a sequence disguised as a schema version. The browser
@@ -3188,6 +3211,13 @@ the blanket no-Git storage rule, described in §13.0 below.
 ```
 
 ### 13.0 Private local credentials companions
+
+Local commands select one provider from the tracked pointer. With
+`provider: google-secret-manager`, the project names a Google Cloud project and a list of
+text or file bindings. A trusted operator can use the same cloud project across repositories.
+Google IAM controls access. The CLI resolves declared versions at invocation time through
+gcloud and never synchronizes values into Git. See [local credentials](docs/runbooks/local-credentials.md).
+Without a provider, the Git companion contract below remains the default.
 
 Low-risk, rotatable local credentials may live in a separate private `.credentials-<name>`
 repository. They remain plaintext in that repository and its history; sensitive secrets stay in
@@ -3531,19 +3561,21 @@ an explicit IAM grant, which makes the rollup opt-in per dataset rather than imp
 
 ## 18. Distribution: three mechanisms
 
-| Mechanism | Reaches projects by | Updates | Use for |
-|---|---|---|---|
-| **Templates** | Copied at `init` / `add` | Never automatically | Scaffolding that should diverge |
-| **The kit** | Public git dependency | Ref bump | Runtime code that should not diverge |
-| **Reusable workflows** | Referenced by ref | Instantly, on ref | CI logic |
+| Mechanism | Examples | Who carries the next change |
+|---|---|---|
+| Project-owned files | Initializer output, generated starting points and the [Work Station source kit](work-station/README.md) | The consuming project reviews and integrates the update. The installer skips existing files. |
+| Versioned dependencies | TypeScript kit and [Swift products](docs/swift-packages.md) | Morpheus publishes a change. Each consumer upgrades its dependency, checks its lockfile and verifies its supported targets. |
+| Reusable workflows | Build, test and release jobs | A branch reference follows that branch. A fixed revision changes when the caller updates it. Test compatibility before changing a live default. |
 
-The test for the first two: *if I improve this, do I want every existing project to get the
-improvement?* Yes → kit. No → template.
+The [device CLI](README.md#install) has its own installation receipt. Updating it
+does not change an app’s package lock. A host operator separately owns runner
+enrollment, devices, credentials and release duties. Verify the installed tool,
+the consuming revision and the observed result independently.
 
 ### 18.0 Optional personal agent plugins
 
-`plugins/factory/` is a deliberate exception to the kit's single-package distribution:
-it is an experimental personal Codex/Claude Code integration, not a dependency of company repositories. It owns its
+`plugins/factory/` has a separate installation and update path.
+It is an experimental personal Codex/Claude Code integration installed separately from company repositories. It owns its
 manifest, skill, hooks, runtime, lockfile, tests and installation documentation. Neither
 `morpheus init` nor the CLI installer activates it. Explicit per-device installation copies
 the package into a personal marketplace; execution remains off until enabled. Personal
@@ -3828,8 +3860,15 @@ their own install. Morpheus contributors run `pnpm compile`; CI rebuilds and rej
 committed artifacts cannot drift from `src/`.
 
 **Native runtime code is the Swift package counterpart.** The root `Package.swift` declares
-opt-in Swift products (`MorpheusScreenQA` first) with sources and tests under `packages/swift/`.
-They use Apple frameworks only and share this repository's SemVer release tags, because SwiftPM
+opt-in Swift products with sources and tests under `packages/swift/`.
+`MorpheusScreenQA` hosts the comment interface. `MorpheusSubscriptions` and the
+`morpheus-kit/subscriptions` module share [subscription timing rules](docs/swift-packages.md#subscription-status)
+and one set of examples. The host verifies the provider, identifies the account,
+groups events by subscription and decides which features membership allows.
+For one verified subscription, a server can use the TypeScript
+[period selector](docs/swift-packages.md#server-ledger-ordering) before evaluating access.
+The host still owns event deduplication, atomic updates and provider overrides.
+Swift products use Apple frameworks only and share this repository’s SemVer release tags, because SwiftPM
 reads a dependency's manifest from the repository root. Apps pin a release tag; shared behavior
 changes upstream, never in an app's copy. The project-facing `morpheus-swift-packages` skill
 carries that procedure, and [`docs/swift-packages.md`](docs/swift-packages.md) the boundary.
@@ -4383,6 +4422,10 @@ not an independent scheduler.
 
 **Stateless iOS delivery (CD V3) — historical proposal, 2026-10-30.**
 
+The [original design record](.agent/worklog/2026-10-30-record-stateless-cd-design.md)
+describes the proposal. See the [correction](.agent/worklog/2026-11-09-correct-delivery-owner-docs.md)
+before using it to reason about a release.
+
 **Current consumer authority (checked 2026-11-09):** Evo's
 [pipeline map](https://github.com/darwin-health/evo/blob/main/docs/runbooks/ios-cicd-pipeline.md#release-owner)
 owns its current release model. The CD steward is one release owner on the CD host,
@@ -4740,6 +4783,9 @@ they had in common.
 
 ### 19.1 Stages
 
+These stages record the original development sequence. For current installation
+and available commands, use the [README](README.md) and `morpheus --help`.
+
 **Stage 0 — Documentation only.** ✅ This file. The value is that decisions are settled before
 anything encodes them.
 
@@ -4807,7 +4853,8 @@ a placeholder.
   option stays open; commercial use requires a separate licence.
 - Not a way to avoid choosing a stack — it *is* the choice, made once.
 - Not a replacement for Stripe, Firebase, or Gusto. Those moats are real.
-- Not a runtime. It scaffolds and supplies packages; it is not in the request path.
+- Each project runs its own services. Imported package code can run in the request path
+  without a central Morpheus server.
 
 ## 21. Open questions
 
@@ -4830,3 +4877,32 @@ a fourth kind?
 **Q6 — Account-scoped consumer connectors.** Granola, and any other claude.ai connector without a
 service-account path, cannot be made per-project. Accept one identity across all projects, or route
 those through a per-project integration where the vendor offers an API key?
+
+### Single-owner credential management from HQ
+
+The [local credentials runbook](docs/runbooks/local-credentials.md#single-owner-hq-catalogs)
+defines the managed pointer and deployment boundary. A manager spans trusted repositories.
+One Google Secret Manager metadata resource holds its revision and field references.
+Values remain in versioned secrets. Publishing one catalog update selects all fields
+together. The HQ writer does not need payload read access. CLI callers use their own
+Google identity. Shared team administration requires separate enrollment and IAM policy.
+
+```mermaid
+flowchart TB
+  Owner[Verified HQ owner] --> Writer[HQ writer]
+  Writer -->|Stage versions| GSM[Secret Manager]
+  Writer -->|Publish pins| Catalog[Catalog metadata]
+  CLI[Local CLI] -->|Resolve project| Catalog
+  CLI -->|Read pinned versions| GSM
+```
+
+### Team catalog extension
+
+The host passes the approved project roster and verified actor to the same
+handler. Publish new entries only after Google grants are in place. All team secrets are available to every primary admin and their agents. The editor lists the roster. A requested subset is invalid. Google enforces payload
+access and the CLI filters by the configured operator and project. Administrators
+share catalog metadata. Roster changes require explicit IAM reconciliation.
+
+Teams can commit a shared HQ enrollment alongside the retained companion.
+The CLI pins the active Google account and only uses the companion for an
+explicit github-fallback invocation when enrolled.

@@ -283,7 +283,7 @@ function encodeJpeg(canvas: HTMLCanvasElement): Status {
   return { kind: "unavailable", reason: "image-too-large" };
 }
 
-async function rasterize(win: Window, shot: Snapshot, container: ShadowRoot, signal: AbortSignal): Promise<Status> {
+async function rasterize(win: Window, shot: Snapshot, container: ShadowRoot | HTMLElement, signal: AbortSignal): Promise<Status> {
   const iframe = win.document.createElement("iframe");
   iframe.setAttribute("sandbox", "allow-same-origin");
   iframe.setAttribute("aria-hidden", "true");
@@ -322,7 +322,7 @@ async function rasterize(win: Window, shot: Snapshot, container: ShadowRoot, sig
   }
 }
 
-export async function captureViewport(win: Window, container: ShadowRoot, signal: AbortSignal): Promise<Status> {
+export async function captureViewport(win: Window, container: ShadowRoot | HTMLElement, signal: AbortSignal): Promise<Status> {
   const shot = freezeViewport(win);
   return typeof shot === "string" ? { kind: "unavailable", reason: shot } : rasterize(win, shot, container, signal);
 }

@@ -19,7 +19,7 @@ export function selectPaths(paths) {
       selected.node = selected.artifacts = true;
     } else if (/^(?:src\/|dist\/|tests\/|docs\/runbooks\/|docs\/examples\/|\.agents\/|\.claude\/)/.test(path) && path !== 'tests/ci-scope.test.ts') {
       selected.node = true;
-      if (/^(?:src\/qa\/|dist\/qa\/|tests\/browser\/)/.test(path)) selected.browser = true;
+      if (/^(?:(?:src|dist)\/(?:qa|research-library)\/|tests\/browser\/)/.test(path)) selected.browser = true;
     } else {
       return flags(true);
     }

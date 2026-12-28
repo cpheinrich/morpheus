@@ -1,0 +1,36 @@
+name: Sample
+packages:
+  Morpheus:
+    url: https://github.com/cpheinrich/morpheus
+    from: 0.11.0
+settings:
+  base:
+    SWIFT_VERSION: 6.0
+    GENERATE_INFOPLIST_FILE: YES
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  Sample:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: invalid.example.MorpheusSample
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+    dependencies:
+      - package: Morpheus
+        product: MorpheusScreenQA
+    scheme:
+      testTargets: [SampleUITests]
+  SampleUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Sample
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: invalid.example.MorpheusSample.tests
+        TEST_TARGET_NAME: Sample

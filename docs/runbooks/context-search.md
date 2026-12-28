@@ -207,6 +207,37 @@ Search time includes source discovery, local engine work and excerpt packing. Co
 Context-related reminders need separate review of real tasks. A fast query
 does not establish task success or show why a person intervened.
 
+## Which instruction applies now?
+
+When a result describes an earlier decision, use `get_related_context` on that path.
+Check incoming `supersedes` edges and related links. Open the declaring passage with
+`read_project_record`. Check its scope and the current project instructions. An
+older record can explain a design even when a newer decision governs its use.
+For deployment questions, also verify the target environment and running revision.
+
+When recording a correction, link back from the current rule using the
+[decision link format](pm-workflow.md#links-in-new-project-records). Leave the
+original evidence intact. A source ranking or a missing backlink alone cannot
+establish which instruction applies.
+
+## Roadmap links after a repository move
+
+If imported tasks keep a distinct ID prefix, set `context.search.roadmapRepositories`
+in the receiving project's `morpheus.json`. For example, when AA tasks came from
+`example/first`, add this field inside the existing `context.search` object.
+
+```json
+{ "roadmapRepositories": { "AA": "example/first" } }
+```
+
+Use two to four uppercase letters and a GitHub owner/repository name. Map a prefix only
+when it identifies one issuing repository. Check `get_related_context` on an imported
+task and a native task with the same PR number. The imported task's numeric `prs`
+and `issues` now point to the original repository even without a Git remote. Unmapped
+prefixes use the checkout's GitHub origin when available. Explicit links keep their
+destinations. This setting only constructs links. It grants no access, fetches no
+external records and leaves the original tickets and worklogs intact.
+
 ## Reviewing records in a sibling worktree
 
 Pass `worktree: "/absolute/path/to/task-checkout"` to the Context MCP search, read,

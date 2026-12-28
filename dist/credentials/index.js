@@ -1,11 +1,11 @@
+import { managedCredentials } from "./managed.js";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
+import { googleCredentials, googlePointer, CredentialsError } from "./google.js";
 import { companionFiles } from "./templates.js";
 export const POINTER = ".morpheus/credentials.json";
-class CredentialsError extends Error {
-}
 const fail = (message) => { throw new CredentialsError(message); };
 /** Never surface subprocess diagnostics: an authenticated remote can contain credentials. */
 function capture(program, args, cwd) {
@@ -44,15 +44,20 @@ export function projectRoots(cwd) {
         fail("Credentials require a standard primary checkout; bare layouts are unsupported.");
     return { root, primary: dirname(common), common };
 }
-export function readConfig(root) {
-    let value;
+function pointer(root) {
     try {
-        value = JSON.parse(readFileSync(join(root, POINTER), "utf8"));
+        return JSON.parse(readFileSync(join(root, POINTER), "utf8"));
     }
     catch {
         return fail(`Cannot read ${POINTER}; configure it with morpheus credentials init <repository-url>.`);
     }
-    if (!value || typeof value !== "object" || Array.isArray(value) ||
+}
+export function readConfig(root) {
+    return gitConfig(pointer(root));
+}
+function gitConfig(raw) {
+    const value = raw;
+    if (!value || typeof value !== "object" || Array.isArray(value) || value.provider !== undefined ||
         typeof value.repository !== "string" || typeof value.path !== "string" || !value.path.trim()) {
         fail("credentials.json requires repository and path strings.");
     }
@@ -78,7 +83,9 @@ function checkLegacyFields(value) {
 }
 export function locate(cwd, env = process.env) {
     const roots = projectRoots(cwd);
-    const config = readConfig(roots.root);
+    return locateGit(roots, readConfig(roots.root), env);
+}
+function locateGit(roots, config, env) {
     const override = ["MORPHEUS_CREDENTIALS_REPO", ...(config.legacyEnvironment ?? [])].find((key) => env[key] !== undefined);
     const configured = override ? env[override] : config.path;
     if (!configured.trim())
@@ -87,18 +94,21 @@ export function locate(cwd, env = process.env) {
     const actual = canonical(path);
     for (const checkout of new Set([roots.root, roots.primary])) {
         for (const candidate of new Set([path, actual])) {
-            if (candidate === checkout || within(candidate, roots.common))
-                fail("Credentials cannot occupy the project root or its Git directory.");
-            if (within(candidate, checkout)) {
-                const rel = relative(checkout, candidate);
-                const tracked = capture("git", ["ls-files", "--", rel], checkout);
-                const ignored = spawnSync("git", ["check-ignore", "-q", "--no-index", "--", rel], { cwd: checkout });
-                if (tracked || ignored.status !== 0)
-                    fail("The credentials path must be untracked and Git-ignored.");
-            }
+            validateLocation(candidate, checkout, roots.common);
         }
     }
     return { ...roots, config, path };
+}
+function validateLocation(candidate, checkout, common) {
+    if (candidate === checkout || within(candidate, common))
+        fail("Credentials cannot occupy the project root or its Git directory.");
+    if (within(candidate, checkout)) {
+        const rel = relative(checkout, candidate);
+        const tracked = capture("git", ["ls-files", "--", rel], checkout);
+        const ignored = spawnSync("git", ["check-ignore", "-q", "--no-index", "--", rel], { cwd: checkout });
+        if (tracked || ignored.status !== 0)
+            fail("The credentials path must be untracked and Git-ignored.");
+    }
 }
 function validateStore(path, config, migrate = false) {
     if (!existsSync(path))
@@ -160,32 +170,36 @@ export function configure(cwd, repository, options = {}) {
     if (!text.split(/\r?\n/).some((line) => line === "local/" || line === "/local/"))
         writeFileSync(ignore, text + "\n/local/\n");
 }
+function legacyRecovery(roots, args, cwd) {
+    const [operation = "status", ...rest] = args;
+    if (!["status", "list", "doctor", "sync", "run", "setup"].includes(operation) || (operation === "setup" && rest.includes("--create"))) {
+        return fail("Use an existing GitHub companion for recovery only.");
+    }
+    return gitCredentials(roots, readConfig(roots.root), operation, rest, cwd);
+}
 export function credentials(argv, cwd = process.cwd()) {
     const previousMask = process.umask(0o077);
     try {
         const [action = "status", ...args] = argv;
         if (action === "init")
             return initCredentials(cwd, args);
-        const create = checkCredentialsArgs(action, args);
-        const { config, path, root } = locate(cwd);
-        if (action === "status" && !existsSync(path)) {
-            console.log("Credentials checkout missing. Run morpheus credentials setup; access is separate from project access.");
-            return 0;
+        const roots = projectRoots(cwd);
+        if (action === "github-fallback")
+            return legacyRecovery(roots, args, cwd);
+        // A private machine enrollment applies across linked worktrees without publishing the manager.
+        const enrollment = join(roots.common, "morpheus-hq-secrets.json");
+        if (lstatSync(enrollment, { throwIfNoEntry: false }))
+            return managedCredentials(JSON.parse(readFileSync(enrollment, "utf8")), action, args, cwd);
+        const shared = join(roots.root, ".morpheus/hq-secrets.json");
+        if (lstatSync(shared, { throwIfNoEntry: false }))
+            return managedCredentials(JSON.parse(readFileSync(shared, "utf8")), action, args, cwd);
+        const metadata = pointer(roots.root);
+        if (metadata && typeof metadata === "object" && "provider" in metadata) {
+            if (metadata.provider === "hq-secrets")
+                return managedCredentials(metadata, action, args, cwd);
+            return googleCredentials(metadata, action, args, cwd);
         }
-        if (action === "setup")
-            return setupCredentials(config, path, root, create);
-        validateStore(path, config);
-        if (action === "status") {
-            console.log(`Credentials companion: ${path}. Use morpheus credentials list | doctor | run -- <command>.`);
-            return 0;
-        }
-        if (action === "sync")
-            return syncCredentials(path);
-        const wrapper = executable(path, config);
-        const result = spawnSync(wrapper, [action, ...args], { cwd, stdio: "inherit" });
-        if (result.error)
-            fail("Could not start the credentials wrapper.");
-        return result.status ?? 1;
+        return gitCredentials(roots, gitConfig(metadata), action, args, cwd);
     }
     catch (error) {
         // File/parser/system errors can quote contents. Only our own plain Error messages are safe.
@@ -196,7 +210,37 @@ export function credentials(argv, cwd = process.cwd()) {
         process.umask(previousMask);
     }
 }
+function gitCredentials(roots, configValue, action, args, cwd) {
+    const create = checkCredentialsArgs(action, args);
+    const { config, path, root } = locateGit(roots, configValue, process.env);
+    if (action === "status" && !existsSync(path)) {
+        console.log("Credentials checkout missing. Run morpheus credentials setup; access is separate from project access.");
+        return 0;
+    }
+    if (action === "setup")
+        return setupCredentials(config, path, root, create);
+    validateStore(path, config);
+    if (action === "status") {
+        console.log(`Credentials companion: ${path}. Use morpheus credentials list | doctor | run -- <command>.`);
+        return 0;
+    }
+    if (action === "sync")
+        return syncCredentials(path);
+    const wrapper = executable(path, config);
+    const result = spawnSync(wrapper, [action, ...args], { cwd, stdio: "inherit" });
+    if (result.error)
+        fail("Could not start the credentials wrapper.");
+    return result.status ?? 1;
+}
 function initCredentials(cwd, args) {
+    if (args[0] === "--gsm") {
+        const { root } = projectRoots(cwd);
+        const config = googlePointer(args.slice(1));
+        mkdirSync(join(root, ".morpheus"), { recursive: true });
+        writeFileSync(join(root, POINTER), JSON.stringify(config, null, 2) + "\n", { flag: "wx" });
+        console.log("Google Secret Manager pointer written. Run morpheus credentials setup to check access.");
+        return 0;
+    }
     const repository = args.shift();
     if (!repository)
         fail("Usage: morpheus credentials init <repository-url> [--path <relative-path>] [--command bin/<wrapper>]");

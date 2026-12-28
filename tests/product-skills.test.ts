@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { run } from "../src/cli/run.js";
 import { scaffold } from "../src/init/index.js";
 import {
+  agents,
+  brandReviewSkill,
   chiefProductOfficerPointerSkill,
   vpDesignPointerSkill,
   type Seed,
@@ -120,6 +122,20 @@ describe("product leadership hierarchy and guide", () => {
     expect(vpDesignSkillFiles()["SKILL.md"]).toContain(
       `../${CHIEF_PRODUCT_OFFICER_SKILL}/SKILL.md`,
     );
+  });
+
+  it("routes Apple icon work to an app-level check, separate from release authority", async () => {
+    for (const instructions of [agents(SEED), brandReviewSkill()]) {
+      expect(instructions).toContain("morpheus product guide vp-design");
+      expect(instructions).toContain("App Store Connect");
+    }
+    expect(productSkillDescription(VP_DESIGN_SKILL)).toContain("Apple app icon");
+    const guide = await cli("product", "guide", "vp-design");
+    expect(guide.code).toBe(0);
+    expect(guide.out).toContain("Apps list");
+    expect(guide.out).toContain("appStoreIcon");
+    expect(guide.out).toContain("each bundle ID and platform");
+    expect(guide.out).toContain("Never submit, promote or release");
   });
 
   it("prints each entrypoint and reference, and refuses unknown topics", async () => {

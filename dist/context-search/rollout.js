@@ -49,6 +49,20 @@ function rolloutConfig(value) {
     }
     return { id: raw.id, coreInputs };
 }
+function roadmapRepositories(value) {
+    if (value === undefined)
+        return;
+    const entries = Object.entries(object(value));
+    const repositories = {};
+    for (const [prefix, repo] of entries) {
+        if (!/^[A-Z]{2,4}$/.test(prefix) || typeof repo !== "string" ||
+            !/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repo)) {
+            throw new Error("context.search.roadmapRepositories must map roadmap prefixes to GitHub owner/repository names.");
+        }
+        repositories[prefix] = repo;
+    }
+    return repositories;
+}
 export function parseSearchConfig(value) {
     const raw = value === undefined ? {} : object(value);
     if (raw.mode !== undefined && raw.mode !== "tantivy" && raw.mode !== "ripgrep") {
@@ -62,6 +76,7 @@ export function parseSearchConfig(value) {
         include: strings(raw.include, "include"),
         exclude: strings(raw.exclude, "exclude"),
         rollout: rolloutConfig(raw.rollout),
+        roadmapRepositories: roadmapRepositories(raw.roadmapRepositories),
     };
 }
 export async function getSearchConfig(root) {

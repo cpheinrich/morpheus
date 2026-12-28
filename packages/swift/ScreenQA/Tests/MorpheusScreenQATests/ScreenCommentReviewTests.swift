@@ -66,3 +66,28 @@ struct ScreenCommentReviewTests {
         Attachment.record(try #require(image.pngData()), named: filename)
     }
 }
+
+extension ScreenCommentReviewTests {
+    @Test func setupHelpExplainsIndependentHostRequirements() {
+        let dictation = ScreenQASetupButton.Action.dictation.message
+        let photos = ScreenQASetupButton.Action.photos.message
+        #expect(dictation.contains("OpenAI API key"))
+        #expect(dictation.contains("server"))
+        #expect(photos.contains("sendWithPhotos"))
+        #expect(photos.contains("OpenAI API key"))
+    }
+
+    @Test func editableNotesReserveSpaceForActionsWithoutHostServices() throws {
+        func notes(editable: Bool) -> ScreenQAReviewNotes {
+            ScreenQAReviewNotes(
+                title: "Notes", prompt: "Add notes", accessibilityIdentifier: "notes", theme: .standard,
+                draft: .constant("Synthetic notes"), isEditable: editable, dictation: nil, isDictating: .constant(false))
+        }
+        let size = CGSize(width: 390, height: 844)
+        let enabled = UIHostingController(rootView: notes(editable: true))
+        let disabled = UIHostingController(rootView: notes(editable: false))
+        #expect(enabled.sizeThatFits(in: size).height >= disabled.sizeThatFits(in: size).height + 44)
+        let image = renderWindow(enabled, style: .light)
+        Attachment.record(try #require(image.pngData()), named: "ScreenQA-notes-setup.png")
+    }
+}

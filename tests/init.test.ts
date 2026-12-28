@@ -99,6 +99,7 @@ describe("morpheus init", () => {
     expect((workflow.jobs.pr as { permissions: unknown }).permissions).toEqual(grant);
     const ci = load(await read(".github/workflows/ci.yml")) as { jobs: Record<string, { permissions?: unknown }> };
     expect(ci.jobs.pr?.permissions).toEqual(grant);
+    expect(await read(".agent/context-core.md")).toContain("Follow links to corrections");
     const instructions = await read("AGENTS.md");
     expect(instructions).toContain("The authoring agent owns the entire review loop");
     expect(instructions).toContain("must spawn one fresh reviewer subagent/session");

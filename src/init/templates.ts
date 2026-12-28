@@ -926,6 +926,8 @@ Capture final-build screens/states; author and reviewer inspect pixels. Refresh 
 \`allowedUrlPrefixes\`, without fetching them or judging the pixels. A repository may disable
 the rule only with \`enabled: false\` and a substantive \`reason\` in the manifest.
 
+Check App Store Connect icons via \`morpheus product guide vp-design\`.
+
 **Before opening a PR**, run \`morpheus pm index\` and commit any one-time roadmap README migration
 or generated goal/request index changes. CI runs the same check.
 
@@ -942,7 +944,7 @@ it passes this time. Record the focused commands, and why that scope, in the PR 
 plan and worklog.
 
 - **iOS:** focused tests only, with the repository's build/test wrapper and explicit test
-  filters. Do not run the full iOS test suite locally unless Chris explicitly requests it. Keep
+  filters. Do not run the full iOS test suite locally unless the project owner explicitly requests it. Keep
   adding or updating tests and doing the relevant simulator/visual QA.
 
 ## Branch protection
@@ -1082,7 +1084,8 @@ database document shapes; generated client types and provider-specific adapters 
 export const contextCore = (): string => `# Session core
 
 Read the project instructions and applicable runbooks. Search for governing decisions, lessons and
-prior attempts once the task is known. Read the relevant inbox when handling replies.
+prior attempts once the task is known. Follow links to corrections and read the current rule
+for this project before acting. Read the relevant inbox when handling replies.
 
 Add project rules here only when every session needs them.
 `;
@@ -1566,6 +1569,9 @@ placements. In \`application.md\`, map every asset id to a public-web or product
 homepage or app screen must visibly use the full selected package — messaging, tokens, type,
 layout, and mapped imagery — not tokens and copy alone.
 
+For Apple app icon changes, verify the App Store Connect Apps list for each affected app.
+Follow the icon check in \`morpheus product guide vp-design\`.
+
 Treat \`brand-vibes.md\` as a working scratchpad, not a final source to cite. Final canonical
 brand records should state the decisions directly without linking to or naming that file. Keep
 heavy temporary concept media in \`research/assets/\`, which is local and Git-ignored except for
@@ -1904,10 +1910,15 @@ jobs:
  */
 export const commentQaSkill = (): string => `---
 name: comment-qa
-description: Find submitted iOS and live web QA feedback in Firestore, or run interactive comment QA for a local website or simulator. Use for QA comments, submitted snapshots, and starting, checking, or stopping a QA preview.
+description: Implement feedback from a pasted QA batch ID (DW-QA-A7B or QA-1ABC23EF-45DE), find submitted iOS and live web QA feedback in Firestore, or run interactive comment QA for a local website or simulator. Use for QA comments, submitted snapshots, and starting, checking, or stopping a QA preview.
 ---
 
 # Comment QA
+
+A QA batch ID pasted alone in a project session is a request to implement its clear
+feedback and merge through normal review and CI. Ask early about material decisions and
+hold only the affected changes. Honor explicit lookup-only requests and active preview
+ownership. Read the project’s QA intake instructions and run morpheus qa guide.
 
 For feedback that was already submitted, check Firestore first. Use the submitting website's
 Firebase project for live web feedback and the reporting build's Firebase project for in-app

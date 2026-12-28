@@ -55,3 +55,33 @@ it("clears an incompatible reply while another conversation is loading", async (
   const post = fetchMock.mock.calls.find(([, options]) => options.method === "POST");
   expect(JSON.parse(post![1].body).contextId).toBe("b".repeat(64));
 });
+
+it("separates the authenticated requester, decision maker and brief from legacy text", async () => {
+  const brief = {
+    source: "Staging QA · toolbar", reason: "The label clips", recommendation: "Wrap the label",
+    next: "Prepare a patch", fallback: "Leave the layout alone",
+  };
+  const row = {
+    sender: "beta", kind: "agent", id: "a".repeat(64), contextId: "a".repeat(64),
+    text: "Change the label?", sequence: 7, work: { category: "approval", to: "alpha", brief },
+  };
+  const page = {
+    owner: "alpha", owners: ["alpha","beta"], connected: [], entries: [], total: 3,
+    stationPolicy: { project: "Demo", guidance: [], examples: [], controls: "" },
+    requests: [row, { ...row, id: "b".repeat(64), text: "Old text", work: { category: "approval", to: "beta" } },
+      { ...row, id: "c".repeat(64), text: "Which size?", work: { category: "question", to: "Either", brief } }],
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce({ ok: true, json: async () => page })
+    .mockImplementation(() => new Promise(() => {})));
+  render(<AgentInbox />);
+  const card = (await screen.findByText("Change the label?")).closest("article")!;
+  expect(card.textContent).toContain("beta’s agent asks alpha");
+  expect(card.textContent).toContain("Approval · #7");
+  for (const value of Object.values(brief)) expect(card.textContent).toContain(value);
+  expect(card.textContent).toContain("If approved");
+  expect(card.textContent).toContain("If declined");
+  expect(screen.getByText("Old text").closest("article")!.textContent).toContain("Check the thread");
+  expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
+  expect(screen.getByText("Without an answer")).toBeDefined();
+  fireEvent.click(screen.getAllByText("View request thread")[0]!);
+});

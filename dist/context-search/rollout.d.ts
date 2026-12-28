@@ -17,6 +17,7 @@ export interface SearchConfig {
     include: string[];
     exclude: string[];
     rollout?: SearchRollout;
+    roadmapRepositories?: Record<string, string>;
 }
 export interface ContextArm {
     /** The experiment ID from the manifest. */

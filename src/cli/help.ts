@@ -1,6 +1,8 @@
 export const HELP = `Credentials companions:
   morpheus credentials init <repository-url> [--path <relative-path>] [--command bin/<wrapper>]
+  morpheus credentials init --gsm <project-id> <NAME[:file]> ...
   morpheus credentials setup [--create]
+  morpheus credentials set <NAME> [--create] < private-file  (Google Secret Manager)
   morpheus credentials status | sync | list | doctor
   morpheus credentials run -- <trusted-command> [args...]
 
@@ -19,6 +21,7 @@ Usage
   morpheus pm cleanup <ID> [--dry-run|--check] [--release-stale-sessions]
                                             prove a merge, then remove its idle task worktree
   morpheus pm worktrees [prune] [--dry-run]    inventory / prune only missing registrations
+  morpheus pm station                          show local Work Station enrollment and queue depth
   morpheus pm claims
   morpheus pm link-issue <RM-014> <123>
   morpheus pm block <MO-051> --needs "<what would unblock this>" [--owner <handle>]

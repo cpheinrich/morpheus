@@ -17,7 +17,7 @@
  * Theme. The column takes the site's own computed background, text colour and font, and switches
  * with it (light, dark, or a theme toggle), so it reads as part of whichever product it sits on.
  *
- * Pins. Right-click (or Comment mode + click) pins a comment on the element under the pointer; the
+ * Pins. Right-click pins a comment on the element under the pointer; the
  * anchor records a CSS path that resolved to exactly that element, the point within it, the page
  * point and viewport. Each click synchronously freezes compact allowlisted semantic HTML and UI
  * state. Send reuses that evidence. Markers only appear in their original route/view and on an

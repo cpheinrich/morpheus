@@ -60,25 +60,25 @@ export declare const WebQaEvidenceElement: z.ZodObject<{
         label: "label";
         dialog: "dialog";
         span: "span";
-        header: "header";
-        footer: "footer";
-        button: "button";
-        article: "article";
+        div: "div";
+        section: "section";
         form: "form";
+        button: "button";
+        h2: "h2";
+        p: "p";
+        article: "article";
         img: "img";
         table: "table";
-        div: "div";
-        p: "p";
-        ol: "ol";
-        li: "li";
-        h2: "h2";
         ul: "ul";
+        li: "li";
+        h1: "h1";
+        header: "header";
+        footer: "footer";
+        ol: "ol";
         aside: "aside";
         details: "details";
-        h1: "h1";
         h3: "h3";
         nav: "nav";
-        section: "section";
         td: "td";
     }>;
     role: z.ZodOptional<z.ZodEnum<{
@@ -88,10 +88,10 @@ export declare const WebQaEvidenceElement: z.ZodObject<{
         main: "main";
         dialog: "dialog";
         button: "button";
-        menu: "menu";
         checkbox: "checkbox";
         heading: "heading";
         listitem: "listitem";
+        menu: "menu";
         menuitem: "menuitem";
         navigation: "navigation";
         region: "region";
@@ -119,6 +119,12 @@ export declare const WebQaEvidenceElement: z.ZodObject<{
     scrollLeft: z.ZodOptional<z.ZodNumber>;
     scrollTop: z.ZodOptional<z.ZodNumber>;
 }, z.core.$strict>;
+export declare const WebQaPhoto: z.ZodObject<{
+    jpegBase64: z.ZodString;
+    width: z.ZodNumber;
+    height: z.ZodNumber;
+}, z.core.$strict>;
+export type WebQaPhoto = z.infer<typeof WebQaPhoto>;
 export declare const WebQaEvidenceStatus: z.ZodDiscriminatedUnion<[z.ZodObject<{
     kind: z.ZodLiteral<"captured">;
     jpegBase64: z.ZodString;
@@ -194,25 +200,25 @@ export declare const WebQaEvidence: z.ZodObject<{
             label: "label";
             dialog: "dialog";
             span: "span";
-            header: "header";
-            footer: "footer";
-            button: "button";
-            article: "article";
+            div: "div";
+            section: "section";
             form: "form";
+            button: "button";
+            h2: "h2";
+            p: "p";
+            article: "article";
             img: "img";
             table: "table";
-            div: "div";
-            p: "p";
-            ol: "ol";
-            li: "li";
-            h2: "h2";
             ul: "ul";
+            li: "li";
+            h1: "h1";
+            header: "header";
+            footer: "footer";
+            ol: "ol";
             aside: "aside";
             details: "details";
-            h1: "h1";
             h3: "h3";
             nav: "nav";
-            section: "section";
             td: "td";
         }>;
         role: z.ZodOptional<z.ZodEnum<{
@@ -222,10 +228,10 @@ export declare const WebQaEvidence: z.ZodObject<{
             main: "main";
             dialog: "dialog";
             button: "button";
-            menu: "menu";
             checkbox: "checkbox";
             heading: "heading";
             listitem: "listitem";
+            menu: "menu";
             menuitem: "menuitem";
             navigation: "navigation";
             region: "region";
@@ -288,6 +294,11 @@ export declare const WebQaComment: z.ZodObject<{
     scrollX: z.ZodOptional<z.ZodNumber>;
     scrollY: z.ZodOptional<z.ZodNumber>;
     anchor: z.ZodOptional<z.ZodString>;
+    photo: z.ZodOptional<z.ZodObject<{
+        jpegBase64: z.ZodString;
+        width: z.ZodNumber;
+        height: z.ZodNumber;
+    }, z.core.$strict>>;
     evidence: z.ZodOptional<z.ZodObject<{
         schemaVersion: z.ZodLiteral<1>;
         capturedAt: z.ZodISODateTime;
@@ -347,25 +358,25 @@ export declare const WebQaComment: z.ZodObject<{
                 label: "label";
                 dialog: "dialog";
                 span: "span";
-                header: "header";
-                footer: "footer";
-                button: "button";
-                article: "article";
+                div: "div";
+                section: "section";
                 form: "form";
+                button: "button";
+                h2: "h2";
+                p: "p";
+                article: "article";
                 img: "img";
                 table: "table";
-                div: "div";
-                p: "p";
-                ol: "ol";
-                li: "li";
-                h2: "h2";
                 ul: "ul";
+                li: "li";
+                h1: "h1";
+                header: "header";
+                footer: "footer";
+                ol: "ol";
                 aside: "aside";
                 details: "details";
-                h1: "h1";
                 h3: "h3";
                 nav: "nav";
-                section: "section";
                 td: "td";
             }>;
             role: z.ZodOptional<z.ZodEnum<{
@@ -375,10 +386,10 @@ export declare const WebQaComment: z.ZodObject<{
                 main: "main";
                 dialog: "dialog";
                 button: "button";
-                menu: "menu";
                 checkbox: "checkbox";
                 heading: "heading";
                 listitem: "listitem";
+                menu: "menu";
                 menuitem: "menuitem";
                 navigation: "navigation";
                 region: "region";
@@ -445,6 +456,11 @@ export declare const WebQaBatch: z.ZodObject<{
         scrollX: z.ZodOptional<z.ZodNumber>;
         scrollY: z.ZodOptional<z.ZodNumber>;
         anchor: z.ZodOptional<z.ZodString>;
+        photo: z.ZodOptional<z.ZodObject<{
+            jpegBase64: z.ZodString;
+            width: z.ZodNumber;
+            height: z.ZodNumber;
+        }, z.core.$strict>>;
         evidence: z.ZodOptional<z.ZodObject<{
             schemaVersion: z.ZodLiteral<1>;
             capturedAt: z.ZodISODateTime;
@@ -504,25 +520,25 @@ export declare const WebQaBatch: z.ZodObject<{
                     label: "label";
                     dialog: "dialog";
                     span: "span";
-                    header: "header";
-                    footer: "footer";
-                    button: "button";
-                    article: "article";
+                    div: "div";
+                    section: "section";
                     form: "form";
+                    button: "button";
+                    h2: "h2";
+                    p: "p";
+                    article: "article";
                     img: "img";
                     table: "table";
-                    div: "div";
-                    p: "p";
-                    ol: "ol";
-                    li: "li";
-                    h2: "h2";
                     ul: "ul";
+                    li: "li";
+                    h1: "h1";
+                    header: "header";
+                    footer: "footer";
+                    ol: "ol";
                     aside: "aside";
                     details: "details";
-                    h1: "h1";
                     h3: "h3";
                     nav: "nav";
-                    section: "section";
                     td: "td";
                 }>;
                 role: z.ZodOptional<z.ZodEnum<{
@@ -532,10 +548,10 @@ export declare const WebQaBatch: z.ZodObject<{
                     main: "main";
                     dialog: "dialog";
                     button: "button";
-                    menu: "menu";
                     checkbox: "checkbox";
                     heading: "heading";
                     listitem: "listitem";
+                    menu: "menu";
                     menuitem: "menuitem";
                     navigation: "navigation";
                     region: "region";
@@ -615,6 +631,11 @@ export declare function parseWebQaBatch(value: unknown): z.ZodSafeParseResult<{
         scrollX?: number | undefined;
         scrollY?: number | undefined;
         anchor?: string | undefined;
+        photo?: {
+            jpegBase64: string;
+            width: number;
+            height: number;
+        } | undefined;
         evidence?: {
             schemaVersion: 1;
             capturedAt: string;
@@ -640,11 +661,11 @@ export declare function parseWebQaBatch(value: unknown): z.ZodSafeParseResult<{
             };
             dpr?: number | undefined;
             elements?: {
-                tag: "main" | "a" | "summary" | "other" | "body" | "label" | "dialog" | "span" | "header" | "footer" | "button" | "article" | "form" | "img" | "table" | "div" | "p" | "ol" | "li" | "h2" | "ul" | "aside" | "details" | "h1" | "h3" | "nav" | "section" | "td";
+                tag: "main" | "a" | "summary" | "other" | "body" | "label" | "dialog" | "span" | "div" | "section" | "form" | "button" | "h2" | "p" | "article" | "img" | "table" | "ul" | "li" | "h1" | "header" | "footer" | "ol" | "aside" | "details" | "h3" | "nav" | "td";
                 position: "fixed" | "static" | "relative" | "absolute" | "sticky";
                 width: number;
                 height: number;
-                role?: "link" | "status" | "list" | "main" | "dialog" | "button" | "menu" | "checkbox" | "heading" | "listitem" | "menuitem" | "navigation" | "region" | "switch" | "tab" | "tablist" | "tabpanel" | undefined;
+                role?: "link" | "status" | "list" | "main" | "dialog" | "button" | "checkbox" | "heading" | "listitem" | "menu" | "menuitem" | "navigation" | "region" | "switch" | "tab" | "tablist" | "tabpanel" | undefined;
                 expanded?: boolean | undefined;
                 pressed?: "true" | "false" | "mixed" | undefined;
                 selected?: boolean | undefined;

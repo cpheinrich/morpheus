@@ -25,6 +25,11 @@ declare const WebQaDraft: z.ZodObject<{
     scrollX: z.ZodOptional<z.ZodNumber>;
     scrollY: z.ZodOptional<z.ZodNumber>;
     anchor: z.ZodOptional<z.ZodString>;
+    photo: z.ZodOptional<z.ZodObject<{
+        jpegBase64: z.ZodString;
+        width: z.ZodNumber;
+        height: z.ZodNumber;
+    }, z.core.$strict>>;
     evidence: z.ZodOptional<z.ZodObject<{
         schemaVersion: z.ZodLiteral<1>;
         capturedAt: z.ZodISODateTime;
@@ -84,25 +89,25 @@ declare const WebQaDraft: z.ZodObject<{
                 label: "label";
                 dialog: "dialog";
                 span: "span";
-                header: "header";
-                footer: "footer";
-                button: "button";
-                article: "article";
+                div: "div";
+                section: "section";
                 form: "form";
+                button: "button";
+                h2: "h2";
+                p: "p";
+                article: "article";
                 img: "img";
                 table: "table";
-                div: "div";
-                p: "p";
-                ol: "ol";
-                li: "li";
-                h2: "h2";
                 ul: "ul";
+                li: "li";
+                h1: "h1";
+                header: "header";
+                footer: "footer";
+                ol: "ol";
                 aside: "aside";
                 details: "details";
-                h1: "h1";
                 h3: "h3";
                 nav: "nav";
-                section: "section";
                 td: "td";
             }>;
             role: z.ZodOptional<z.ZodEnum<{
@@ -112,10 +117,10 @@ declare const WebQaDraft: z.ZodObject<{
                 main: "main";
                 dialog: "dialog";
                 button: "button";
-                menu: "menu";
                 checkbox: "checkbox";
                 heading: "heading";
                 listitem: "listitem";
+                menu: "menu";
                 menuitem: "menuitem";
                 navigation: "navigation";
                 region: "region";
@@ -186,6 +191,11 @@ declare const WebQaSession: z.ZodObject<{
         scrollX: z.ZodOptional<z.ZodNumber>;
         scrollY: z.ZodOptional<z.ZodNumber>;
         anchor: z.ZodOptional<z.ZodString>;
+        photo: z.ZodOptional<z.ZodObject<{
+            jpegBase64: z.ZodString;
+            width: z.ZodNumber;
+            height: z.ZodNumber;
+        }, z.core.$strict>>;
         evidence: z.ZodOptional<z.ZodObject<{
             schemaVersion: z.ZodLiteral<1>;
             capturedAt: z.ZodISODateTime;
@@ -245,25 +255,25 @@ declare const WebQaSession: z.ZodObject<{
                     label: "label";
                     dialog: "dialog";
                     span: "span";
-                    header: "header";
-                    footer: "footer";
-                    button: "button";
-                    article: "article";
+                    div: "div";
+                    section: "section";
                     form: "form";
+                    button: "button";
+                    h2: "h2";
+                    p: "p";
+                    article: "article";
                     img: "img";
                     table: "table";
-                    div: "div";
-                    p: "p";
-                    ol: "ol";
-                    li: "li";
-                    h2: "h2";
                     ul: "ul";
+                    li: "li";
+                    h1: "h1";
+                    header: "header";
+                    footer: "footer";
+                    ol: "ol";
                     aside: "aside";
                     details: "details";
-                    h1: "h1";
                     h3: "h3";
                     nav: "nav";
-                    section: "section";
                     td: "td";
                 }>;
                 role: z.ZodOptional<z.ZodEnum<{
@@ -273,10 +283,10 @@ declare const WebQaSession: z.ZodObject<{
                     main: "main";
                     dialog: "dialog";
                     button: "button";
-                    menu: "menu";
                     checkbox: "checkbox";
                     heading: "heading";
                     listitem: "listitem";
+                    menu: "menu";
                     menuitem: "menuitem";
                     navigation: "navigation";
                     region: "region";
@@ -350,6 +360,11 @@ declare const WebQaSession: z.ZodObject<{
                 scrollX: z.ZodOptional<z.ZodNumber>;
                 scrollY: z.ZodOptional<z.ZodNumber>;
                 anchor: z.ZodOptional<z.ZodString>;
+                photo: z.ZodOptional<z.ZodObject<{
+                    jpegBase64: z.ZodString;
+                    width: z.ZodNumber;
+                    height: z.ZodNumber;
+                }, z.core.$strict>>;
                 evidence: z.ZodOptional<z.ZodObject<{
                     schemaVersion: z.ZodLiteral<1>;
                     capturedAt: z.ZodISODateTime;
@@ -409,25 +424,25 @@ declare const WebQaSession: z.ZodObject<{
                             label: "label";
                             dialog: "dialog";
                             span: "span";
-                            header: "header";
-                            footer: "footer";
-                            button: "button";
-                            article: "article";
+                            div: "div";
+                            section: "section";
                             form: "form";
+                            button: "button";
+                            h2: "h2";
+                            p: "p";
+                            article: "article";
                             img: "img";
                             table: "table";
-                            div: "div";
-                            p: "p";
-                            ol: "ol";
-                            li: "li";
-                            h2: "h2";
                             ul: "ul";
+                            li: "li";
+                            h1: "h1";
+                            header: "header";
+                            footer: "footer";
+                            ol: "ol";
                             aside: "aside";
                             details: "details";
-                            h1: "h1";
                             h3: "h3";
                             nav: "nav";
-                            section: "section";
                             td: "td";
                         }>;
                         role: z.ZodOptional<z.ZodEnum<{
@@ -437,10 +452,10 @@ declare const WebQaSession: z.ZodObject<{
                             main: "main";
                             dialog: "dialog";
                             button: "button";
-                            menu: "menu";
                             checkbox: "checkbox";
                             heading: "heading";
                             listitem: "listitem";
+                            menu: "menu";
                             menuitem: "menuitem";
                             navigation: "navigation";
                             region: "region";
@@ -507,6 +522,11 @@ declare const WebQaSession: z.ZodObject<{
             scrollX: z.ZodOptional<z.ZodNumber>;
             scrollY: z.ZodOptional<z.ZodNumber>;
             anchor: z.ZodOptional<z.ZodString>;
+            photo: z.ZodOptional<z.ZodObject<{
+                jpegBase64: z.ZodString;
+                width: z.ZodNumber;
+                height: z.ZodNumber;
+            }, z.core.$strict>>;
             evidence: z.ZodOptional<z.ZodObject<{
                 schemaVersion: z.ZodLiteral<1>;
                 capturedAt: z.ZodISODateTime;
@@ -566,25 +586,25 @@ declare const WebQaSession: z.ZodObject<{
                         label: "label";
                         dialog: "dialog";
                         span: "span";
-                        header: "header";
-                        footer: "footer";
-                        button: "button";
-                        article: "article";
+                        div: "div";
+                        section: "section";
                         form: "form";
+                        button: "button";
+                        h2: "h2";
+                        p: "p";
+                        article: "article";
                         img: "img";
                         table: "table";
-                        div: "div";
-                        p: "p";
-                        ol: "ol";
-                        li: "li";
-                        h2: "h2";
                         ul: "ul";
+                        li: "li";
+                        h1: "h1";
+                        header: "header";
+                        footer: "footer";
+                        ol: "ol";
                         aside: "aside";
                         details: "details";
-                        h1: "h1";
                         h3: "h3";
                         nav: "nav";
-                        section: "section";
                         td: "td";
                     }>;
                     role: z.ZodOptional<z.ZodEnum<{
@@ -594,10 +614,10 @@ declare const WebQaSession: z.ZodObject<{
                         main: "main";
                         dialog: "dialog";
                         button: "button";
-                        menu: "menu";
                         checkbox: "checkbox";
                         heading: "heading";
                         listitem: "listitem";
+                        menu: "menu";
                         menuitem: "menuitem";
                         navigation: "navigation";
                         region: "region";

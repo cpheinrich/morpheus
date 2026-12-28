@@ -45,6 +45,8 @@ export interface RenderOptions {
     source: string;
     /** CSS selector the properties are declared on. */
     selector?: string;
+    /** CSS only. Pair color.* with theme.dark.color.* using the inherited color-scheme. */
+    adaptiveColors?: boolean;
 }
 export declare function renderCss(tokens: Token[], opts: RenderOptions): string;
 /**

@@ -465,12 +465,14 @@ security import "$APPLE_WWDR_G3_CERTIFICATE_PATH" \
   -T /usr/bin/codesign \
   -T /usr/bin/security >/dev/null
 
-# OpenSSL 3's default PBES2 PKCS#12 envelope is what the GitHub secret holds.
+# Accept both modern PBES2 and older Keychain exports. Load the legacy
+# provider only for PKCS#12 conversion, preserving password and MAC checks.
 # Apple's Keychain importer requires the legacy-compatible envelope, so re-wrap
 # it only inside this ephemeral, mode-0600 directory. The temporary unencrypted
 # PEM never leaves the runner and is removed as soon as Keychain has the
 # identity.
 "$OPENSSL_BINARY" pkcs12 \
+  -legacy \
   -in "$SIGNING_CERTIFICATE_PATH" \
   -passin env:IOS_DISTRIBUTION_P12_PASSWORD \
   -nodes \

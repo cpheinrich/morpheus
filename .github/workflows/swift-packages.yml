@@ -23,8 +23,8 @@ permissions:
   contents: read
 
 jobs:
-  screen-qa:
-    name: MorpheusScreenQA
+  swift-packages:
+    name: Morpheus-Package
     # Public candidates are tested from a trusted private caller. The Mac pool
     # does not enroll this repository until it is private.
     if: ${{ github.event.repository.private && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -35,7 +35,7 @@ jobs:
       artifact-stage-ref: ${{ github.sha }}
       swift-package: true
       working-directory: "."
-      scheme: MorpheusScreenQA
+      scheme: Morpheus-Package
       runner: xcode-27.2
       xcode-version: "27.2"
       destination: "OS=26.5,name=iPhone 17 Pro Max"

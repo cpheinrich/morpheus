@@ -48,6 +48,32 @@ sign-in; the client refreshes its ID token before the session cookie is created.
 including users who will not sign in again. A removed account's stale claim is also cleared
 on its next sign-in.
 
+### Updating a Git-pinned kit on an npm site
+
+A restored `node_modules` can leave an npm site running an older
+`morpheus-kit` after the Git revision changes. We saw `npm install` report
+“up to date” while a new export was missing. A clean CI build passed and
+a cached Vercel preview failed on the same commit.
+
+For a standalone npm site with a committed `package-lock.json`, update the
+manifest and lock together. Use `npm ci` in CI and as the Vercel install
+command. For a site using the default installer, add
+`"installCommand": "npm ci"` to the app's `vercel.json`. Preserve existing
+configuration and required setup steps. Leave pnpm workspaces on pnpm.
+
+To reproduce, install the old lock in a disposable checkout. Bring the new
+manifest and lock into that same directory, run the old install command
+and check the export the caller uses. Repeat with the new lock and
+`npm ci`. For the library reader, run this from the app directory.
+
+```sh
+node --input-type=module -e "import { prepareBookReaderHtml } from 'morpheus-kit/research-library/client'; console.log(typeof prepareBookReaderHtml)"
+```
+
+Expect `function`. Verify the preview for the new commit restored a cache,
+ran the intended installer and built the importing page. Clearing a cache
+once can hide the problem on the next upgrade.
+
 ### JavaScript and TypeScript lint
 
 New web apps include a pinned app-local Oxlint and a `lint` script that shared web CI runs.

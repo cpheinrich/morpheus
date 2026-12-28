@@ -4,9 +4,54 @@ Projects may keep low-risk, rotatable local credentials in a separate **private*
 repository. Sensitive secrets belong in Google Secret Manager. The companion is plaintext
 including its Git history; it is not a vault or an agent sandbox. A trusted child can print values.
 
-## Project contract
+## Google Secret Manager for local commands
 
-`.morpheus/credentials.json` is the only authoritative pointer:
+Use one Google Cloud project per group of trusted operators. Several repositories can name
+the same project and secret. Repository access grants no cloud permissions. An operator with
+project-wide Secret Manager Secret Accessor can read **every** secret there, even from another
+checkout. Use a separate project when the readers differ. Keep public principals and unrelated
+service accounts out of that group. Review inherited roles before enrollment.
+
+An owner enables the Secret Manager API once on a billing-enabled project and grants the
+trusted group Secret Manager Secret Accessor at the project level. Creation and rotation
+require separate write permissions. On each workstation install the Google Cloud CLI, use
+`gcloud auth login` if needed, and check the active account. No per-secret service account
+keys are required. These commands use gcloud's current identity and always pass the project ID.
+
+In a new trusted checkout, run `morpheus credentials init --gsm example-shared API_TOKEN SIGNING_KEY:file`.
+It writes only local metadata and refuses to overwrite an existing pointer. To switch an
+existing project, review and replace its pointer deliberately. Keep the old store available
+for rollback. Use the following shape in `.morpheus/credentials.json`.
+
+```json
+{
+  "provider": "google-secret-manager",
+  "project": "example-shared",
+  "credentials": ["API_TOKEN", { "file": "SIGNING_KEY" }]
+}
+```
+
+- `status` and `list` are offline and report the configured project or declared names.
+- `setup`, `doctor` and `sync` verify access to the latest version of every declaration.
+  They never log in, create resources or keep a cache. Confirm the project with `status`
+  before any write. Use only trusted checkouts, tools and commands.
+- To provision an absent secret, use `morpheus credentials set SIGNING_KEY --create < /private/path/key`.
+  For rotation, omit `--create` to add a version. Input is exactly 1–65536 bytes from a pipe
+  or redirected file, including trailing newlines. Never pass values as arguments. After a
+  write error check the cloud version history before retrying. A response can fail after a write.
+- `morpheus credentials run -- make release` loads only the declared cloud secrets. The child
+  inherits the calling environment. Text bindings require UTF-8 without NUL. File bindings
+  supply a path to a temporary 0600 file removed when the child returns or startup fails.
+  A hard kill may leave files in the system temporary directory. Children can print or
+  persist secrets, so avoid untrusted scripts and tracing. File delivery alone does not
+  install a certificate. The signing command owns temporary keychain import and cleanup.
+- Keep CI and existing Git companion projects unchanged unless separately migrated. This
+  local CLI provider does not enroll Factory workers. To roll back, restore the previous
+  pointer and verify it with `doctor`. Rotate any previously committed sensitive values.
+
+## Git companion project contract
+
+`.morpheus/credentials.json` is the only authoritative pointer for a checkout. Git companions use this shape.
 
 ```json
 {
@@ -113,3 +158,76 @@ Share this prompt after pulling the migration PR:
 > uncommitted edits. Verify list shows names with values hidden, and verify the configured path is
 > ignored and untracked. Do not open secret files, display values, or make provider API requests.
 > Report the local path and any remaining migration issue.
+
+## Single-owner HQ catalogs
+
+A trusted owner can manage a small portfolio from one HQ. Use a separate manager for
+each trust group. Never put broader Google readers in the same project. Configure a
+consumer with this pointer at .morpheus/credentials.json, or privately in the common
+Git directory as morpheus-hq-secrets.json (takes precedence for every linked checkout):
+
+```json
+{"provider":"hq-secrets","project":"example-shared","manager":"personal","consumer":"website"}
+```
+
+Provision an empty Secret Manager secret named mhs_personal_catalog for this example.
+Only the owner's Google identity needs payload access. The host supplies trusted project
+slugs and a verified, revocation-checked owner session to morpheus-kit/secrets/server.
+Use a fixed origin and a maximum request lifetime of 60 seconds. Grant the server create
+on the project and restrict metadata get/update, addVersion and version get/list/disable/
+enable to the manager prefix. Never grant it version access or IAM administration.
+Mount Secrets from morpheus-kit/secrets/react with its styles on a private page without
+recording, analytics or QA capture. Use Google Cloud audit logs for provider operations.
+
+Only use trusted projects. Project selection filters injection, not Google access.
+The CLI uses gcloud's active identity. Run credentials list, doctor and run as usual.
+The wrapper inherits unrelated environment variables. Never nest it in other credential
+wrappers. Old bindings stay reserved during recovery. Restoring a deleted entry also
+restores its project assignments. Removing access cannot recall previously supplied bytes.
+
+A catalog holds under 16 KiB of metadata. Each field is a separate pinned version of
+one secret per group. Never read latest directly. Names and types remain stable. A
+stale or failed edit requires reload. Retry incomplete operations after the 90 second
+write lease. Failed staging can leave unreferenced versions until a later rotation
+or deletion. Disabling versions doesn't revoke third-party keys or end storage charges.
+Deletion schedules expiry in seven days. The metadata is pruned on the next change.
+
+### Team manager (separate enrollment)
+
+Use a team project with no unrelated inherited payload readers. The catalog and
+group secrets must use a fresh prefix. Scope a production-only service identity
+to the existing writer permissions and getIamPolicy/setIamPolicy on these
+resources. This writer is highly trusted because policy management can grant
+access. Do not use a preview deployment identity. Give approved operators viewer
+access to the catalog alone and accessor on authorized group secrets only.
+Only the operator's signed-in account can read payloads through the CLI.
+
+The host supplies team.actor from a revocation-checked Google session and
+team.admins from the reviewed roster. Bind the editor endpoint to the session.
+Keep all group changes in this manager. Every entry is shared with the entire primary team. Show each approved Google login in the editor. Match primary membership to repository writers. A general app role or beta invitation alone never grants access. Project scope never grants IAM access. Catalog metadata is visible
+to the trusted roster through Google, even though HQ and CLI filter entries.
+
+Add account (the operator's approved Google login) to the private managed pointer.
+The CLI passes it explicitly to gcloud. Before enabling writes, and whenever
+the roster changes, take the editor offline and call reconcileRoster with the
+current approved list. Reconcile outstanding operations first. Verify Google
+permissions and member removal before reopening. Keep a recovery operator
+outside the application. Legacy restricted entries require explicit recovery. The team writer never expands them automatically.
+
+### Shared enrollment and temporary GitHub recovery
+
+For an enrolled team checkout, commit .morpheus/hq-secrets.json containing
+`{"provider":"hq-secrets","project":"example-project","manager":"team","consumer":"app","account":"active"}`.
+The agent uses its operator's active Google login, pinned for the command.
+A private Git-common enrollment still takes precedence. Update the CLI first
+and confirm `morpheus credentials status` reports HQ secrets. Use doctor,
+then run through the usual trusted command. No value belongs in chat or logs.
+
+Keep the previous .morpheus/credentials.json and private companion during
+transition. When the manager is unavailable, an already authorized operator
+may use `morpheus credentials github-fallback status`, then
+`morpheus credentials github-fallback run -- <trusted-command>` for a known
+current legacy credential. Never use recovery to override a denial, project
+restriction, removal or rotation. Check with an admin if uncertain. No
+automatic failover or dual writes. The old copies can be stale. Never add
+new secrets there. Keep the repositories until a separate retirement decision.

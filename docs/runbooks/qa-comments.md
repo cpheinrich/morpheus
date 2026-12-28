@@ -408,7 +408,7 @@ local dev server. The project declares it in `morpheus.json`:
 - **Hostname.** The overlay URL uses the dev server's hostname (usually `localhost`) so cookies set for
   the dev server — a signed-in session — apply. Cookies ignore ports. The batch endpoint accepts JSON
   from the overlay's own origin, as `localhost` or `127.0.0.1`.
-- **Pins and scope.** Right-click any element (Shift+right-click keeps the browser menu), or turn on Comment and click. The editor's **Applies to** control selects Element, Current view or Whole page. Scope changes classification without recapturing the original target, state or timestamp. A marker requires its original route (including query/hash) and stable view identity. Dialog headings and explicit view-root entity IDs distinguish different artists in the same dialog selector; arbitrary descendant list-card IDs do not define a page identity; target and nearby ancestor fingerprints reject recycled selectors. Detached, occluded, offscreen or wrong-view markers hide while their comments remain accessible in the sidebar. Nested scroll and resize update visible markers. Custom panels can identify their root with `data-qa-view`; native dialogs, `role=dialog` and `aria-modal=true` are recognized automatically. Hidden/inert roots and `aria-modal=false` are excluded.
+- **Pins and scope.** Right-click any element or Control-click on Mac (Shift+right-click keeps the browser menu). The editor's **Applies to** control selects Element, Current view or Whole page. Scope changes classification without recapturing the original target, state or timestamp. A marker requires its original route (including query/hash) and stable view identity. Dialog headings and explicit view-root entity IDs distinguish different artists in the same dialog selector; arbitrary descendant list-card IDs do not define a page identity; target and nearby ancestor fingerprints reject recycled selectors. Detached, occluded, offscreen or wrong-view markers hide while their comments remain accessible in the sidebar. Nested scroll and resize update visible markers. Custom panels can identify their root with `data-qa-view`; native dialogs, `role=dialog` and `aria-modal=true` are recognized automatically. Hidden/inert roots and `aria-modal=false` are excluded.
 - **Saving and sending.** Enter saves a web pin locally, then clears its text, scope, placement preview and selection from the composer. The saved comment stays in the list and can be reopened; **Send batch** queues it for the agent. A failed local save keeps the editable comment and its storage warning. Send freezes the submitted text/scope before asynchronous image encoding. Acknowledgment removes only unchanged submitted versions; newer edits and a newly selected draft remain editable. Failed Sends retain the comments, and a late image completion cannot replace the newer save/send status. Draft storage failures and legacy cleanup retries retain the latest action confirmation alongside any storage warning; leaving the affected route clears the warning without clearing the confirmation.
 - **Placement HTML is primary evidence.** Every new comment carries `webContext` version 1: original timestamp, sanitized route, target tag/allowlisted attributes/text/bounds, up to six ancestors, view/entity identity, up to sixteen observable UI state entries (including search and selected filters), up to eight scroll ancestors and viewport geometry. Target/view nodes include nine relevant computed style values. This is a compact semantic hierarchy, not a whole DOM dump or application store. Password/file/private fields, hidden content, unrestricted data attributes and arbitrary input values are excluded. Query keys naming tokens, keys, secrets, passwords, authorization, codes, sessions or email are redacted consistently in routes, anchor URLs and preview metadata. `data-qa-private` excludes sensitive subtrees. Publicly visible content can still be sensitive: keep QA local.
 - **Pin diagnostics.** `webContext.diagnostics` version 1 records coarse browser family and OS, device pixel ratio and the target's effective CSS color scheme at placement. Unsupported values are unknown or null. Set `qa.web.build` to the identity of the app this preview actually serves, for example `{"commit":"0123456789abcdef0123456789abcdef01234567","deployment":"build_123"}`. A full lowercase Git hash, an opaque deployment ID, or both are accepted. Omit it for mutable or unverified builds. Start a new preview when the declared identity changes. Build identity is a preview operator declaration and does not prove what the server deployed.
@@ -428,10 +428,13 @@ local dev server. The project declares it in `morpheus.json`:
 
 A managed site can mount the comment panel from `morpheus-kit/qa/web` after its own
 server grants access. The site owns its header launcher, session and Firestore
-adapters. Mark a launcher with `data-qa-chrome` so it can close the panel in Pin
-mode. The mount returns a cleanup callback for route or identity changes. The
+adapters. Mark a launcher with `data-qa-chrome` to exclude it from pin placement. Right-click to add a comment. Left clicks and page keys keep working. The mount returns a cleanup callback for route or identity changes. The
 ordinary desktop preview and its local batch transport continue to use the
 loopback overlay.
+
+If startup throws, the panel retries once with scoped HTML, fixed colors and
+text buttons, preserving the same drafts and submission adapter. Mac Control-click
+also places a pin when the browser opens a context menu.
 
 Production uses a narrower capture contract. A pin records the pathname,
 viewport, scroll offset and normalized point, with an optional short
@@ -484,3 +487,11 @@ flowchart TB
   C -->|Owner selected Build and deploy| E[Enqueue one Factory task]
   E --> F[Trusted controller dispatches and checks the result]
 ```
+
+### Embedded comment tools
+
+Send copies the batch ID after a matching receipt. The confirmation clears after five seconds. If the browser denies access, select the ID in the status line to copy it manually.
+
+Import the mount with the signed-in launcher so an open tab needs no additional script fetch on click. Supply a same-origin dictationUrl. The POST route must verify origin, current QA permission and X-QA-Account before calling dictateWebQa from morpheus-kit/qa/web/dictation. Configure OPENAI_API_KEY or OPENAI_DEFAULT_API_KEY on the server. The mic checks configuration before requesting permission, records up to two minutes, and sends audio for transcription when stopped. Review the resulting text before Send.
+
+Right-click to choose a pin. The picture button attaches one selected photo per pin (four per batch). Add text to send it. A JPEG copy travels in comment.photo with dimensions, separately from any automatic evidence. Keep it private and account for its size when storing batches. Existing consumers must upgrade their batch parser before enabling the updated panel.
