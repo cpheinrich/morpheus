@@ -66,6 +66,9 @@ The reviewer ran the focused tests, a fresh compile against the committed output
 CLI with a fake `gcloud`, and ten mutations of its own, five of which survived the first
 version of the tests. Twelve mutations were run after the fixes and all fail a test.
 
+The reviewer numbered its findings F1 to F7 and I1. The record schema needs three characters,
+so they are F01 to F07 and I01 below. Its condition C1 is the condition on F01.
+
 ```morpheus-review
 {
   "version": 2,
@@ -96,7 +99,7 @@ version of the tests. Twelve mutations were run after the fixes and all fail a t
   ],
   "findings": [
     {
-      "id": "F1",
+      "id": "F01",
       "severity": "substantive",
       "paths": [
         "src/credentials/managed.ts",
@@ -127,7 +130,7 @@ version of the tests. Twelve mutations were run after the fixes and all fail a t
       "conditionMet": "72 tests pass across the three files. Rows added for 401, 499, 408 and 429; the 400 row now expects the not-an-outage line. pnpm typecheck passed; pnpm compile changed only the six named dist files; morpheus complexity check passed. Both named mutations failed a test (1 and 2 failures), as did ten more, including the reviewer's four survivors. Only condition paths changed."
     },
     {
-      "id": "F2",
+      "id": "F02",
       "severity": "minor",
       "paths": [
         "src/credentials/managed.ts"
@@ -137,7 +140,7 @@ version of the tests. Twelve mutations were run after the fixes and all fail a t
       "response": "Declared names join the clear list. A test sets an inherited value and asserts the child does not receive it."
     },
     {
-      "id": "F3",
+      "id": "F03",
       "severity": "minor",
       "paths": [
         "tests/hq-secrets.test.ts"
@@ -147,7 +150,7 @@ version of the tests. Twelve mutations were run after the fixes and all fail a t
       "response": "A test or row pins each. The reviewer's surviving mutants now fail."
     },
     {
-      "id": "F4",
+      "id": "F04",
       "severity": "minor",
       "paths": [
         "docs/runbooks/local-credentials.md",
@@ -159,7 +162,7 @@ version of the tests. Twelve mutations were run after the fixes and all fail a t
       "response": "The runbook now has a table of what each line means for recovery. Doctor lists fields with no declared name."
     },
     {
-      "id": "F5",
+      "id": "F05",
       "severity": "minor",
       "paths": [
         "src/credentials/managed.ts"
@@ -169,7 +172,7 @@ version of the tests. Twelve mutations were run after the fixes and all fail a t
       "response": "The token line says the login may have expired or Google could not be reached. The denial line adds that the pointer may name something that does not exist."
     },
     {
-      "id": "F6",
+      "id": "F06",
       "severity": "minor",
       "paths": [
         "src/credentials/managed.ts"
@@ -179,7 +182,7 @@ version of the tests. Twelve mutations were run after the fixes and all fail a t
       "response": "The export is dropped. The line now names the offending keys, never a value."
     },
     {
-      "id": "F7",
+      "id": "F07",
       "severity": "minor",
       "paths": [
         "docs/runbooks/local-credentials.md"
@@ -189,7 +192,7 @@ version of the tests. Twelve mutations were run after the fixes and all fail a t
       "response": "The section opens with it."
     },
     {
-      "id": "I1",
+      "id": "I01",
       "severity": "incidental",
       "paths": [
         "tests/hq-secrets.test.ts"
