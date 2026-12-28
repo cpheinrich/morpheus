@@ -1,5 +1,15 @@
 # Decisions
 
+## Artifact ABI readback waits for catalog visibility — 2026-12-14
+
+[MO-26-12-14-13.50.43](../hq/product/roadmap/MO-26-12-14-13.50.43-stabilize-artifact-readback.md)
+keeps the pinned official upload and download actions, with one read-only, fail-closed barrier
+between them for the exact run, attempt, and artifact name. The barrier observes GitHub's artifact
+catalog at five-second intervals for at most twelve attempts; it never retries either transport
+operation. Considered `p-retry` 9.0.0 (registry modified 2026-11-02, one dependency), but the
+bounded workflow-specific loop is smaller than adding a runtime package and keeps authentication,
+query scope, and the timeout visible in the workflow.
+
 ## Shared subscription timing — 2026-12-26
 
 MO-26-12-26-20.04.52. A device deciding access offline and a server reading a

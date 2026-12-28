@@ -166,6 +166,25 @@ jobs:
           archive: true
           compression-level: 0
           overwrite: false
+      - name: Wait for uploaded ABI fixture to become catalog-visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: artifact-abi-fixture-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          query=".artifacts[] | select(.name == \"${ARTIFACT_NAME}\" and .expired == false) | .id"
+          for attempt in $(seq 1 12); do
+            artifact_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" --jq "$query" | head -n 1)"
+            if [[ "$artifact_id" =~ ^[0-9]+$ ]]; then
+              echo "Artifact ${ARTIFACT_NAME} is catalog-visible as ${artifact_id} (attempt ${attempt}/12)."
+              exit 0
+            fi
+            if [[ "$attempt" == 12 ]]; then
+              echo "::error::Artifact ${ARTIFACT_NAME} was not catalog-visible after 12 attempts."
+              exit 1
+            fi
+            sleep 5
+          done
       - name: Download through normal archive-compatible downloader
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:

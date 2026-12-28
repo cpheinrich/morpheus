@@ -102,7 +102,10 @@ PR selection follows [CI scope](ci-scope.md); every main push runs the job.
 Each initiated fixture's envelope is at most 2 MiB and retention is one day. A pinned
 archive-compatible normal downloader (`d3f86a106a0bac45b974a628896c90dbdf5c8093`,
 whose action metadata declares Node 20)
-then extracts it; Python compares the complete file set and exact independently known
+extracts it only after the run's artifact catalog exposes the exact non-expired fixture name.
+The visibility barrier queries with the job's existing read-only Actions permission every five
+seconds and fails after twelve attempts; it does not retry upload or download. Python then compares
+the complete file set and exact independently known
 bytes. The fixture is never called a native test result. The downloaded action does not
 retain the raw ZIP central directory: CI byte readback is end-to-end compatibility
 proof; the independent offline pinned-emitter check supplies ZIP-format/CRC evidence.
