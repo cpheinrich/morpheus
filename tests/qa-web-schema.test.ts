@@ -179,7 +179,7 @@ describe("the public production package", () => {
   it("ships no addresses, project names or QA data in its sources", () => {
     for (const file of ["schema.ts", "drafts.ts", "mount.ts", "visuals.ts"]) {
       const source = readFileSync(new URL(`../src/qa/web/${file}`, import.meta.url), "utf8");
-      expect(source, file).not.toMatch(/https?:\/\//);
+      expect(source.replaceAll("http://www.w3.org/2000/svg", ""), file).not.toMatch(/https?:\/\//);
       expect(source, file).not.toMatch(/[\w.+-]+@[\w-]+\.[a-z]{2,}/i);
       expect(source, file).not.toMatch(/\b(evo|darwin|lakina|kairos)\b/i);
       expect(source, file).not.toMatch(/\beval\(|new Function|innerHTML|<iframe/);

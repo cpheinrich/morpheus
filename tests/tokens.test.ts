@@ -135,3 +135,18 @@ describe("rendering", () => {
     expect(renderTs(tokens, OPTS)).toContain('"color-ink": "#101010"');
   });
 });
+
+it("opts into scoped adaptive colors with a light fallback and matching paths only", () => {
+  const { tokens } = parseTokens({
+    color: { inkMuted: "#123", paper: "#fff" }, space: { sm: "4px" },
+    theme: { dark: { color: { "ink-muted": "#abc", extra: "#000" }, space: { sm: "8px" } } },
+  });
+  const options = { ...OPTS, selector: ".app" };
+  const base = renderCss(tokens, options);
+  expect(base).not.toContain("light-dark");
+  expect(base).toContain("--brand-color-ink-muted: #123;");
+  expect(renderCss(tokens, { ...options, adaptiveColors: true })).toBe(base +
+    "@supports (color: light-dark(black, white)) {\n  .app {\n" +
+    "    --brand-color-ink-muted: light-dark(#123, var(--brand-theme-dark-color-ink-muted));\n  }\n}\n");
+  expect(renderCss(tokens.slice(0, 2), { ...OPTS, adaptiveColors: true })).toBe(renderCss(tokens.slice(0, 2), OPTS));
+});

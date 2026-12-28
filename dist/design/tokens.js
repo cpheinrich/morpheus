@@ -93,7 +93,16 @@ export function renderCss(tokens, opts) {
     const body = tokens
         .map((t) => `  --${opts.prefix}-${t.name}: ${t.value};`)
         .join("\n");
-    return `${header(opts.source)}${selector} {\n${body}\n}\n`;
+    const base = `${header(opts.source)}${selector} {\n${body}\n}\n`;
+    if (!opts.adaptiveColors)
+        return base;
+    const dark = new Map(tokens.filter(t => t.path[0] === "theme" && t.path[1] === "dark" && t.path[2] === "color")
+        .map(t => [t.name.slice("theme-dark-".length), t.name]));
+    const pairs = tokens.filter(t => t.path[0] === "color" && dark.has(t.name))
+        .map(t => `    --${opts.prefix}-${t.name}: light-dark(${t.value}, var(--${opts.prefix}-${dark.get(t.name)}));`)
+        .join("\n");
+    // Unsupported browsers keep the original light values, including for var() consumers.
+    return pairs ? base + `@supports (color: light-dark(black, white)) {\n  ${selector} {\n${pairs}\n  }\n}\n` : base;
 }
 /**
  * A typed module, so a token that no longer exists fails at build rather than

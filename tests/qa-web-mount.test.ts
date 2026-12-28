@@ -32,6 +32,7 @@ const q = <T extends Element = HTMLElement>(sel: string) => root()!.querySelecto
 const button = (label: string) => Array.from(root()!.querySelectorAll("button")).find(b => b.textContent === label)!;
 const status = () => q(".status").textContent;
 const click = (el: Element, init: MouseEventInit = {}) => el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, clientX: 256, clientY: 192, ...init }));
+const pin = (el: Element, init: MouseEventInit = {}) => el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, button: 2, clientX: 256, clientY: 192, ...init }));
 const type = (text: string) => { const t = q<HTMLTextAreaElement>("textarea[aria-label=Comment]"); t.value = text; t.dispatchEvent(new Event("input")); };
 const key = (el: Element, k: string, init: KeyboardEventInit = {}) => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, composed: true, ...init }));
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -71,12 +72,12 @@ describe("mountWebQa", () => {
       return new Promise(resolve => { finish = resolve; });
     });
     mount({ captureEvidence: true });
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("Original account");
     unmount!();
     expect(aborted?.aborted).toBe(true);
     mount({ accountKey: "another" });
-    click(document.getElementById("link")!);
+    pin(document.getElementById("link")!);
     type("Current account");
     finish({ kind: "unavailable", reason: "render-failed" });
     await flush();
@@ -86,53 +87,51 @@ describe("mountWebQa", () => {
     expect(original.drafts[0]).toMatchObject({ text: "Original account", evidence: { status: { kind: "unavailable", reason: "interrupted" } } });
   });
 
-  it("opens in Pin mode and pins instead of letting the page handle the click", () => {
+  it("pins only on right-click and leaves normal page interactions alone", () => {
     mount();
-    expect(button("Pin").getAttribute("aria-pressed")).toBe("true");
+    expect(button("Pin")).toBeUndefined();
+    expect(button("Browse")).toBeUndefined();
+    expect(q(".hint").textContent).toContain("Right-click");
     const link = document.getElementById("link")!;
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 256, clientY: 192 });
-    link.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true);
-    expect(pageClicks).not.toHaveBeenCalled();
+    for (const name of ["pointerdown", "mousedown", "mouseup", "click", "auxclick"]) {
+      const observed = vi.fn();
+      link.addEventListener(name, observed);
+      expect(link.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true }))).toBe(true);
+      expect(observed).toHaveBeenCalledTimes(1);
+    }
+    expect(pageClicks).toHaveBeenCalledTimes(1);
+    expect(key(link, "Enter")).toBe(true);
+    expect(key(link, "Escape")).toBe(true);
+    expect(pin(link, { button: 0 })).toBe(true);
+    expect(pin(link, { shiftKey: true })).toBe(true);
+    expect(pin(link)).toBe(false);
     expect(status()).toBe("Pin 1 placed; type a comment.");
     expect(stored().drafts[0]).toMatchObject({ path: "/billing", scope: "element", x: 0.25, y: 0.25, viewportWidth: 1024, viewportHeight: 768 });
-  });
-
-  it("leaves the page alone in Browse mode and after unmount", () => {
-    mount();
-    click(button("Browse"));
-    pageClicks.mockClear(); // the panel's own clicks reach the page like any shadow host's
-    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
-    document.getElementById("link")!.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(false);
-    expect(pageClicks).toHaveBeenCalledTimes(1);
-    const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-    document.getElementById("card")!.dispatchEvent(menu);
-    expect(menu.defaultPrevented).toBe(false);
-
-    click(button("Pin"));
-    expect(document.documentElement.style.cursor).toBe("crosshair");
     unmount!(); unmount = null;
     expect(document.querySelector("morpheus-web-qa")).toBeNull();
-    expect(document.documentElement.style.cursor).toBe("");
-    const after = new MouseEvent("click", { bubbles: true, cancelable: true });
-    document.getElementById("link")!.dispatchEvent(after);
-    expect(after.defaultPrevented).toBe(false);
-    expect(pageClicks).toHaveBeenCalledTimes(3);
+    expect(pin(link)).toBe(true);
   });
 
-  it("Escape on the page returns to Browse; Shift+right-click keeps the browser menu", () => {
+  it("handles Mac Control-click only when a context menu fires", () => {
     mount();
-    const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, shiftKey: true });
-    document.getElementById("card")!.dispatchEvent(menu);
-    expect(menu.defaultPrevented).toBe(false);
-    key(document.body, "Escape");
-    expect(button("Browse").getAttribute("aria-pressed")).toBe("true");
+    const link = document.getElementById("link")!;
+    const ctrl = { button: 0, ctrlKey: true, bubbles: true, cancelable: true };
+    const clickLink = () => link.dispatchEvent(new MouseEvent("click", ctrl));
+    expect(pin(link, { ...ctrl, shiftKey: true })).toBe(true);
+    expect(clickLink()).toBe(true);
+    expect(pin(link, ctrl)).toBe(false);
+    expect(stored().drafts).toHaveLength(1);
+    expect(clickLink()).toBe(false);
+    expect(pageClicks).toHaveBeenCalledTimes(1);
+    expect(pin(link, ctrl)).toBe(false);
+    link.dispatchEvent(new MouseEvent("mousedown", ctrl));
+    expect(clickLink()).toBe(true);
+    expect(pageClicks).toHaveBeenCalledTimes(2);
   });
 
   it("sends exactly the contract: pathname, point, viewport and anchor, never page text or values", async () => {
     const { submit } = mount();
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("  Price is cut off  ");
     q<HTMLSelectElement>("select").value = "view";
     q("select").dispatchEvent(new Event("change"));
@@ -146,12 +145,12 @@ describe("mountWebQa", () => {
       comments: [{ text: "Price is cut off", path: "/billing", scope: "view", x: 0.25, y: 0.25, viewportWidth: 1024, viewportHeight: 768, scrollX: 0, scrollY: 0, anchor: "plan-card" }],
     });
     expect(JSON.stringify(batch)).not.toMatch(/Jane|SECRET_VALUE|Plan for|<|"id"/);
-    expect(status()).toBe("Saved 1 comment.");
+    expect(status()).toBe("Saved 1 comment. Copy batch ID manually: " + batch.batchId);
     expect(stored().drafts).toEqual([]);
     expect(stored().pending).toBeNull();
   });
 
-  it("passes launcher clicks in Pin mode so the host can close the panel", () => {
+  it("passes launcher clicks while mounted so the host can close the panel", () => {
     mount();
     const launcher = document.createElement("button");
     launcher.setAttribute("data-qa-chrome", "");
@@ -168,7 +167,7 @@ describe("mountWebQa", () => {
       throw new WebQaRejectedError("Batch is too long.");
     });
     mount({ submit });
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("Please move the navigation");
     click(button("Send"));
     await flush();
@@ -179,12 +178,38 @@ describe("mountWebQa", () => {
     expect(stored().drafts[0].text).toBe("Please move the navigation");
   });
 
+  it("withholds mismatched IDs and clears only the five-second copy confirmation", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    vi.useFakeTimers();
+    try {
+      let mismatch = true;
+      mount({ submit: async batch => ({ batchId: mismatch ? crypto.randomUUID() : batch.batchId, factory: "not-requested" }) });
+      pin(document.getElementById("card")!);
+      type("First");
+      click(button("Send"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(writeText).not.toHaveBeenCalled();
+      expect(status()).toMatch(/^Send not confirmed/);
+      mismatch = false;
+      click(button("Retry"));
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(status()).toContain("Batch ID copied to clipboard.");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(status()).toBe("Saved 1 comment.");
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("marks a rejected retry unconfirmed before sending, including across remount", async () => {
     const submit = vi.fn<(batch: WebQaBatch) => Promise<WebQaReceipt>>()
       .mockRejectedValueOnce(new WebQaRejectedError("Too long"))
       .mockImplementationOnce(() => new Promise(() => {}));
     mount({ submit });
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("Fix the tab order");
     click(button("Send"));
     await flush();
@@ -210,7 +235,7 @@ describe("mountWebQa", () => {
     } });
     try {
       const { submit } = mount();
-      click(document.getElementById("card")!);
+      pin(document.getElementById("card")!);
       type("Spacing issue");
       quota = true;
       click(button("Send"));
@@ -235,38 +260,38 @@ describe("mountWebQa", () => {
     const shadow = host.attachShadow({ mode: "open" });
     const input = shadow.appendChild(document.createElement("input"));
     input.type = "password";
-    click(input);
+    pin(input);
     expect(status()).toContain("This area is private");
     parent.removeAttribute("data-qa-private");
     input.focus();
-    key(input, "Enter");
+    pin(input);
     expect(status()).toContain("Pins cannot be placed on this field");
     expect(q("ol li").textContent).toBe("No comments yet.");
   });
 
-  it("refuses pointer and keyboard pins inside a private shadow slot", () => {
+  it("refuses pins and preserves keyboard use inside a private shadow slot", () => {
     mount();
     const host = document.body.appendChild(document.createElement("div"));
     const trigger = host.appendChild(document.createElement("button"));
     const shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = "<div data-qa-private><slot></slot></div>";
-    click(trigger);
+    pin(trigger);
     expect(status()).toContain("This area is private");
     trigger.focus();
-    expect(key(trigger, "Enter")).toBe(false);
+    expect(key(trigger, "Enter")).toBe(true);
     expect(status()).toContain("This area is private");
     expect(q("ol li").textContent).toBe("No comments yet.");
   });
 
   it("does not delete a draft on Escape repeat or carry deletion to another pin", () => {
     mount();
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("First");
     key(q("textarea[aria-label=Comment]"), "Escape");
     key(button("Send"), "Escape", { repeat: true });
     expect(stored().drafts).toHaveLength(1);
 
-    click(document.getElementById("link")!);
+    pin(document.getElementById("link")!);
     type("Second");
     key(q("textarea[aria-label=Comment]"), "Escape");
     expect(stored().drafts.map((item: WebQaBatch["comments"][number]) => item.text)).toEqual(["First", "Second"]);
@@ -276,9 +301,9 @@ describe("mountWebQa", () => {
 
   it("refuses pins on private areas and blocked fields", () => {
     mount();
-    click(document.getElementById("private")!);
+    pin(document.getElementById("private")!);
     expect(status()).toMatch(/private/);
-    click(document.getElementById("password")!);
+    pin(document.getElementById("password")!);
     expect(status()).toMatch(/cannot be placed on this field/);
     expect(root()!.querySelectorAll("ol li.none")).toHaveLength(1);
   });
@@ -290,7 +315,7 @@ describe("mountWebQa", () => {
       return { batchId: batch.batchId, factory: "not-requested" };
     });
     mount({ submit });
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("First");
     click(button("Send"));
     await flush();
@@ -300,21 +325,21 @@ describe("mountWebQa", () => {
     expect(q(".pending-box").textContent).toMatch(/1 comment not confirmed/);
 
     // A newer draft does not join the pending batch.
-    click(document.getElementById("link")!);
+    pin(document.getElementById("link")!);
     type("Second");
     fail = false;
     click(button("Retry"));
     await flush();
     expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0]);
     expect(submit.mock.calls[1]![0].comments.map(c => c.text)).toEqual(["First"]);
-    expect(status()).toBe("Saved 1 comment.");
+    expect(status()).toContain("Saved 1 comment.");
     expect(stored().drafts.map((d: { text: string }) => d.text)).toEqual(["Second"]);
   });
 
   it("survives a reload mid-request and retries the stored batch", async () => {
     const hang = vi.fn((_batch: WebQaBatch): Promise<WebQaReceipt> => new Promise(() => {}));
     mount({ submit: hang });
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("Before reload");
     const notes = q<HTMLTextAreaElement>("textarea[aria-label=Notes]");
     notes.value = "  Treat this as one change.  ";
@@ -346,7 +371,7 @@ describe("mountWebQa", () => {
     expect(flag!.closest("label")!.hidden).toBe(false);
     flag!.checked = true; flag!.dispatchEvent(new Event("change"));
 
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("Ship it");
     click(button("Send"));
     await flush();
@@ -356,7 +381,7 @@ describe("mountWebQa", () => {
     await flush();
     expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0]);
     expect(submit.mock.calls[0]![0]).toMatchObject({ buildAndDeploy: true, makeFeatureFlag: true });
-    expect(status()).toBe("Saved 1 comment; build and deploy queued.");
+    expect(status()).toContain("Saved 1 comment; build and deploy queued.");
     expect(build!.checked).toBe(false);
 
     build!.checked = false; build!.dispatchEvent(new Event("change"));
@@ -365,7 +390,7 @@ describe("mountWebQa", () => {
 
   it("keeps drafts per account across remounts", () => {
     mount();
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("Mine");
     unmount!(); unmount = null;
     mount({ accountKey: "user-2" });
@@ -377,13 +402,13 @@ describe("mountWebQa", () => {
 
   it("Enter saves and clears the composer, Esc Esc deletes, and ⌘Enter sends", async () => {
     const { submit } = mount();
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     type("Keep");
     key(q("textarea[aria-label=Comment]"), "Enter");
     expect(q<HTMLTextAreaElement>("textarea[aria-label=Comment]").disabled).toBe(true);
     expect(status()).toBe("Saved. Send when ready.");
 
-    click(document.getElementById("link")!);
+    pin(document.getElementById("link")!);
     type("Drop");
     key(q("textarea[aria-label=Comment]"), "Escape");
     expect(status()).toBe("Press Esc again to delete pin 2.");
@@ -396,26 +421,16 @@ describe("mountWebQa", () => {
     expect(submit.mock.calls[0]![0].comments.map(c => c.text)).toEqual(["Keep"]);
   });
 
-  it("pins the focused element from the keyboard and adds a page comment without a pointer", () => {
-    mount();
-    const link = document.getElementById("link")!;
-    link.focus();
-    key(link, "Enter");
-    expect(stored().drafts).toHaveLength(1);
-    click(button("Comment on this page"));
-    expect(stored().drafts[1]).toMatchObject({ scope: "page", x: 0.5, y: 0.5 });
-  });
-
   it("stops at 20 comments per batch", () => {
     mount();
-    for (let i = 0; i < 21; i++) click(document.getElementById("card")!);
+    for (let i = 0; i < 21; i++) pin(document.getElementById("card")!);
     expect(stored().drafts).toHaveLength(20);
     expect(status()).toBe("At most 20 comments per batch; send these first.");
   });
 
   it("draws markers only on their own path", async () => {
     mount();
-    click(document.getElementById("card")!);
+    pin(document.getElementById("card")!);
     expect(root()!.querySelectorAll(".pin")).toHaveLength(1);
     expect(q(".pin").style.left).toBe("256px");
     history.pushState(null, "", "/other");
@@ -431,4 +446,18 @@ describe("mountWebQa", () => {
     expect(document.querySelector("morpheus-web-qa")).toBeNull();
     unmount!();
   });
+});
+
+it("always shows both tools and explains missing dictation configuration without losing text", async () => {
+  mount();
+  const mic = q<HTMLButtonElement>('[aria-label="Dictate comment"]');
+  const photo = q<HTMLButtonElement>('[aria-label="Attach photo"]');
+  expect([mic.disabled, photo.disabled]).toEqual([true, true]);
+  pin(document.getElementById("card")!);
+  type("Keep this");
+  expect([mic.disabled, photo.disabled]).toEqual([false, false]);
+  mic.click();
+  await flush();
+  expect(q(".status").textContent).toContain("OpenAI API key");
+  expect(q<HTMLTextAreaElement>('[aria-label="Comment"]').value).toBe("Keep this");
 });

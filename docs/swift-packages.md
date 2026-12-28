@@ -7,6 +7,7 @@ product, and all products share this repository's SemVer release tags.
 
 | Product | Source | Tests |
 |---|---|---|
+| [`MorpheusSubscriptions`](#subscription-status) | `packages/swift/Subscriptions/Sources/MorpheusSubscriptions` | `packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests` |
 | `MorpheusScreenQA` | `packages/swift/ScreenQA/Sources/MorpheusScreenQA` | `packages/swift/ScreenQA/Tests/MorpheusScreenQATests` |
 
 ## Package boundary
@@ -52,16 +53,14 @@ product, and all products share this repository's SemVer release tags.
 
 ## Schemes and adding a product
 
-While `MorpheusScreenQA` is the only product, Xcode generates one automatic scheme named after the
-package, so the package is named `MorpheusScreenQA` and that scheme runs its tests. With a second
-product, Xcode generates one scheme per product, whose test actions are empty, plus
-`<package name>-Package`, which runs every test target. Whoever adds the second product renames
-the package, if wanted, and moves the CI caller's `scheme` to the `-Package` scheme in the same
-pull request. For example, with the manifest name `Morpheus`, use `Morpheus-Package`. Use the same
-scheme in the private validation caller while Morpheus is public. Update the
-existing manifest and workflow assertions in `tests/swift-packages.test.ts` and `tests/workflows.test.ts`
-to reflect the added target and the aggregate scheme. The package name is display-only for remote
-consumers, which identify the dependency by its URL (`morpheus`).
+Use the **Morpheus-Package** scheme to test all products, including in the private
+validation caller for revisions with this manifest. Older single-product revisions
+use `MorpheusScreenQA`. Individual product schemes are useful for build checks.
+The package name is display-only for remote consumers, which identify the
+dependency by its URL (`morpheus`). The existing Screen QA library name is unchanged.
+
+When adding another product, update `tests/swift-packages.test.ts` and
+`tests/workflows.test.ts` alongside the manifest and CI caller.
 
 Verify the scheme with `xcodebuild -list` from the repository root. On the first multi-product run,
 open the exported `Results/tests.json` and confirm that each product's suite actually executed.
@@ -98,14 +97,92 @@ To export the test attachments locally:
 
 ```sh
 qa_results="$(mktemp -d)"
-xcodebuild test -scheme MorpheusScreenQA \
+xcodebuild test -scheme Morpheus-Package \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' -resultBundlePath "$qa_results/Tests.xcresult"
 xcrun xcresulttool get test-results summary --path "$qa_results/Tests.xcresult"
 xcrun xcresulttool export attachments \
   --path "$qa_results/Tests.xcresult" --output-path "$qa_results/attachments"
 ```
 
+## Subscription status
+
+`MorpheusSubscriptions` and `morpheus-kit/subscriptions` share [timing cases](../packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests/cases.json).
+They decide whether **one** verified period is active at an explicit instant.
+The Swift product uses Foundation. The TypeScript timing functions use Unix milliseconds.
+Neither reads the clock, fetches account data or performs writes.
+
+| Input | Swift | TypeScript |
+|---|---|---|
+| Verified transaction and matching renewal, without a provider override | `SubscriptionStatus.transaction` | `subscriptionStatus` |
+| Validated stored status and dates at read time | `status.effective` | `effectiveSubscriptionStatus` |
+| Does that status grant access? | `status.grantsAccess` | `grantsSubscriptionAccess` |
+
+For example, at the exact paid expiration time, retry with a future grace
+deadline grants access until that deadline. The following calls both return
+`grace_period` on the wire.
+
+```swift
+import Foundation
+import MorpheusSubscriptions
+
+let now = Date(timeIntervalSince1970: 1_800_000_000)
+let status = SubscriptionStatus.transaction(
+    expiresAt: now, revoked: false, inBillingRetry: true,
+    graceExpiresAt: now.addingTimeInterval(60), now: now)
+```
+
+```ts
+import { subscriptionStatus } from "morpheus-kit/subscriptions";
+
+const now = 1_800_000_000_000;
+const status = subscriptionStatus({
+  expiresAtMs: now, revoked: false, inBillingRetry: true, graceExpiresAtMs: now + 60_000,
+}, now);
+```
+
+A revocation wins over all dates. A transaction still in retry after grace
+ends reports `billing_retry`. A stored grant that runs out of time reports
+`expired`. A future date alone cannot reopen a denied record. Only `active`
+and `grace_period` grant access.
+
+Keep signature verification, bundle and environment checks, account binding,
+catalog and subscription grouping, explicit provider status overrides and storage
+validation in the host. Use the clock rules only after those checks. A client
+displaying a paid state does not authorize a server action. Update the Swift
+pin only after a release contains this product. Compare old and new results
+before switching callers. To roll back, restore the previous host mapping
+and dependency lock. There is no data migration.
+
+### Server ledger ordering
+
+Use `selectSubscriptionPeriod(existing, incoming, signedAt)` from
+`morpheus-kit/subscriptions` on the server after validation. Supply the
+current `{ period, lastSignedAt }` or `null` and an incoming period for the
+same subscription, owner and environment. Each period has a transaction ID
+(`transactionId`) and optional `purchasedAt`, `expiresAt` and `revokedAt`.
+Omit missing fields. Use UTC `Date.toISOString()` strings for these dates and
+both signing times. Compare signing times from the provider, never arrival times.
+
+- `stale` means an older signature. Ignore that statement even if it names
+  a different transaction. Equal times are eligible for processing.
+- A matching ID updates the current period. Omission of `revokedAt` clears
+  a previous refund, while omitted purchase and expiry dates are retained.
+- For different IDs the later purchase wins, even when a short trial
+  replaces a longer plan. For missing or tied starts, compare expiry,
+  falling back on each side to purchase time and then the Unix epoch.
+  A tie keeps the current period.
+- `historical` retains the current period. The host can still process a
+  current provider status attached to a refund of an earlier period.
+
+The result selects one period. Verify signatures and ownership first,
+handle replay by event ID, recheck concurrent updates and apply the host’s
+storage rules before writing. The selector neither grants access nor writes data.
+
 ## Consuming and changing a package
+
+For a first iPhone target, run the [offline SwiftUI example](../examples/ios/).
+It uses a published release, tests who sees the Screen QA launcher in Debug and
+Release, and builds an unsigned archive. The sample needs no service account.
 
 Declare `https://github.com/cpheinrich/morpheus` in the app's `Package.swift` or Xcode package
 reference with a release version requirement. Link the selected library product to the app target,
@@ -129,6 +206,9 @@ Home gesture. An ineligible host uses the default system preference.
 
 Both QA states float above app presentations and move above a docked keyboard. A wrapped
 toolbar or a window without enough bottom inset floats higher to leave room for app navigation.
+Hosts without a bottom navigation row can set `alignsControlsToBottom: true` on
+`ScreenQAConfiguration` to keep both states at the bottom even with a short inset or a
+wrapped toolbar. A docked keyboard still takes precedence.
 The overlay passes touches through outside the QA controls, except during pin placement or
 while a QA sheet or prompt is open. A subtle tint marks when the next tap will place a pin.
 
@@ -183,7 +263,7 @@ The context has the same `text`, `isBusy` and `endEditing` values as Dictation, 
 |---|---|
 | `scope` | `ownerID` (configured account ID), `draftID` (the comment ID), `fieldID` (`"comment"`) and `draftRevision` identify the editor draft. A new edit of the same saved comment has a new revision. `batchID` is informational because sending other comments can move a new pin to another batch. |
 | `text` | The scope's draft text. It reads and writes only this owner, draft and revision. After an account switch, Save, Discard or a reopened edit it reads `""` and ignores writes. The editor's own text binding is scoped the same way. |
-| `artifactDirectory` | `accessories/<draftID>/<draftRevision>/` in the account folder. It is protected, excluded from backup, and the same after relaunch. It belongs to the pending draft revision only, never to the saved comment. The package deletes it on Save, Discard, comment removal, session discard and exit discard. A new edit of the same saved comment starts with an empty directory. |
+| `artifactDirectory` | `accessories/<draftID>/<draftRevision>/` in the account folder. It is protected, excluded from backup, and the same after relaunch. A queued recording keeps its files through recovery until the transcript commits. Each recovery editor gets a fresh scope even when the artifact directory is reused. Otherwise the package deletes files on Save, Discard, comment removal, session discard and exit discard. A new edit of the same saved comment starts with an empty directory. |
 | `pendingOperations` | Operation IDs begun and not yet resolved, including after relaunch |
 | `begin(operationID:)` | Persists an unresolved operation. Save fails with `accessoryPending` until it is committed or cancelled, or the tester discards the draft. Replaying `begin` for a cancelled ID throws `accessoryOperationUnknown`. |
 | `commit(text:operationID:)` | Appends text for a begun operation and records the ID in the same atomic write. It returns `.inserted`, or `.alreadyApplied` for a replay. A cancelled or unknown operation is rejected. |
@@ -203,7 +283,7 @@ storage is unavailable, files can be unreadable or hidden. Decide from the callb
 
 Cleanup is best effort after the manifest write that disposes a draft. If the app stops before the
 accessory files are deleted, the next load of that account removes the UUID-named accessory folders
-of any draft ID other than the pending draft, and the pending draft's UUID-named folders for other
+of any draft ID other than the pending draft or queued recordings, and the pending draft's UUID-named folders for other
 revisions. Saved comments and the pending draft keep their JPEGs. Entries without a UUID name
 directly in the account folder, `accessories/` or the pending draft's ID folder are left alone. The host owns recording, device failures and transcription.
 
@@ -221,17 +301,59 @@ build can still be edited. Text keeps its exact Unicode representation, includin
 uses a canonically equivalent form with a different scalar count. The error explains the active limit. The separate handoff uses
 `maximumMessageBytes`.
 
-For manually pinned iOS comments, Review shows a batch ID beside Send All and upload progress.
-The same ID remains visible on retry and appears in the success alert, where **Copy Batch ID**
-copies it. The ID uses the first two groups of the batch UUID in uppercase, such as
-`QA-1ABC23EF-45DE`. The sender and optional handoff receive the full UUID. To look up a batch,
-match the two displayed groups against the stored session UUIDs in the relevant app, then fetch
-all reports with the matched full UUID.
+For manually pinned iOS comments, Send All dismisses Review, waits for saved clips and locks
+new pins until upload finishes. A failed transcription blocks the batch until you retry or
+edit it and send again. On success the active host copies the batch ID once. The alert title
+emphasizes the clipboard confirmation. Background completion waits for the app to become active.
+
+For new integrations pass the project's roadmap prefix from `morpheus.json` and a durable
+reservation callback. The full session UUID remains the sender and handoff identifier.
+
+```swift
+let references = ScreenQABatchReferences(projectPrefix: "DW") { account, sessionID, candidate in
+    try await registry.reserve(account: account, sessionID: sessionID, candidate: candidate)
+}
+let session = ScreenCommentSession(appName: "Example", batchReferences: references)
+```
+
+The host owns the authenticated registry. In one transaction return any existing binding for
+the account and UUID, otherwise claim the proposed ID only if unused project-wide and store
+both directions. Return nil only for a collision. Throw on other failures. A candidate such as
+`DW-QA-A7B` uses three uppercase letters or digits (46,656 possibilities). The package tries
+up to eight candidates per Send before asking for a retry. It reserves before uploading,
+so an unissued candidate never appears in Review or on the clipboard. The registry must
+return the same binding after a lost response, partial upload or relaunch. Never recycle IDs.
+Look up the exact receipt in that registry, check access and fetch all pins by full UUID.
+
+Apps without a registry retain the legacy Review and receipt format. Existing references such
+as `QA-1ABC23EF-45DE` remain searchable by the first two groups of the stored session UUID.
+No backfill is needed. Keep this lookup available when adopting short IDs.
+
+Use `ScreenQADictationControl` for both comments and notes. Pass the microphone phase,
+start and stop actions and optionally elapsed seconds. The control supplies the red waveform,
+clock, stop button, reduced motion support and transcription progress. The host owns microphone
+permission, capture, account checks and service credentials. In the pin editor register
+`screenQADictationSave(phase:finish:)` with the sole pending accessory operation ID (if any) and distinct recording and transcribing phases, otherwise
+nil. Finish stops capture and returns a repeatable async operation yielding only the transcript.
+Transfer any existing `ScreenQAClip` to share a request started by Stop. Do not cancel transferred
+work on disappearance or write to the old editor binding. The session appends the result to
+the matching pin, preserving pin order. Legacy accessories keep their busy behavior.
+
+iOS grants limited background execution for dictation and upload. Host senders must be
+idempotent. If iOS terminates the process, reopen Review to retry. An unfinished pin stays
+blocked, and only hosts that persist their own audio can recover the recording after relaunch.
 
 Host-owned review screens can use `ScreenQAReviewNotes` with their own title, prompt, accessibility
 identifier, theme, and draft binding. Pass the existing optional `ScreenQAConfiguration.Dictation`
 accessory and a busy binding. The caller can use that binding to disable submission during dictation.
-Setting `isEditable` to false disables the field and hides the dictation accessory.
+Editable comments and notes always reserve the lower left for photos and lower right for dictation.
+Missing controls show setup alerts without requesting permissions or changing text. Supply a
+`dictation` accessory (or a scoped `draftAccessory` for durable drafts) to record and transcribe.
+For OpenAI transcription, keep the API key on the host’s server. The package cannot inspect that
+key. A supplied accessory owns its own service errors. Photo attachment needs a photo sender,
+independent of transcription. Read-only notes hide input actions.
+Standalone `ScreenQAReviewNotes` has no public photo binding and always shows photo setup help
+when editable. The built-in durable editor and batch Notes can use the configured photo sender.
 
 ### Photos attached to Screen Comments
 
@@ -393,16 +515,22 @@ has been claimed and bound, in the clean task worktree. A prepared worktree stil
 normal second claim. Setting `autoUpdateOnIosTaskStart` to `false` or omitting it skips automatic
 updates. The app still uses its committed pin.
 
-The updater selects the newest stable Git tag, asks Xcode to resolve the exact version in scratch
+Choose **Up to Next Major Version** in Xcode (`from` in XcodeGen). A minimum of 0.8.1
+allows stable releases from 0.8.1 up to but excluding 1.0.0. Commit `Package.resolved`.
+For multiple projects add `additionalProjects`, an array of objects containing `project` and
+`scheme`, to the same profile. Each project updates independently under the same switch.
+
+The updater selects the newest compatible stable Git tag, asks Xcode to resolve it in scratch
 space, verifies the annotated tag’s commit and leaves all other pins alone. A current pin is a
 no-op. If lookup or resolution fails, the claim is usable and the package files stay intact.
 
 Use the `morpheus-swift-pin` composite action after checkout in PR CI. It fails if the project
-declaration, lockfile and pinned tag commit disagree, and warns when a newer stable tag is
-available. This keeps the tested dependency graph reproducible when a new tag arrives mid-task.
+declaration, lockfile and pinned tag commit disagree, or a range-based project is behind
+the latest compatible stable tag. Legacy exact requirements keep the advisory for new tags.
+Run `morpheus ios swift-pin check` on resume and before pushing for review so CI is the backstop.
 
 The owner of a claimed iOS PR is authorized to update the pin during review, including when CI
 finds a missed update. Commit pending task edits first. If the declaration and lockfile already
 disagree or the pinned tag moved, recover a known-good pair without discarding unrelated edits.
-From the repository root, run `morpheus ios swift-pin update`. Include the two resulting files
+From the repository root, run `morpheus ios swift-pin update`. Include changed lockfiles and any changed declarations
 in the same PR, record the bump, rerun the affected tests and have the final candidate reviewed.

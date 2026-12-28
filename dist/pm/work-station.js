@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { realpath, stat, writeFile, rename } from "node:fs/promises";
+import { readdir, realpath, stat, writeFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkoutIdentity } from "../session/start.js";
@@ -8,6 +8,21 @@ import { offlineDeclared } from "../session/gate.js";
 export function stationOutbox(common, home = homedir()) {
     const identity = createHash("sha256").update(common).digest("hex");
     return join(home, ".config", "morpheus", "work-station", identity, "outbox");
+}
+/** Inspect the local queue without reading events, profiles or agent credentials. */
+export async function stationStatus(cwd, home = homedir()) {
+    const { common } = await checkoutIdentity(cwd);
+    try {
+        const files = await readdir(stationOutbox(common, home), { withFileTypes: true });
+        const count = files.filter(file => file.isFile() && file.name.endsWith(".json")).length;
+        const next = count ? "Use the paired listener to flush pending updates." : "Keep one listener running for live delivery.";
+        return `Work Station: checkout enrolled locally. Queued events: ${count}. ${next} Pairing and listener health are unverified.`;
+    }
+    catch (error) {
+        if (error.code !== "ENOENT")
+            throw error;
+        return "Work Station: checkout not enrolled. Pair in HQ, verify access, then enroll only if task titles can be shared with all members.";
+    }
 }
 /** Local handoff only. Repository contents never select a destination or command. */
 export async function publishTask(cwd, productDir, phase, task, title, offline = false, home = homedir()) {

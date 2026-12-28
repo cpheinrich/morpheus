@@ -254,3 +254,70 @@ describe("the task-start and PR review commands", () => {
     expect(errors).toHaveBeenCalledWith(expect.stringContaining("authorized to update the Morpheus package during review"));
   });
 });
+
+describe("up to next major Morpheus requirements", () => {
+  function ranged() {
+    const { input } = fixture();
+    const path = join(input.project, "project.pbxproj");
+    const text = projectText(pinned).replace("exactVersion", "upToNextMajorVersion").replace("version =", "minimumVersion =");
+    writeFileSync(path, text);
+    input.remote = () => [tags, tag("0.9.0", "e"), tag("1.0.0", "f")].join("\n");
+    return { input, path, text };
+  }
+
+  it("resolves the newest minor without moving the project floor or crossing a major", () => {
+    const { input, path, text } = ranged();
+    const seen: string[] = [];
+    updateSwiftPin({ ...input, resolvePackages(project) {
+      seen.push(readFileSync(join(project, "project.pbxproj"), "utf8"));
+      writeFileSync(join(project, lock), lockText("0.9.0", "e"));
+    } });
+    expect(seen).toEqual([text.replace(pinned, "0.9.0"), text]);
+    expect(readFileSync(path, "utf8")).toBe(text);
+    expect(checkSwiftPin(input).pin.version).toBe("0.9.0");
+  });
+
+  it("keeps local workspace dependencies visible to both resolutions", () => {
+    const { input, path, text } = ranged();
+    const project = join(dirname(input.project), "apps/ios/App.xcodeproj");
+    mkdirSync(dirname(join(project, lock)), { recursive: true });
+    const local = "../../packages/LocalKit";
+    mkdirSync(join(dirname(project), local), { recursive: true });
+    writeFileSync(join(dirname(project), local, "Package.swift"), "fixture");
+    writeFileSync(join(project, "project.pbxproj"), text + `relativePath = ${local};`);
+    writeFileSync(join(project, lock), lockText(pinned, "a"));
+    updateSwiftPin({ ...input, project, resolvePackages(copy) {
+      expect(readFileSync(join(dirname(copy), local, "Package.swift"), "utf8")).toBe("fixture");
+      writeFileSync(join(copy, lock), lockText("0.9.0", "e"));
+    } });
+    expect(readFileSync(path, "utf8")).toBe(text);
+    expect(readFileSync(join(dirname(project), local, "Package.swift"), "utf8")).toBe("fixture");
+  });
+
+  it.each(["0.1.0", "1.0.0"])("rejects out-of-range lock %s before tag lookup", version => {
+    const { input } = ranged();
+    writeFileSync(join(input.project, lock), lockText(version, "f"));
+    expect(() => checkSwiftPin(input)).toThrow("requires 0.1.1");
+  });
+});
+
+it("fails review on a stale secondary project and tells the author how to repair it", () => {
+  const f = fixture();
+  f.write(latest, lockText(latest, "c"));
+  f.policy(true);
+  const mini = join(f.root, "Mini.xcodeproj");
+  mkdirSync(dirname(join(mini, lock)), { recursive: true });
+  writeFileSync(join(mini, "project.pbxproj"), projectText(pinned).replace(/\s+/g, " ")
+    .replace("exactVersion", "upToNextMajorVersion").replace("version =", "minimumVersion ="));
+  writeFileSync(join(mini, lock), lockText(pinned, "a"));
+  const path = join(f.root, ".morpheus/swift-pin.json");
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")),
+    additionalProjects: [{ project: "Mini.xcodeproj", scheme: "Mini" }] }));
+  vi.mocked(execFileSync).mockReturnValue(tags);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(runSwiftPin(f.root, "check")).toBe(1);
+  expect(errors).toHaveBeenCalledWith(expect.stringContaining("Mini.xcodeproj pins 0.1.1"));
+  expect(errors).toHaveBeenCalledWith(expect.stringContaining("morpheus ios swift-pin update"));
+  writeFileSync(join(mini, lock), lockText(latest, "c"));
+  expect(runSwiftPin(f.root, "check")).toBe(0);
+});

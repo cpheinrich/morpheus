@@ -154,6 +154,8 @@ public struct ScreenQAConfiguration {
     public var isForeground: Bool
     /// Whether to offer the launcher to an eligible account.
     public var showsLauncher: Bool
+    /// Hosts without a bottom navigation row can use the bottom edge even on short insets.
+    public var alignsControlsToBottom: Bool
     /// The current screen or tab name that prefixes each pin's screen identity.
     public var screenName: String
     /// Kept for source compatibility with configurations that supplied access prompt text.
@@ -185,7 +187,8 @@ public struct ScreenQAConfiguration {
 
     public init(
         appName: String, theme: ScreenQATheme = .standard, accountID: String?, isAvailable: Bool,
-        isForeground: Bool, showsLauncher: Bool, screenName: String, accessExplanation: String = "",
+        isForeground: Bool, showsLauncher: Bool, screenName: String,
+        alignsControlsToBottom: Bool = false, accessExplanation: String = "",
         send: @escaping ScreenCommentSession.Sender, snapshot: ((ScreenQAPinContext) -> QASnapshot?)? = nil,
         dictation: Dictation? = nil, decorateSheet: @escaping (AnyView) -> AnyView = { $0 },
         handoff: ScreenQABatchHandoff? = nil, showsBatchNotes: Bool = true,
@@ -200,6 +203,7 @@ public struct ScreenQAConfiguration {
         self.isAvailable = isAvailable
         self.isForeground = isForeground
         self.showsLauncher = showsLauncher
+        self.alignsControlsToBottom = alignsControlsToBottom
         self.screenName = screenName
         self.accessExplanation = accessExplanation
         self.send = send
@@ -337,7 +341,7 @@ public final class ScreenQAController: ObservableObject {
     }
 
     func beginPlacement() {
-        guard canComment, session.isActive, !placing, !session.isUploading else { return }
+        guard canComment, session.isActive, !placing, !session.batchBusy else { return }
         if resumePendingDraft() { return }
         placing = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -369,7 +373,7 @@ public final class ScreenQAController: ObservableObject {
 
     func requestExit() {
         placing = false
-        guard !session.isUploading else {
+        guard !session.batchBusy else {
             error = ScreenCommentSessionError.uploadInProgress(appName: session.appName).localizedDescription
             return
         }
@@ -385,7 +389,7 @@ public final class ScreenQAController: ObservableObject {
     /// Resolves the pin's target, freezes diagnostics at pin time, then (with the chrome hidden)
     /// captures the screen and opens the editor.
     public func addPin(at point: CGPoint, hitView: UIView?) {
-        guard let configuration, configuration.canComment, session.isActive,
+        guard let configuration, configuration.canComment, session.isActive, !session.batchBusy,
             let window = ScreenCommentCapture.appWindow
         else { return }
         let (metadata, liveTarget) = ScreenCommentTargetResolver.capture(
@@ -471,6 +475,9 @@ public struct ScreenQAHost<Content: View>: View {
             session.resumeAutomaticReviews(isAllowed: configuration.canComment)
         }
         .task(id: configuration.canComment) { session.resumeAutomaticReviews(isAllowed: configuration.canComment) }
+        .onChange(of: session.transcriptions.count) {
+            session.resumeAutomaticReviews(isAllowed: configuration.canComment)
+        }
         .onChange(of: configuration.canComment) { _, enabled in
             if enabled {
                 session.resumeAutomaticReviews(isAllowed: true)
@@ -523,17 +530,22 @@ public struct ScreenQAHost<Content: View>: View {
         } message: {
             Text(controller.error ?? "Please try again.")
         }
-        .alert(completionTitle, isPresented: $session.didComplete) {
-            if let reference = session.completedBatchReference {
-                Button("Copy Batch ID") {
-                    guard session.completedBatchReference == reference else { return }
-                    UIPasteboard.general.string = reference
-                }
+        .onChange(of: completionReady, initial: true) { _, ready in
+            if ready, let reference = session.completedBatchReference, session.copiedReference != reference {
+                session.copiedReference = reference
+                UIPasteboard.general.string = reference
             }
-            Button("Done") {}
-        } message: {
+        }
+        .alert(completionTitle, isPresented: Binding(
+            get: { completionReady }, set: { if !$0 && completionReady { session.didComplete = false } }
+        )) { Button("Done") { session.didComplete = false } } message: {
             Text(completionMessage)
         }
+    }
+
+    private var completionReady: Bool {
+        session.didComplete && configuration.canComment && scenePhase == .active
+            && session.userID == configuration.accountID && !controller.showingReview
     }
 
     private func handleLiveScene(_ event: Notification, as state: UIScene.ActivationState) {
@@ -542,14 +554,16 @@ public struct ScreenQAHost<Content: View>: View {
     }
 
     private var completionTitle: String {
-        session.didQueueHandoff ? configuration.handoff?.completionTitle ?? "Comments saved" : "Comments saved"
+        let title = session.didQueueHandoff ? configuration.handoff?.completionTitle ?? "Comments saved" : "Comments saved"
+        // The system alert styles its title prominently even when it strips message formatting.
+        return session.completedBatchReference == nil ? title : "\(title)\nBatch ID copied to your clipboard"
     }
 
     private var completionMessage: String {
         let uploaded = "All screen comments and screenshots were uploaded."
         let message = session.didQueueHandoff ? configuration.handoff?.completionMessage ?? uploaded : uploaded
         guard let reference = session.completedBatchReference else { return message }
-        return "\(message)\n\nBatch ID: \(reference)"
+        return "Batch ID: \(reference)\n\n\(message)"
     }
 
     private var gesture: some View {
@@ -608,11 +622,10 @@ public struct ScreenQAHost<Content: View>: View {
             },
             onSend: { [controller, session, configuration] in
                 controller.placing = false
-                controller.showingReview = true
                 // With a handoff on offer, or one chosen, the person decides in Review first.
                 if !configuration.showsHandoff(session) && session.handoffOption == nil {
                     Task { await configuration.submit(session) }
-                }
+                } else { controller.showingReview = true }
             },
             onExit: controller.requestExit
         )

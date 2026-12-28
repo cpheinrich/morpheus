@@ -19,6 +19,7 @@
     "handle": "cpheinrich",
     "search": {
       "transport": "mcp",
+      "include": ["work-station/README.md"],
       "rollout": {
         "id": "context-search-pilot-v1",
         "coreInputs": [".agent/context-core.md"]

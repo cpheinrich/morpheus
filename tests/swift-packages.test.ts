@@ -157,17 +157,23 @@ describe("the root Package.swift", () => {
       '.enableUpcomingFeature("NonisolatedNonsendingByDefault"),',
     ]);
     const targets = [...text.matchAll(/\.(target|testTarget)\(/g)].length;
-    expect(targets).toBe(2);
+    expect(targets).toBe(4);
     expect([...text.matchAll(/swiftSettings: swiftSettings/g)]).toHaveLength(targets);
   });
 
-  it("publishes one opt-in product from its packages/swift paths with no package dependencies", async () => {
+  it("keeps the two Swift products independent with no external dependencies", async () => {
     const text = await manifest();
-    expect([...text.matchAll(/\.library\(name: "([^"]+)"/g)].map((match) => match[1])).toEqual(["MorpheusScreenQA"]);
+    expect([...text.matchAll(/\.library\(name: "([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "MorpheusScreenQA", "MorpheusSubscriptions",
+    ]);
+    expect(text).toContain('path: "packages/swift/Subscriptions/Sources/MorpheusSubscriptions"');
+    expect(text).toContain('path: "packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests"');
     expect(text).toContain('path: "packages/swift/ScreenQA/Sources/MorpheusScreenQA"');
     expect(text).toContain('path: "packages/swift/ScreenQA/Tests/MorpheusScreenQATests"');
     // Apple frameworks only: any package dependency would reach every consumer's Package.resolved.
     expect(text).not.toContain(".package(");
-    expect([...text.matchAll(/dependencies: (.*)/g)].map((match) => match[1])).toEqual(['["MorpheusScreenQA"],']);
+    expect([...text.matchAll(/dependencies: (.*)/g)].map((match) => match[1])).toEqual([
+      '["MorpheusScreenQA"],', '["MorpheusSubscriptions"],',
+    ]);
   });
 });

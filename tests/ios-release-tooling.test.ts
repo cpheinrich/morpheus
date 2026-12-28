@@ -154,3 +154,52 @@ for (const [lane, steps] of [
     },
   );
 }
+
+it("imports modern and Apple-compatible PKCS#12 identities only with their password", () => {
+  const script = readFileSync(
+    new URL("../.github/actions/ios-testflight-upload/upload-testflight.sh", import.meta.url), "utf8",
+  );
+  const start = script.indexOf('"$OPENSSL_BINARY" pkcs12');
+  const end = script.indexOf('"$OPENSSL_BINARY" pkcs12', start + 1);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  const directory = mkdtempSync(join(tmpdir(), "signing-import-"));
+  try {
+    const result = spawnSync("bash", ["-eu", "-c", `
+      umask 077
+      if [[ "$(uname)" == Darwin ]]; then
+        if [[ -z "\${OPENSSL_BINARY:-}" ]]; then
+          OPENSSL_BINARY="$(brew --prefix openssl@3)/bin/openssl"
+          if [[ ! -x "$OPENSSL_BINARY" ]]; then OPENSSL_BINARY="$(brew --prefix openssl)/bin/openssl"; fi
+        fi
+      else
+        OPENSSL_BINARY=openssl
+      fi
+      SIGNING_CERTIFICATE_PATH=fixture.p12
+      SIGNING_IDENTITY_PEM_PATH=decoded.pem
+      "$OPENSSL_BINARY" req -x509 -newkey rsa:2048 -nodes -subj /CN=Fixture -days 1 -keyout key -out cert
+      "$OPENSSL_BINARY" x509 -in cert -outform DER -out expected
+      "$OPENSSL_BINARY" pkey -in key -pubout -out public
+      read_identity() {
+        ${script.slice(start, end)}
+      }
+      for format in default legacy; do
+        set --
+        if [[ "$format" == legacy ]]; then set -- -legacy; fi
+        "$OPENSSL_BINARY" pkcs12 -export "$@" -in cert -inkey key -out fixture.p12 -passout pass:fixture
+        export IOS_DISTRIBUTION_P12_PASSWORD=incorrect
+        if read_identity; then exit 20; fi
+        export IOS_DISTRIBUTION_P12_PASSWORD=fixture
+        read_identity
+        "$OPENSSL_BINARY" x509 -in decoded.pem -outform DER -out actual
+        "$OPENSSL_BINARY" pkey -in decoded.pem -pubout -out recovered
+        cmp expected actual
+        cmp public recovered
+        rm decoded.pem
+      done
+    `], { cwd: directory, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

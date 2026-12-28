@@ -180,7 +180,7 @@ export const VP_DESIGN_SKILL = "vp-design";
 export const vpDesignSkillFiles = (): Record<string, string> => ({
   "SKILL.md": `---
 name: vp-design
-description: Lead a product or HQ design outcome under the Chief Product Officer — audit the real experience, establish information and interaction hierarchy, reuse the design system, prototype alternatives, validate accessibility and responsive behavior, and leave implementation-ready evidence. Use for broad UI, UX, content-design, information-architecture, or design-system improvement; not for a single predetermined cosmetic edit.
+description: Lead a product or HQ design outcome under the Chief Product Officer — audit the real experience, establish information and interaction hierarchy, reuse the design system, prototype alternatives, validate accessibility and responsive behavior, and leave implementation-ready evidence. Use for broad UI, UX, content-design, information-architecture, or design-system improvement, and for Apple app icon changes or App Store Connect icon drift. Skip other isolated cosmetic edits.
 ---
 
 # VP of Design
@@ -270,6 +270,24 @@ Verify at minimum:
 Attach final-build visual evidence for every materially changed screen and state, including a
 desktop and relevant mobile view. Inspect the pixels yourself. Record remaining design debt with an
 owner and consequence; “polish later” is not a usable handoff.
+
+### Apple app icons in App Store Connect
+
+When an Apple app's default icon changes or a new app record is set up, check
+each bundle ID and platform separately, including staging and companion apps.
+For icon-only work, use this check directly.
+
+1. Compare the approved default artwork with the installed app and the processed
+   build icon. Verify the team, app, platform, version and build number.
+2. Check the Apps list in App Store Connect or inspect the app's \`appStoreIcon\`
+   image. A matching TestFlight icon alone cannot establish what the list shows.
+   A placeholder or stale image can mean the draft has no build or an older one.
+3. Only when authorized, select the matching eligible build on the intended
+   editable draft. Preserve review submissions and live versions. Never submit, promote or release
+   a build just to change an icon.
+4. Recheck the app-level image after processing. Allow for Apple's mask and
+   rendering. Record the version, build and result. If still pending, name the
+   release owner and the next verification step. Keep the check open until verified.
 
 ## 6. Close the design outcome
 

@@ -42,6 +42,9 @@ map every asset id to public-web or product surfaces. Build the first home page
 from the full package — messaging, tokens, type, layout, and mapped imagery —
 not tokens and copy alone.
 
+For Apple app icon changes, verify the App Store Connect Apps list for each affected app.
+Follow the icon check in `morpheus product guide vp-design`.
+
 Run `morpheus brand status` before saying the package is complete. Report any
 unverified contrast, licensing, interactive, dark-mode, or production-asset
 decision in `## Completion` rather than implying it was checked.

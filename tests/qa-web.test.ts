@@ -296,19 +296,36 @@ describe("the injected client", () => {
     const host = w.document.querySelector("morpheus-qa")!;
     const col = host.shadowRoot!.querySelector(".col") as HTMLElement;
     expect(col).toBeTruthy();
+    expect(col.querySelector(".mode")).toBeNull();
+    expect(col.querySelector(".hint")?.textContent).toContain("Right-click");
+    expect(w.document.querySelector("p")!.dispatchEvent(new w.document.defaultView!.MouseEvent("click", { bubbles: true, cancelable: true }))).toBe(true);
     expect(host.shadowRoot!.querySelector("textarea.comment")).toBeTruthy();
     expect(w.document.documentElement.style.getPropertyValue("margin-right")).toBe("340px");
+  });
+
+  it("pins a Mac Control-click without activating the target", async () => {
+    const w = (await load(`<body><h1>Title</h1></body>`)) as unknown as typeof globalThis & Window;
+    const h1 = w.document.querySelector("h1")!;
+    w.document.elementFromPoint = () => h1;
+    const fire = (type: string) => h1.dispatchEvent(new w.MouseEvent(type, {
+      bubbles: true, cancelable: true, ctrlKey: true, button: 0, clientX: 5, clientY: 5,
+    }));
+    expect(fire("contextmenu")).toBe(false);
+    expect(fire("click")).toBe(false);
+    expect(w.document.querySelector("morpheus-qa")!.shadowRoot!.querySelectorAll(".pin")).toHaveLength(1);
+    fire("mousedown");
+    expect(fire("click")).toBe(true);
   });
 
   it("saves on the first Esc in the comment box and deletes only on the second", async () => {
     const w = (await load(`<body><h1>Title</h1></body>`)) as unknown as typeof globalThis & Window;
     const qa = (w as unknown as { __morpheusQa: { pins: () => unknown[] } }).__morpheusQa;
     const h1 = w.document.querySelector("h1")!;
-    h1.dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    h1.dispatchEvent(new w.MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     // jsdom has no layout, so elementFromPoint finds nothing; place the pin through the same path a hit would.
     if (qa.pins().length === 0) {
       (w.document as unknown as { elementFromPoint: () => Element }).elementFromPoint = () => h1;
-      h1.dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+      h1.dispatchEvent(new w.MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     }
     expect(qa.pins()).toHaveLength(1);
     const box = w.document.querySelector("morpheus-qa")!.shadowRoot!.querySelector<HTMLTextAreaElement>("textarea.comment")!;
@@ -326,7 +343,7 @@ describe("the injected client", () => {
     const qa = (w as unknown as { __morpheusQa: { pins: () => unknown[] } }).__morpheusQa;
     const h1 = w.document.querySelector("h1")!;
     (w.document as unknown as { elementFromPoint: () => Element }).elementFromPoint = () => h1;
-    h1.dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    h1.dispatchEvent(new w.MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     const esc = () => w.document.body.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     esc(); esc(); esc();
     expect(qa.pins()).toHaveLength(1);

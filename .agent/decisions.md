@@ -1,5 +1,19 @@
 # Decisions
 
+## Shared subscription timing — 2026-12-26
+
+MO-26-12-26-20.04.52. A device deciding access offline and a server reading a
+membership between notifications need the same answer at the same instant.
+Use a small Swift product and TypeScript module with one corpus of synthetic
+examples. Separate the decision on a transaction from the clock check on a
+stored membership. A denial cannot turn into a grant on the strength of a date.
+
+Keep provider verification with the host. The registry lists
+`@apple/app-store-server-library` 4.0.0 (2026-12-18, six direct dependencies).
+It serves verification and provider integration. These local decisions use
+already verified facts, including on devices without a network connection.
+Neither module adds an SDK or a package dependency.
+
 ## Task worktrees use durable per-user storage — 2026-12-07
 
 MO-26-12-07-12.05.54, issue #423. The maintainer's follow-up asks for a durable root while
@@ -2858,3 +2872,24 @@ finding forward unchanged and count all archived turns toward the cap. A Git-pin
 prevents a migration record from silently trimming its own history; original evidence and
 completeness remain reviewer-audited attestations. Reuse Zod, Git and Node structural equality
 for this domain-specific extension; no generic dependency or alternate review path.
+
+## 2026-12-24 — Share local Secret Manager access by trusted group
+
+Keep Git-backed credentials as the default. A Google pointer selects a Cloud project explicitly
+and only names the secrets a trusted local child needs. Use installed gcloud with its existing
+login and the project's Zod dependency. Considered @google-cloud/secret-manager 8.1.1 but its
+google-gax dependency and separate application default credential setup add friction for local
+CLI users. CI secret ownership and remote worker enrollment stay unchanged.
+
+## 2026-12-25 — Embedded comment media
+
+Use browser MediaRecorder, canvas and the existing bounded JPEG checks. Considered openai 7.82.1 (updated December 23, no required dependencies). The single server-side transcription request fits fetch and FormData. Host authorization stays outside the shareable handler.
+
+## 2026-12-26 — Single-owner HQ credential catalogs
+
+Extend the local provider with an explicit opt-in managed catalog. Use native fetch,
+Zod and the Secret Manager REST API for version pins and annotation preconditions.
+Considered @google-cloud/secret-manager 8.1.1 (December 17, google-gax dependency).
+The CLI already has a gcloud identity and the host already supplies credentials.
+Avoid a second token discovery mechanism. Project filters select bindings within
+one trust group. They do not grant or restrict Google access.
