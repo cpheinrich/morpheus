@@ -45,6 +45,17 @@ The [architecture](../../architecture.md#180-optional-personal-agent-plugins) an
 - Tier2 graph discovery, traces and exact source were used. The task index was installed;
   changed-file metadata later became stale, so final claims use direct source and tests.
 
+## Late CI correction
+
+Hosted macOS run [52376917939](https://github.com/cpheinrich/morpheus/actions/runs/52376917939)
+failed eight installer tests because the nested temporary HOME made the Unix socket path too
+long. The same eight failures reproduced locally without the earlier TMPDIR override. The
+macOS-only installer fixture now uses a unique short `/tmp` directory, retaining spaces in HOME
+and all original assertions. Installer/runtime code is unchanged. All 44 focused tests then
+passed without any TMPDIR override, as did typecheck, lint, compile, pm index, Factory syntax
+checks and changed-function complexity enforcement. This correction spends one remaining
+ordinary review turn under the late-CI-correction rule.
+
 ## Independent review
 
 Fresh independent high-risk review cleared the exact candidate with no findings. The reviewer verified all ten file diffs and blob IDs, traced reservation ordering, idle-only shutdown, old-client admission and rollback/legacy cleanup, and independently passed all 44 focused tests. No real installation or production operation was performed.

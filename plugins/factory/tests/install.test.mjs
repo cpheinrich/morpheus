@@ -59,7 +59,9 @@ async function registrationCalls(log) {
 // A package with a selectable cache probe, installed against a fake `codex` that records
 // each registration call with the source and catalog it saw, and replaces the cache on add.
 async function runInstall(t, { listed, source: hadSource = true, catalog: original, cache, prepare, succeeds = false }) {
-  const root = await mkdtemp(join(tmpdir(), "factory-rollback-"));
+  // These macOS fixtures nest Unix sockets below HOME; the runner's default
+  // /var/folders temporary directory exceeds the socket path limit after nesting.
+  const root = await mkdtemp("/tmp/factory-rollback-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, "package path"), personal = join(root, "personal home"), bin = join(root, "bin");
   const destination = join(personal, "plugins", "factory");
