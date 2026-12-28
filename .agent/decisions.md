@@ -1,5 +1,17 @@
 # Decisions
 
+## Factory updates reserve local bridge admission before mutation — 2026-12-28
+
+MO-26-12-28-12.06.43, issue #481. The installer owns marketplace, standalone-copy and plugin-cache
+replacement, so it must establish quiescence before the first of those mutations. Reuse the
+existing startup.lock, idle-only shutdown RPC and bridge socket: active work refuses; a temporary
+error responder holds new admissions through registration, verification, rollback and legacy
+removal. Older clients already propagate bridge errors before reclaiming an aged startup lock.
+Preserve ambiguous startup and worker records; never kill workers or reclaim by age. Default
+legacy migration reserves both stores. This is a local bridge contract, not Fleet host rollout.
+Native Node filesystem/HTTP primitives implement this protocol-specific interlock; a generic
+locking dependency cannot coordinate the already-installed clients and adds no useful contract.
+
 ## OpenCode review identity keeps base62 case — 2026-12-28
 
 MO-26-12-28-09.21.02, issue #891. Accept the runner-issued OpenCode format in the existing
