@@ -34,7 +34,7 @@ Choices, each small enough to reverse:
 ## Tests
 
 `pnpm exec vitest run tests/hq-secrets.test.ts tests/credentials.test.ts tests/google-credentials.test.ts`:
-61 tests pass, 17 of them new. `pnpm typecheck` passes. `morpheus complexity check` passes.
+72 tests pass, 28 of them new. `pnpm typecheck` passes. `morpheus complexity check` passes.
 Scope: the three files that import the changed modules.
 
 The new tests passed on first run, so nine mutations were tried against them. Eight failed
@@ -57,3 +57,147 @@ case covers the 400 path with a hand-built response.
 A roster entry of type `serviceAccount` looked necessary so an agent identity could read
 team secrets. It is not: `grant()` reads only the secret's own policy, so an inherited
 binding conditioned on the manager prefix is neither refused nor overwritten. Left out.
+
+## Independent review
+
+The reviewer found the names narrowing correct and well pinned, and no message able to carry provider, subprocess or secret text. One substantive problem: every HTTP error other than 401, 403 and 404 printed "may be an outage", including the 400 for a disabled or removed version, and the new runbook made that phrase the trigger for github-fallback. Cleared on condition C1, which was met. Six minor notes and one incidental one were fixed in the same commit.
+
+The reviewer ran the focused tests, a fresh compile against the committed output, the built
+CLI with a fake `gcloud`, and ten mutations of its own, five of which survived the first
+version of the tests. Twelve mutations were run after the fixes and all fail a test.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "38e97257eff3d94994b125d88bfffe1bd32b8e98",
+  "reviewed": "289c51f1e73a68248c2535de7a878941d3c63e10",
+  "covered": "6da917249e6c8ea0b48bd00088b6bbd84703d9d1",
+  "authorSession": "83cb3134-60dd-5ee0-9c41-34d4f99b6635",
+  "reviewerSession": "af37d2a7dc30b6a89",
+  "risk": "high",
+  "elapsedMinutes": 9.107983333333333,
+  "timing": {
+    "source": "runner",
+    "durationMs": 546479,
+    "evidence": "Agent tool task af37d2a7dc30b6a89 completion usage: duration_ms=546479."
+  },
+  "outcome": "complete",
+  "summary": "The reviewer found the names narrowing correct and well pinned, and no message able to carry provider, subprocess or secret text. One substantive problem: every HTTP error other than 401, 403 and 404 printed \"may be an outage\", including the 400 for a disabled or removed version, and the new runbook made that phrase the trigger for github-fallback. Cleared on condition C1, which was met. Six minor notes and one incidental one were fixed in the same commit.",
+  "contextRead": [
+    "hq/product/roadmap/MO-26-12-28-06.15.24-declare-hq-secret-names.md",
+    ".agent/worklog/2026-12-28-declare-hq-secret-names.md",
+    "docs/runbooks/local-credentials.md",
+    ".agent/decisions.md",
+    ".agent/worklog/2026-12-26-manage-hq-secrets.md",
+    ".agent/worklog/2026-12-26-prepare-team-secrets.md",
+    "docs/runbooks/test-quality.md",
+    "architecture.md",
+    "AGENTS.md"
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "substantive",
+      "paths": [
+        "src/credentials/managed.ts",
+        "src/credentials/catalog.ts",
+        "tests/hq-secrets.test.ts",
+        "docs/runbooks/local-credentials.md"
+      ],
+      "description": "A non-auth 4xx, such as the 400 for a disabled or removed version, printed \"may be an outage\", which the new runbook made the trigger for github-fallback. The 401 half of the refusal guard was untested.",
+      "disposition": "fixed",
+      "response": "Only 408, 429, 5xx and no answer say outage. Any other 4xx says its pinned version may be disabled or removed and that it is not an outage. 401 asks for a new sign-in. Rows pin 401, 400, 499, 408, 429 and 500.",
+      "condition": {
+        "paths": [
+          "src/credentials/managed.ts",
+          "src/credentials/catalog.ts",
+          "tests/hq-secrets.test.ts",
+          "dist/credentials/managed.js",
+          "dist/credentials/managed.d.ts",
+          "dist/credentials/managed.js.map",
+          "dist/credentials/catalog.js",
+          "dist/credentials/catalog.d.ts",
+          "dist/credentials/catalog.js.map",
+          "docs/runbooks/local-credentials.md",
+          "architecture.md",
+          ".agent/worklog/2026-12-28-declare-hq-secret-names.md"
+        ],
+        "evidence": "The three-file focused vitest run passes with the disabled-field row changed, a new 401 row and at least one row on the outage side at the boundary. pnpm typecheck. pnpm compile with git status showing only the named dist files. morpheus complexity check. Two mutations each failing a test: 401 removed from the denial test in catalog.ts, and the new 4xx branch made to print the outage line."
+      },
+      "conditionMet": "72 tests pass across the three files. Rows added for 401, 499, 408 and 429; the 400 row now expects the not-an-outage line. pnpm typecheck passed; pnpm compile changed only the six named dist files; morpheus complexity check passed. Both named mutations failed a test (1 and 2 failures), as did ten more, including the reviewer's four survivors. Only condition paths changed."
+    },
+    {
+      "id": "F2",
+      "severity": "minor",
+      "paths": [
+        "src/credentials/managed.ts"
+      ],
+      "description": "A declared name the catalog lacks was not cleared from the child's environment, so an inherited stale value could stand in for it.",
+      "disposition": "fixed",
+      "response": "Declared names join the clear list. A test sets an inherited value and asserts the child does not receive it."
+    },
+    {
+      "id": "F3",
+      "severity": "minor",
+      "paths": [
+        "tests/hq-secrets.test.ts"
+      ],
+      "description": "Unpinned lines: a field with both its name and an alias declared, the empty-token line, the invalid-bytes line, the account-list line and the text of the team-account line.",
+      "disposition": "fixed",
+      "response": "A test or row pins each. The reviewer's surviving mutants now fail."
+    },
+    {
+      "id": "F4",
+      "severity": "minor",
+      "paths": [
+        "docs/runbooks/local-credentials.md",
+        "architecture.md",
+        "src/credentials/managed.ts"
+      ],
+      "description": "The documents overstated the behaviour, and doctor listed a name as not loaded when its field was delivered under a declared alias.",
+      "disposition": "fixed",
+      "response": "The runbook now has a table of what each line means for recovery. Doctor lists fields with no declared name."
+    },
+    {
+      "id": "F5",
+      "severity": "minor",
+      "paths": [
+        "src/credentials/managed.ts"
+      ],
+      "description": "A failed token read said the login had expired when Google might be unreachable, and a mistyped pointer returns 403 under resource-scoped IAM.",
+      "disposition": "fixed",
+      "response": "The token line says the login may have expired or Google could not be reached. The denial line adds that the pointer may name something that does not exist."
+    },
+    {
+      "id": "F6",
+      "severity": "minor",
+      "paths": [
+        "src/credentials/managed.ts"
+      ],
+      "description": "declared was exported with no importer, and the invalid-pointer line did not say which field was wrong.",
+      "disposition": "fixed",
+      "response": "The export is dropped. The line now names the offending keys, never a value."
+    },
+    {
+      "id": "F7",
+      "severity": "minor",
+      "paths": [
+        "docs/runbooks/local-credentials.md"
+      ],
+      "description": "A committed names list fails closed on an older CLI, and the new section did not say to update first.",
+      "disposition": "fixed",
+      "response": "The section opens with it."
+    },
+    {
+      "id": "I1",
+      "severity": "incidental",
+      "paths": [
+        "tests/hq-secrets.test.ts"
+      ],
+      "description": "The usage check, moved but not changed by this change, had no test.",
+      "disposition": "fixed",
+      "response": "A test pins the line for three misuses and that gcloud is not called."
+    }
+  ]
+}
+```
