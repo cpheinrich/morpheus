@@ -47,4 +47,37 @@ The [architecture](../../architecture.md#180-optional-personal-agent-plugins) an
 
 ## Independent review
 
-Pending a fresh author-managed review of the committed candidate.
+Fresh independent high-risk review cleared the exact candidate with no findings. The reviewer verified all ten file diffs and blob IDs, traced reservation ordering, idle-only shutdown, old-client admission and rollback/legacy cleanup, and independently passed all 44 focused tests. No real installation or production operation was performed.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "cf8d566b6572a58fa227aa7a21aca4a168ba8162",
+  "reviewed": "21aba3a4c9f8e1f6011cf4cfb880b8ba25d62d7d",
+  "covered": "21aba3a4c9f8e1f6011cf4cfb880b8ba25d62d7d",
+  "authorSession": "01a2be40-3ef2-7473-9739-0b0206e04f8a",
+  "reviewerSession": "/root/review_factory481",
+  "risk": "high",
+  "elapsedMinutes": 3.966666666666667,
+  "timing": {
+    "source": "clock",
+    "durationMs": 238000,
+    "evidence": "Author observed invocation start 2026-12-28 20:15:45 UTC and completed response receipt 2026-12-28 20:19:43 UTC for /root/review_factory481. Includes tool execution and waits."
+  },
+  "outcome": "complete",
+  "summary": "Fresh independent high-risk review cleared the exact candidate with no findings. The reviewer verified all ten file diffs and blob IDs, traced reservation ordering, idle-only shutdown, old-client admission and rollback/legacy cleanup, and independently passed all 44 focused tests. No real installation or production operation was performed.",
+  "contextRead": [
+    "AGENTS.md",
+    "docs/runbooks/independent-review.md",
+    "docs/runbooks/test-quality.md",
+    ".agent/decisions.md",
+    "architecture.md",
+    "plugins/factory/README.md",
+    ".agent/worklog/2026-12-28-preserve-factory-cache.md",
+    ".agent/worklog/2026-10-25-fix-codex-claude-installer-probe.md",
+    "hq/product/roadmap/MO-26-12-28-12.06.43-preserve-factory-cache.md",
+    "hq/product/roadmap/MO-26-12-28-09.21.02-accept-opencode-review-ids.md"
+  ],
+  "findings": []
+}
+```
