@@ -42,7 +42,7 @@ Independent review conditionally cleared the fixture and audit. It found the inc
   "version": 2,
   "base": "38e97257eff3d94994b125d88bfffe1bd32b8e98",
   "reviewed": "402ffd3b056820f6557dde0eb631a68a2f732eb0",
-  "covered": "7543825e656efdbdbc799153aa681abe1cb037c8",
+  "covered": "3e9952b782d0960632cfeba03d1f0a94a84a5168",
   "authorSession": "01a2bcf1-40a1-7bf3-b545-06660119fcd0",
   "reviewerSession": "/root/morpheus_review",
   "risk": "small",
@@ -111,6 +111,23 @@ Independent review conditionally cleared the fixture and audit. It found the inc
       "disposition": "fixed",
       "response": "Explained the historical roadmap anchor in the current worklog and linked the exact December 28 baseline."
     }
+  ],
+  "followUps": [
+    {
+      "reviewerSession": "/root/morpheus_review",
+      "commit": "3e9952b782d0960632cfeba03d1f0a94a84a5168",
+      "outcome": "cleared",
+      "elapsedMinutes": 0.6352666666666666,
+      "timing": {
+        "source": "clock",
+        "durationMs": 38116,
+        "evidence": "Author transcript timestamps from follow-up invocation 2026-12-28T14:17:50.336Z to verdict 2026-12-28T14:18:28.452Z."
+      },
+      "summary": "Cleared the one-line table formatting fix. Pandoc confirmed all six rows render together, and both diff ranges passed.",
+      "scopeReason": "Remove a blank line that split the previously reviewed governance row from the evidence table."
+    }
   ]
 }
 ```
+
+The reviewer cleared the subsequent table formatting fix and confirmed with a Markdown parser that the governance finding renders as the sixth row.
