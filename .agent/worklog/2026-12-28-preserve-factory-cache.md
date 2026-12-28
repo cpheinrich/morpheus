@@ -58,6 +58,9 @@ ordinary review turn under the late-CI-correction rule.
 
 ## Independent review
 
+The late-correction reviewer also read this worklog, the independent-review runbook, the task
+roadmap and `.agent/worklog/2026-11-04-factory-task-owned-multi.md`.
+
 Fresh independent high-risk review cleared the exact candidate with no findings. The reviewer verified all ten file diffs and blob IDs, traced reservation ordering, idle-only shutdown, old-client admission and rollback/legacy cleanup, and independently passed all 44 focused tests. No real installation or production operation was performed.
 
 ```morpheus-review
@@ -102,13 +105,7 @@ Fresh independent high-risk review cleared the exact candidate with no findings.
         "evidence": "Author observed invocation start 2026-12-28 20:25:38 UTC and completed response receipt 2026-12-28 20:26:59 UTC. Includes tool execution and waits."
       },
       "scopeReason": "Late CI correction: the macOS installer fixture nested Unix sockets under the runner temporary HOME beyond the socket path limit. Only the fixture path and worklog changed.",
-      "summary": "Cleared with no findings or conditions. Reviewer verified both changed files against the prior clearance, confirmed runtime and assertions unchanged, and independently passed all nine installer tests without a TMPDIR override.",
-      "contextRead": [
-        ".agent/worklog/2026-12-28-preserve-factory-cache.md",
-        "docs/runbooks/independent-review.md",
-        "hq/product/roadmap/MO-26-12-28-12.06.43-preserve-factory-cache.md",
-        ".agent/worklog/2026-11-04-factory-task-owned-multi.md"
-      ]
+      "summary": "Cleared with no findings or conditions. Reviewer verified both changed files against the prior clearance, confirmed runtime and assertions unchanged, and independently passed all nine installer tests without a TMPDIR override."
     }
   ]
 }
