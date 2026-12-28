@@ -61,7 +61,7 @@ textarea{width:100%;min-height:80px;resize:vertical;font:inherit;color:var(--qa-
 textarea:disabled{opacity:.5}select{font:inherit}
 label{display:flex;align-items:center;gap:6px}
 .batch-notes{display:grid;gap:5px;padding:12px 16px 0;font-weight:600}.batch-notes textarea{min-height:58px;font-weight:400}
-.status{min-height:1.3em;font-size:12px;color:var(--qa-muted);margin:0}.status.ok{color:var(--qa-ok)}.status.err{color:#d93025}
+.status{overflow-wrap:anywhere;user-select:text;min-height:1.3em;font-size:12px;color:var(--qa-muted);margin:0}.status.ok{color:var(--qa-ok)}.status.err{color:#d93025}
 button{font:inherit;color:var(--qa-fg);background:transparent;border:1px solid var(--qa-rule);border-radius:6px;padding:6px 10px;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
 button.primary{background:var(--qa-fg);color:var(--qa-bg);border-color:var(--qa-fg);font-weight:600;padding:8px 12px}
@@ -322,7 +322,11 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
   function persist(): void {
     if (!saveSession(storage, key, session)) setStatus("This browser would not keep the draft; it is lost on reload.", "err");
   }
+  let statusVersion = 0;
+  let copyTimer: number | undefined;
   function setStatus(message: string, kind: "" | "ok" | "err" = ""): void {
+    statusVersion++;
+    window.clearTimeout(copyTimer);
     statusEl.textContent = message;
     statusEl.className = `status ${kind}`.trim();
   }
@@ -507,11 +511,32 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     session = next;
     render();
     setStatus("Sending…");
+    // Safari needs the write inside the click. Release the text only for a matching receipt.
+    let confirm: (saved: boolean) => void = () => {};
+    const clipboard = (async () => {
+      try {
+        if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+          const saved = new Promise<boolean>(resolve => { confirm = resolve; });
+          const text = saved.then(ok => {
+            if (!ok) throw new Error("Unconfirmed batch");
+            return new Blob([frozen.batch.batchId], { type: "text/plain" });
+          });
+          // A browser can reject the write before it consumes the deferred data.
+          void text.catch(() => {});
+          await navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+        } else {
+          if (!await new Promise<boolean>(resolve => { confirm = resolve; })) return false;
+          await navigator.clipboard.writeText(frozen.batch.batchId);
+        }
+        return true;
+      } catch { return false; }
+    })();
     let receipt: unknown;
     try {
       receipt = await submit(structuredClone(frozen.batch));
     } catch (error) {
       if (mounted && canCorrect && error instanceof WebQaRejectedError && session.pending) {
+        confirm(false);
         busy = false;
         update({ ...session, pending: { ...session.pending, state: "rejected" } });
         setStatus(error.message, "err");
@@ -519,12 +544,25 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
       }
     }
     busy = false;
-    if (!mounted) return;
     const result = settle(session, receipt);
+    confirm(result.outcome !== "unconfirmed");
+    if (!mounted) return;
     session = result.session;
     persist();
     render();
-    setStatus(outcomeMessage(result.outcome, frozen.batch.comments.length), result.outcome === "saved" || result.outcome === "queued" ? "ok" : "err");
+    const message = outcomeMessage(result.outcome, frozen.batch.comments.length);
+    const kind = result.outcome === "saved" || result.outcome === "queued" ? "ok" : "err";
+    setStatus(message, kind);
+    const version = statusVersion;
+    if (result.outcome === "unconfirmed") return;
+    const copied = await clipboard;
+    if (!mounted || version !== statusVersion) return;
+    if (!copied) {
+      setStatus(message + " Copy batch ID manually: " + frozen.batch.batchId, kind);
+      return;
+    }
+    setStatus(message + " Batch ID copied to clipboard.", kind);
+    copyTimer = window.setTimeout(() => setStatus(message, kind), 5000);
   }
 
   // ---- page events ----------------------------------------------------------------------------
@@ -609,6 +647,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
   function unmount(): void {
     if (!mounted) return;
     mounted = false;
+    window.clearTimeout(copyTimer);
     task?.abort();
     window.removeEventListener("mousedown", resetControlClick, true);
     window.removeEventListener("click", onClick, true);

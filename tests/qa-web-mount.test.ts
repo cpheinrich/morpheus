@@ -145,7 +145,7 @@ describe("mountWebQa", () => {
       comments: [{ text: "Price is cut off", path: "/billing", scope: "view", x: 0.25, y: 0.25, viewportWidth: 1024, viewportHeight: 768, scrollX: 0, scrollY: 0, anchor: "plan-card" }],
     });
     expect(JSON.stringify(batch)).not.toMatch(/Jane|SECRET_VALUE|Plan for|<|"id"/);
-    expect(status()).toBe("Saved 1 comment.");
+    expect(status()).toBe("Saved 1 comment. Copy batch ID manually: " + batch.batchId);
     expect(stored().drafts).toEqual([]);
     expect(stored().pending).toBeNull();
   });
@@ -306,7 +306,7 @@ describe("mountWebQa", () => {
     await flush();
     expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0]);
     expect(submit.mock.calls[1]![0].comments.map(c => c.text)).toEqual(["First"]);
-    expect(status()).toBe("Saved 1 comment.");
+    expect(status()).toContain("Saved 1 comment.");
     expect(stored().drafts.map((d: { text: string }) => d.text)).toEqual(["Second"]);
   });
 
@@ -355,7 +355,7 @@ describe("mountWebQa", () => {
     await flush();
     expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0]);
     expect(submit.mock.calls[0]![0]).toMatchObject({ buildAndDeploy: true, makeFeatureFlag: true });
-    expect(status()).toBe("Saved 1 comment; build and deploy queued.");
+    expect(status()).toContain("Saved 1 comment; build and deploy queued.");
     expect(build!.checked).toBe(false);
 
     build!.checked = false; build!.dispatchEvent(new Event("change"));

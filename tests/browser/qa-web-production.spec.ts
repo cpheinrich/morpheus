@@ -25,6 +25,7 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
       ProductionQA.mountWebQa({
         project: "Fixture", accountKey: "test", canBuild: true, onClose() {},
         submit: async batch => {
+          document.body.dataset.batch = batch.batchId;
           document.body.dataset.notes = batch.notes;
           document.body.dataset.featureFlag = String(batch.makeFeatureFlag);
           document.body.dataset.evidence = String(Object.hasOwn(batch.comments[0], "evidence"));
@@ -32,6 +33,13 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
         }
       });
     ` });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        async write(items: ClipboardItem[]) {
+          document.body.dataset.copied = await (await items[0]!.getType("text/plain")).text();
+        },
+      } });
+    });
     await expect(page.getByText(/Right-click the page to add a comment/)).toBeVisible();
     if (process.env.QA_EVIDENCE_DIR) {
       await mkdir(process.env.QA_EVIDENCE_DIR, { recursive: true });
@@ -55,7 +63,10 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
     await expect(page.getByLabel("Notes")).toHaveValue("");
     await expect(page.locator("body")).toHaveAttribute("data-feature-flag", "true");
     await expect(page.locator("body")).toHaveAttribute("data-evidence", "false");
-    await expect(page.getByRole("status")).toHaveText("Saved 1 comment; build and deploy queued.");
+    await expect(page.getByRole("status")).toContainText("Batch ID copied to clipboard.");
+    await expect(page.locator("body")).toHaveAttribute("data-copied", (await page.locator("body").getAttribute("data-batch"))!);
+    if (process.env.QA_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `copied-${viewport.width}-${testInfo.project.name}.png`) });
+    await expect(page.getByRole("status")).toHaveText("Saved 1 comment; build and deploy queued.", { timeout: 7000 });
   });
 }
 
@@ -206,7 +217,7 @@ test("freezes redacted JPEG pixels at each pin and retries the exact batch acros
   await page.reload();
   await mountEvidence(page, bundle);
   await page.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved 2 comments.");
+  await expect(page.getByRole("status")).toContainText("Saved 2 comments.");
   expect(requests).toHaveLength(2);
   expect(requests[1]).toBe(requests[0]);
   expect((JSON.parse(requests[0]!) as WebQaBatch).comments.map(pin => pin.evidence)).toEqual(placed.map(pin => pin.evidence));
@@ -231,7 +242,7 @@ test("makes a pin's capture failure visible and still sends the feedback", async
   await expect(page.getByText("Screenshot unavailable: page exceeds capture limits", { exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Comment" }).fill("Feedback without a screenshot");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText("Saved 1 comment.");
+  await expect(page.getByRole("status")).toContainText("Saved 1 comment.");
   expect(posted[0]?.comments[0]).toMatchObject({ text: "Feedback without a screenshot", scope: "page", evidence: { input: "right-click", status: { kind: "unavailable", reason: "snapshot-limit" } } });
 });
 
