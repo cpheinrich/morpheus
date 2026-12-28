@@ -1,70 +1,136 @@
 import { z } from "zod";
 import { spawnSync } from "node:child_process";
-import { canUse, namesOf, applies, googleStore, managerSchema, type Item, type Manager, type Store } from "./catalog.js";
-import { runChild, validate } from "./google.js";
+import { canUse, namesOf, applies, googleStore, managerSchema, prefix, Denied, Failed, MissingResource, type Item, type Manager, type Store } from "./catalog.js";
+import { CredentialsError, runChild, validate } from "./google.js";
+
+// Recovery is for an outage and never for a refusal, so every failure says which it is.
+// Each message is written here. Provider and subprocess text is never passed through.
+const refusal = " This is an access denial, not an outage. Do not use github-fallback for it.";
+const fail = (message: string): never => { throw new CredentialsError(message); };
+
+function gcloud(args: string[], failed: string) {
+  const result = spawnSync("gcloud", args, {
+    encoding: "utf8", timeout: 30000, env: { ...process.env, CLOUDSDK_CORE_DISABLE_FILE_LOGGING: "true" },
+  });
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+    fail("gcloud is not installed here. HQ secrets are read with a Google identity. Install the Google Cloud CLI.");
+  }
+  if (result.status !== 0) fail(failed);
+  return result.stdout?.trim() ?? "";
+}
 
 function operator() {
-  const result = spawnSync("gcloud", ["auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet"], {
-    encoding: "utf8", timeout: 30000,
-  });
-  if (result.status !== 0) throw new Error("Google authentication required");
-  return z.email().parse(result.stdout.trim().toLowerCase());
+  const active = gcloud(["auth", "list", "--filter=status:ACTIVE", "--format=value(account)", "--quiet"],
+    "gcloud could not list its accounts. Check the Google Cloud CLI installation.");
+  const account = z.email().safeParse(active.toLowerCase());
+  return account.success ? account.data : fail("gcloud has no active account here. Sign in with the enrolled Google identity.");
 }
 
 export function localStore(config: Manager) {
-  const result = spawnSync("gcloud", ["auth", "print-access-token", ...config.account ? ["--account=" + config.account] : [], "--quiet", "--no-log-http", "--verbosity=error"], {
-    encoding: "utf8", timeout: 30000, env: { ...process.env, CLOUDSDK_CORE_DISABLE_FILE_LOGGING: "true" },
-  });
-  if (result.status || !result.stdout?.trim()) throw new Error("Google authentication failed");
-  return googleStore(config.project, config.manager, result.stdout.trim());
+  const who = config.account ?? "the active account";
+  const token = gcloud(["auth", "print-access-token", ...config.account ? ["--account=" + config.account] : [], "--quiet", "--no-log-http", "--verbosity=error"],
+    "gcloud could not issue a token for " + who + ". Its login may have expired. Sign in again.");
+  if (!token) fail("gcloud returned no token for " + who + ". Sign in again.");
+  return googleStore(config.project, config.manager, token);
 }
 
-export async function loadFields(store: Store, items: Item[]) {
+// Names the cause of one failed read. `what` is the thing that was being read.
+function explain(error: unknown, what: string, who: string): never {
+  if (error instanceof CredentialsError) throw error;
+  if (error instanceof Denied) fail(who + " may not read " + what + "." + refusal);
+  if (error instanceof MissingResource) fail("Not found: " + what + ". Check the pointer, or run again if HQ just saved a change.");
+  if (error instanceof Failed) fail("Secret Manager answered HTTP " + error.status + " for " + what + ". Run again if HQ just saved a change. Otherwise this may be an outage.");
+  if (error instanceof z.ZodError || error instanceof SyntaxError) fail("Could not parse " + what + ". Update Morpheus.");
+  return fail("Secret Manager did not answer for " + what + ". This may be an outage.");
+}
+
+export async function loadFields(store: Store, items: Item[], who = "This account") {
   const values = [];
   for (const item of items) {
     for (const field of item.fields) {
       const { name, file, version } = field;
       const resource = "/" + store.base + item.id + "/versions/" + version;
-      const response = await store.request(resource + ":access");
+      const response = await store.request(resource + ":access").catch(error => explain(error, name, who));
       const data = Buffer.from(response.payload.data, "base64");
       const entry = file ? { file: name } : name;
-      validate(entry, data);
+      try { validate(entry, data); } catch { fail(name + " holds bytes its format does not allow. Save it again in HQ."); }
       values.push({ entry, data, aliases: field.aliases });
     }
   }
   return values;
 }
 
+// Keeps only declared names. A field declared by an alias alone is delivered under that alias.
+export function declared(items: Item[], names: string[]) {
+  const wanted = new Set(names);
+  return items.map(item => ({ ...item, fields: item.fields.flatMap(field => {
+    const [name, ...aliases] = namesOf(field).filter(n => wanted.has(n));
+    return name ? [{ ...field, name, aliases }] : [];
+  }) })).filter(item => item.fields.length);
+}
+
+function select(config: Manager, items: Item[]) {
+  if (!config.account && items.some(i => i.readers)) fail("This manager shares entries by Google account. Add account to the pointer.");
+  const visible = items.filter(i => canUse(i, config.account) && applies(i, config.consumer));
+  const available = visible.flatMap(i => i.fields.flatMap(namesOf));
+  const selected = config.names ? declared(visible, config.names) : visible;
+  const loaded = new Set(selected.flatMap(i => i.fields.flatMap(namesOf)));
+  const absent = (config.names ?? []).filter(n => !available.includes(n));
+  return { selected, undeclared: available.filter(n => !loaded.has(n)),
+    missing: absent.length ? "Declared here but not in the catalog for " + config.consumer + ": " + absent.join(", ") + "." : "" };
+}
+
+function usage(action: string, args: string[]) {
+  if (action === "run" ? args[0] !== "--" || !args[1] : args.length || !["list", "setup", "sync", "doctor"].includes(action)) {
+    fail("Manage entries in HQ. Use list, doctor or run -- <trusted-command>.");
+  }
+}
+
+async function snapshot(config: Manager, who: string) {
+  const catalog = "the catalog " + prefix(config.manager) + "catalog in " + config.project;
+  const store = localStore(config);
+  const read = () => store.read().catch(error => explain(error, catalog, who));
+  const { items, etag } = await read();
+  const chosen = select(config, items);
+  return { ...chosen, items, load: async () => {
+    const values = await loadFields(store, chosen.selected, who);
+    // A concurrent rotate, scope change or deletion invalidates the complete snapshot.
+    if ((await read()).etag !== etag) fail("The catalog changed while it was being read. Run again.");
+    return values;
+  } };
+}
+
+async function managed(config: Manager, action: string, args: string[], cwd: string) {
+  usage(action, args);
+  if (config.account === "active") config.account = operator();
+  const { selected, undeclared, missing, items, load } = await snapshot(config, config.account ?? "The active account");
+  if (action === "list") {
+    for (const item of selected) for (const field of item.fields) console.log(namesOf(field).join("\n"));
+    return 0;
+  }
+  if (action !== "run") {
+    if (missing) fail(missing + " Add them in HQ or remove them from the pointer.");
+    console.log("Verified " + (await load()).length + " HQ fields for " + config.consumer + ".");
+    if (undeclared.length) console.log("Not declared here, so not loaded: " + undeclared.join(", ") + ".");
+    return 0;
+  }
+  // A missing value is the child's to report. Refusing here would let one deletion stop every command.
+  if (missing) console.error(missing);
+  return await runChild(await load(), args.slice(1), cwd, items.flatMap(i => i.fields.flatMap(namesOf)))
+    .catch(() => fail("Could not run the trusted command or clean up temporary credentials."));
+}
+
 export async function managedCredentials(raw: unknown, action: string, args: string[], cwd: string) {
   try {
-    const config = managerSchema.parse(raw);
+    const config = managerSchema.safeParse(raw);
+    if (!config.success) return fail("The HQ secrets pointer is not valid. It takes provider, project, manager, consumer, and optionally account and names.");
     if (action === "status") {
-      console.log("HQ secrets: " + config.project + "/" + config.manager + " (" + config.consumer + ")");
+      console.log("HQ secrets: " + config.data.project + "/" + config.data.manager + " (" + config.data.consumer + ")");
       return 0;
     }
-    if (action === "run" ? args[0] !== "--" || !args[1] : args.length || !["list", "setup", "sync", "doctor"].includes(action)) {
-      console.error("Manage entries in HQ. Use list, doctor or run -- <trusted-command>.");
-      return 1;
-    }
-    if (config.account === "active") config.account = operator();
-    const store = localStore(config);
-    const { items, etag } = await store.read();
-    if (!config.account && items.some(i => i.readers)) throw new Error("Team account required");
-    const visible = items.filter(i => canUse(i, config.account) && applies(i, config.consumer));
-    if (action === "list") {
-      for (const item of visible) for (const field of item.fields) console.log(namesOf(field).join("\n"));
-      return 0;
-    }
-    const values = await loadFields(store, visible);
-    // A concurrent rotate, scope change or deletion invalidates the complete snapshot.
-    if ((await store.read()).etag !== etag) throw new Error("Catalog changed");
-    if (action !== "run") {
-      console.log("Verified " + values.length + " HQ fields for " + config.consumer + ".");
-      return 0;
-    }
-    return await runChild(values, args.slice(1), cwd, items.flatMap(i => i.fields.flatMap(namesOf)));
-  } catch {
-    console.error("HQ credentials unavailable. Check Google login, manager configuration and access.");
+    return await managed(config.data, action, args, cwd);
+  } catch (error) {
+    console.error(error instanceof CredentialsError ? error.message : "HQ credentials unavailable for a reason this CLI does not name. Check Google login, manager configuration and access.");
     return 1;
   }
 }

@@ -1,11 +1,15 @@
 import { z } from "zod";
 export const projectId = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/);
 export const slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
-export const managerSchema = z.strictObject({
-    provider: z.literal("hq-secrets"), project: projectId, manager: slug, consumer: slug, account: z.union([z.email(), z.literal("active")]).optional(),
-});
 const reserved = /^(PATH$|HOME$|SHELL$|ENV$|IFS$|TMPDIR$|BASH|ZDOTDIR$|LD_|DYLD_|NODE_|NPM_|GIT_|PYTHON|RUBY|PERL|JAVA_TOOL_OPTIONS$|CLOUDSDK_(?!AUTH_CREDENTIAL_FILE_OVERRIDE$)|MORPHEUS_)/;
 export const key = z.string().regex(/^[A-Z][A-Za-z0-9_]{0,126}$/).refine(name => !reserved.test(name));
+// The reserved list above is a denylist, so it only stops the names its author thought of.
+// `names` is the checkout's own list: nothing the catalog adds later reaches a child
+// until a reviewed change to the pointer names it.
+export const managerSchema = z.strictObject({
+    provider: z.literal("hq-secrets"), project: projectId, manager: slug, consumer: slug, account: z.union([z.email(), z.literal("active")]).optional(),
+    names: z.array(key).min(1).optional(),
+});
 const field = z.strictObject({
     name: key, aliases: z.array(key).max(6).optional(), file: z.boolean(), version: z.string().regex(/^[1-9][0-9]{0,18}$/),
 });
@@ -31,6 +35,16 @@ export const canUse = (i, account) => !i.readers || !!account && (i.readers === 
 export const applies = (i, project) => !i.deleted && i.pending !== "grant" && i.pending !== "activate" && (i.projects === "*" || i.projects.includes(project));
 export class MissingResource extends Error {
 }
+// A refusal and an outage call for different responses, so they are different errors.
+export class Denied extends Error {
+}
+export class Failed extends Error {
+    status;
+    constructor(status) {
+        super("Secret Manager request failed");
+        this.status = status;
+    }
+}
 export function googleStore(project, manager, token) {
     const root = "https://secretmanager.googleapis.com/v1/projects/" + projectId.parse(project) + "/secrets";
     const base = prefix(manager);
@@ -42,8 +56,10 @@ export function googleStore(project, manager, token) {
         });
         if (response.status === 404)
             throw new MissingResource();
+        if (response.status === 401 || response.status === 403)
+            throw new Denied();
         if (!response.ok)
-            throw new Error("Secret Manager request failed");
+            throw new Failed(response.status);
         return response.json();
     }
     async function read() {

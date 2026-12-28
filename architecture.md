@@ -4906,3 +4906,8 @@ share catalog metadata. Roster changes require explicit IAM reconciliation.
 Teams can commit a shared HQ enrollment alongside the retained companion.
 The CLI pins the active Google account and only uses the companion for an
 explicit github-fallback invocation when enrolled.
+
+A pointer may list `names`. The CLI then fetches and delivers only those, so a variable
+added to the catalog reaches a checkout's commands only after its pointer names it. A
+failed read names its cause and says whether it is a refusal or a possible outage, since
+recovery applies only to an outage.

@@ -231,3 +231,24 @@ current legacy credential. Never use recovery to override a denial, project
 restriction, removal or rotation. Check with an admin if uncertain. No
 automatic failover or dual writes. The old copies can be stale. Never add
 new secrets there. Keep the repositories until a separate retirement decision.
+
+### Declared names and named failures
+
+A pointer may list the names its checkout accepts:
+
+```json
+{"provider":"hq-secrets","project":"example-project","manager":"team","consumer":"app","account":"active","names":["API_TOKEN","SIGNING_KEY"]}
+```
+
+With `names`, list, doctor and run load only those names. A field declared by an alias
+alone arrives under that alias. No other catalog field is fetched, and an inherited
+variable with a catalog name is still removed from the child. Doctor fails on a declared
+name the catalog lacks and lists what it did not load. Run warns and starts the command.
+Without `names` every catalog field for the consumer is delivered, so a variable saved in
+HQ reaches commands at once. Declare names when a change to a command's environment
+should need a reviewed pull request. A private Git-common pointer replaces the committed
+one whole, including its names.
+
+Each failure prints one line naming its cause and no provider text. A refusal says it is
+an access denial, not an outage, and recovery never applies to it. Only a line that says
+"may be an outage" describes the case github-fallback exists for.
