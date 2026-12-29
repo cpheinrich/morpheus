@@ -50,7 +50,7 @@ The independent reviewer found no trust regression and conditionally cleared the
   ],
   "findings": [
     {
-      "id": "R1",
+      "id": "R-1",
       "severity": "substantive",
       "description": "The independent review runbook still directed reviewers to a floating workflow and an event-base executable on every target, which would misidentify the checker on non-main PRs.",
       "paths": [
@@ -65,7 +65,7 @@ The independent reviewer found no trust regression and conditionally cleared the
         ],
         "evidence": "Compare the corrected paragraph with both caller pins and checkout and install conditions, run git diff --check and morpheus review validate."
       },
-      "conditionMet": "Both callers pin c2059b3. Verified the public workflow uses protected main for the generator, checks repository ID and main target before building the exact event base, and otherwise installs published checks. git diff --check passed. The record is checked with morpheus review validate before push."
+      "conditionMet": "Both callers pin c2059b3. Verified the public workflow uses protected main for the generator, checks repository ID and main target before building the exact event base, and otherwise installs published checks. git diff --check passed. morpheus review validate initially rejected the two-character finding ID R1. Recorded the same finding as R-1 and repeated validation."
     }
   ]
 }
