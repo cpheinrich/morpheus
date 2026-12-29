@@ -20,7 +20,7 @@ Independent review found the retry method exceeded the complexity limit. Extract
   "version": 2,
   "base": "ac0e98d62712a34b024412a7a00293d71a42204a",
   "reviewed": "1f664e70eb7060720958474193999d3443258cd9",
-  "covered": "baef562847d971b9b6f4ce0f67a1276118e659b6",
+  "covered": "cb90673410e58a5086c70a3c0c0a8f5bf5fcd541",
   "authorSession": "01a2bf0d-820c-7122-bc93-529714914bff",
   "reviewerSession": "/root/review_transcription",
   "risk": "high",
@@ -43,7 +43,7 @@ Independent review found the retry method exceeded the complexity limit. Extract
   ],
   "findings": [
     {
-      "id": "R1",
+      "id": "R01",
       "severity": "substantive",
       "description": "retryTranscription exceeded CCN 15.",
       "paths": [
