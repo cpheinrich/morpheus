@@ -116,16 +116,20 @@ extension ScreenCommentSession {
                 try self.commitTranscript(words, at: i, uid: uid)
             } catch {
                 guard let self, self.transcriptions[id]?.token == token else { return }
-                if error is ScreenQAAuthenticationError {
-                    self.unauthorizedClips.insert(id)
-                } else {
-                    self.unauthorizedClips.remove(id)
-                }
-                self.uploadError = self.transcriptionFailure(id)
+                self.recordTranscriptionFailure(error, id: id)
             }
             if self?.transcriptions[id]?.token == token { self?.transcriptions[id] = nil }
         }
         transcriptions[id] = (token, task)
+    }
+
+    private func recordTranscriptionFailure(_ error: Error, id: String) {
+        if error is ScreenQAAuthenticationError {
+            unauthorizedClips.insert(id)
+        } else {
+            unauthorizedClips.remove(id)
+        }
+        uploadError = transcriptionFailure(id)
     }
 
     func transcriptionFailure(_ id: String) -> String {
