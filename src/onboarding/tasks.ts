@@ -130,6 +130,8 @@ async function workflowText(root: string): Promise<string> {
   }
 }
 
+const PROJECT_CHECKS = "morpheus-enterprises/morpheus-workflows/.github/workflows/";
+
 export const TASKS: Task[] = [
   // ---------------------------------------------------------------- repo ---
   {
@@ -196,8 +198,11 @@ export const TASKS: Task[] = [
     group: "CI and protection",
     title: "CI delegates to the Morpheus reusable workflows",
     why: "Improving CI everywhere becomes one commit here rather than a change in every repo.",
-    how: "uses: cpheinrich/morpheus/.github/workflows/node-ci.yml@main",
-    detect: async (root) => (await workflowText(root)).includes("cpheinrich/morpheus/.github/workflows"),
+    how: `uses: ${PROJECT_CHECKS}pm-check.yml@main`,
+    detect: async (root) => {
+      const text = await workflowText(root);
+      return text.includes(PROJECT_CHECKS) || text.includes("cpheinrich/morpheus/.github/workflows/");
+    },
   },
   {
     id: "pm-check",

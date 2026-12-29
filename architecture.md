@@ -1930,6 +1930,10 @@ GitHub repository ID `1315563549`. Only that repository follows its current owne
 `github.repository`. Callers of those original workflows still fetch tooling from
 `cpheinrich/morpheus`.
 
+New projects call the standalone PM and PR workflows at `@main`, including PR metadata
+events. Onboarding recognizes both the original and standalone workflow paths. Scaffolding
+preserves existing workflow files.
+
 Morpheus CI and review metadata pin the same reviewed commit of `pr-check.yml` from
 `morpheus-enterprises/morpheus-workflows`. Update both pins together. The generator comes
 from the library’s protected main. For Morpheus PRs targeting main, the generator
@@ -2486,7 +2490,7 @@ rebuilding the CLI in a second job:
 ```yaml
 jobs:
   pm:
-    uses: cpheinrich/morpheus/.github/workflows/pm-check.yml@main
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/pm-check.yml@main
     with:
       hq-rules-path: infra/firebase/firestore.rules
 ```

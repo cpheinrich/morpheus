@@ -182,6 +182,18 @@ describe("detection outranks the file, except when it cannot answer", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it.each([
+    ["morpheus-enterprises/morpheus-workflows", true],
+    ["cpheinrich/morpheus", true],
+    ["example/morpheus-workflows", false],
+  ] as const)("recognizes the workflow provider %s", async (repository, expected) => {
+    const workflows = join(dir, ".github/workflows");
+    await mkdir(workflows, { recursive: true });
+    await writeFile(join(workflows, "ci.yml"), `jobs:\n  pm:\n    uses: ${repository}/.github/workflows/pm-check.yml@main\n`);
+    const task = TASKS.find((candidate) => candidate.id === "workflows");
+    expect(await task?.detect?.(dir)).toBe(expected);
+  });
+
   it("overrides a hand-ticked box for something it can see is false", async () => {
     await mkdir(join(dir, "hq"), { recursive: true });
     await writeFile(

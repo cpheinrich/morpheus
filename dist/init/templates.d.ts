@@ -113,8 +113,7 @@ export declare const PR_CHECK_CALLER_IF: string;
  * day one teaches people to ignore red CI, which costs more than the workflow
  * was worth.
  *
- * The convention checks are toolchain-agnostic — they build the Morpheus CLI
- * from a checkout — so every project gets those.
+ * Every project can run the standalone checks without installing the CLI.
  */
 export declare const ci: (opts?: {
     node: boolean;
