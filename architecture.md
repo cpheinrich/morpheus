@@ -1927,8 +1927,17 @@ Tests are first-class. Agents update tests in the same PR as the code, enforced 
 
 Shared PM, PR, agent review, heartbeat and iOS tooling checkouts recognize Morpheus by
 GitHub repository ID `1315563549`. Only that repository follows its current owner via
-`github.repository`. Other callers continue to fetch the released tool from `cpheinrich/morpheus`.
-The PR checker still uses the event base commit for Morpheus and protected main for consumers.
+`github.repository`. Callers of those original workflows still fetch tooling from
+`cpheinrich/morpheus`.
+
+Morpheus CI and review metadata pin the same reviewed commit of `pr-check.yml` from
+`morpheus-enterprises/morpheus-workflows`. Update both pins together. The generator comes
+from the library’s protected main. For Morpheus PRs targeting main, the generator
+builds the allowed checks from a separate checkout of the exact event base. Other PRs use
+the published checks. Neither path loads checker code from the proposed change. When adding
+a checker dependency, verify the standalone refresh against the candidate and land any
+required public input or dependency updates in the workflow library first.
+
 Import review verification uses the same repository ID. The read-only metadata job binds
 receipts and PRs to the event repository's current full name. Manager commands run in a
 separate controller and retain their explicit target.

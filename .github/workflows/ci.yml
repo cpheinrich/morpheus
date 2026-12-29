@@ -195,9 +195,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Keep merge authority on protected main. The node job tests the candidate
+    # Pin the reviewed workflow. The node job tests the candidate
     # checker and workflow contracts against synthetic PRs.
-    uses: cpheinrich/morpheus/.github/workflows/pr-check.yml@main
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/pr-check.yml@c2059b357b50065730acad22d5180f7ca301e005
 
   # Verifier rung 2. Advisory by design — it never blocks the merge, and it
   # reports itself as skipped rather than green when no key is configured.
