@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error operational workflow script is intentionally JavaScript
 import { candidateReceipt, parseReviewDecision, requireReviewedCheckout, reviewDecisionFromSession, reviewMarker, reviewPrerequisitesReady, validTestMerge } from "../scripts/security-import-review.mjs";
@@ -82,4 +86,31 @@ describe("review-only Security candidate admission", () => {
     expect(reviewMarker(hold)).toEqual(expect.objectContaining({ verdict: "hold", attempt: 2 }));
     expect(reviewMarker(hold.replace('"attempt":2', '"attempt":3'))).toBeNull();
   });
+});
+
+it("addresses the current repository for verification and refuses other identities before API access", () => {
+  const dir = mkdtempSync(join(tmpdir(), "import-proof-"));
+  const log = join(dir, "calls");
+  try {
+    writeFileSync(join(dir, "gh"), '#!/bin/sh\necho "$*" >> "$LOG"\necho "{}"\n', { mode: 0o755 });
+    const verify = (repository: string, id?: string) => spawnSync(process.execPath,
+      ["scripts/security-import-review.mjs", "verify-pr", "42", head], {
+        encoding: "utf8",
+        env: { PATH: dir, LOG: log, GITHUB_REPOSITORY: repository, GITHUB_REPOSITORY_ID: id },
+      });
+    for (const result of [verify("cpheinrich/morpheus"), verify("cpheinrich/morpheus", "123"),
+      verify("new-owner/other", "1315563549")]) {
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Expected Morpheus repository identity");
+    }
+    expect(existsSync(log)).toBe(false);
+    for (const owner of ["cpheinrich", "new-owner"]) {
+      const result = verify(owner + "/morpheus", "1315563549");
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe("false\n");
+    }
+    expect(readFileSync(log, "utf8")).toBe("api repos/cpheinrich/morpheus/pulls/42\napi repos/new-owner/morpheus/pulls/42\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

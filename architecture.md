@@ -1929,6 +1929,9 @@ Shared PM, PR, agent review, heartbeat and iOS tooling checkouts recognize Morph
 GitHub repository ID `1315563549`. Only that repository follows its current owner via
 `github.repository`. Other callers continue to fetch the released tool from `cpheinrich/morpheus`.
 The PR checker still uses the event base commit for Morpheus and protected main for consumers.
+Import review verification uses the same repository ID. The read-only metadata job binds
+receipts and PRs to the event repository's current full name. Manager commands run in a
+separate controller and retain their explicit target.
 Static workflow references must migrate separately before changing repository visibility.
 
 Morpheus's own PR CI selects expensive jobs from a verified cumulative diff;

@@ -13,4 +13,5 @@
 export declare function trunkChanges(base: string): string[];
 /** Read only commits contributed by the PR head, excluding integrated trunk commits. */
 export declare function prCommitMessages(base: string, head: string, cwd?: string): string[] | null;
+export declare function securityImportVerified(env: NodeJS.ProcessEnv): boolean;
 export declare function pr(productDir: string, base: string): Promise<number>;

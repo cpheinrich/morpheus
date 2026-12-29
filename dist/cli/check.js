@@ -111,6 +111,9 @@ function projectVisualEvidencePolicy() {
         return unreadableVisualEvidencePolicy(error instanceof Error ? error.message : String(error));
     }
 }
+export function securityImportVerified(env) {
+    return env["GITHUB_REPOSITORY_ID"] === "1315563549" && env["MORPHEUS_SECURITY_IMPORT_VERIFIED"] === "true";
+}
 export async function pr(productDir, base) {
     let reviewEvent = {};
     try {
@@ -140,8 +143,7 @@ export async function pr(productDir, base) {
         agentReview: usesManagerReview(labels) ? checkManagerReview({ ...review, labelActor, clearedHead }) : checkLocalReview(review),
         // The separate CI proof job reads live GitHub App receipts with read-only checks access.
         // This flag is accepted only in Morpheus's own workflow; other repositories cannot opt in.
-        securityImportVerified: process.env["GITHUB_REPOSITORY"] === "cpheinrich/morpheus" &&
-            process.env["MORPHEUS_SECURITY_IMPORT_VERIFIED"] === "true",
+        securityImportVerified: securityImportVerified(process.env),
         body: prBody(),
         title: prTitle(),
         commitMessages: prCommitMessages(target, head),
