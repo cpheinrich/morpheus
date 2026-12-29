@@ -2916,3 +2916,10 @@ Considered @google-cloud/secret-manager 8.1.1 (December 17, google-gax dependenc
 The CLI already has a gcloud identity and the host already supplies credentials.
 Avoid a second token discovery mechanism. Project filters select bindings within
 one trust group. They do not grant or restrict Google access.
+
+## Screen QA refreshes only on explicit authentication rejection — 2026-12-28
+
+MO-26-12-28-15.55.47. Considered swift-concurrency-retry 1.0.0 (March 2025,
+no package dependencies). One owner-bound credential refresh needs no backoff
+or retry scheduler. Keep this policy in Screen QA and leave credential storage
+and HTTP status mapping with each host.

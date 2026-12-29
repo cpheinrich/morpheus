@@ -534,3 +534,13 @@ finds a missed update. Commit pending task edits first. If the declaration and l
 disagree or the pinned tag moved, recover a known-good pair without discarding unrelated edits.
 From the repository root, run `morpheus ios swift-pin update`. Include changed lockfiles and any changed declarations
 in the same PR, record the bump, rerun the affected tests and have the final candidate reviewed.
+
+### Recovering authenticated Screen QA transcription
+
+Wrap each immutable audio request in `transcribeScreenQAClip(isCurrentOwner:attempt:)`.
+The attempt receives false first. Map only HTTP 401 to
+`ScreenQAAuthenticationError.unauthorized`. A second attempt receives true and must
+force a new credential for the original owner. Recheck the owner after awaiting
+credentials and before transmitting audio. Propagate a second rejection unchanged
+so Review can explain why the saved comment needs attention. Permission denials,
+rate limits, and ambiguous transport failures should keep their original errors.

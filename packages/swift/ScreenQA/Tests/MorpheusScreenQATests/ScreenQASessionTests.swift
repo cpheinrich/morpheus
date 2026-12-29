@@ -1051,3 +1051,104 @@ struct ScreenQARecoveryQueueTests {
         #expect(session.records[0].queuedDraft != nil)
     }
 }
+
+@MainActor
+struct ScreenQAAuthenticationTests {
+    @Test func repeatedRejectionKeepsClipForManualRetry() async throws {
+        let session = makeSession()
+        let owner = UUID().uuidString
+        session.useAccount(owner)
+        defer { try? session.discard() }
+        let pin = try syntheticCandidate()
+        try session.stage(pin)
+        var allowed = false
+        try session.queueRecording(id: pin.id.uuidString, message: "Typed") {
+            return {
+                try await transcribeScreenQAClip(isCurrentOwner: { true }) { _ in
+                    guard allowed else { throw ScreenQAAuthenticationError.unauthorized }
+                    return "Recovered"
+                }
+            }
+        }
+        var sent = [String]()
+        let send: ScreenCommentSession.Sender = { record, _, _, _, _, _ in sent.append(record.message) }
+        await session.submit(currentUserID: owner, isAllowed: true, send: send)
+        #expect(sent.isEmpty)
+        #expect(session.uploadError?.contains("Sign-in") == true)
+        allowed = true
+        session.retryTranscription(pin.id.uuidString)
+        await session.submit(currentUserID: owner, isAllowed: true, send: send)
+        #expect(sent == ["Typed Recovered"])
+    }
+
+    @Test func recoversBeforeSubmittingOnce() async throws {
+        let session = makeSession()
+        let owner = UUID().uuidString
+        session.useAccount(owner)
+        defer { try? session.discard() }
+        let pin = try syntheticCandidate()
+        try session.stage(pin)
+        var attempts = [Bool]()
+        try session.queueRecording(id: pin.id.uuidString, message: "Typed") {
+            return {
+                try await transcribeScreenQAClip(isCurrentOwner: { session.userID == owner }) { refresh in
+                    attempts.append(refresh)
+                    guard refresh else { throw ScreenQAAuthenticationError.unauthorized }
+                    return "Spoken"
+                }
+            }
+        }
+        var sent = [String]()
+        await session.submit(currentUserID: owner, isAllowed: true) { record, _, _, _, _, _ in
+            sent.append(record.message)
+        }
+        #expect(attempts == [false, true])
+        #expect(sent == ["Typed Spoken"])
+    }
+
+    @Test(arguments: [true, false])
+    func boundedRetry(unauthorized: Bool) async {
+        var attempts = [Bool]()
+        do {
+            _ = try await transcribeScreenQAClip(isCurrentOwner: { true }) { refresh in
+                attempts.append(refresh)
+                if unauthorized { throw ScreenQAAuthenticationError.unauthorized }
+                throw URLError(.timedOut)
+            }
+            Issue.record("Expected failure")
+        } catch {
+            #expect(unauthorized ? error is ScreenQAAuthenticationError : error is URLError)
+        }
+        #expect(attempts == (unauthorized ? [false, true] : [false]))
+    }
+
+    @Test(arguments: [true, false])
+    func accountChangeStopsReplayAndCommit(rejected: Bool) async {
+        var owned = true
+        var calls = 0
+        do {
+            _ = try await transcribeScreenQAClip(isCurrentOwner: { owned }) { _ in
+                calls += 1
+                owned = false
+                if rejected { throw ScreenQAAuthenticationError.unauthorized }
+                return "Wrong account"
+            }
+            Issue.record("Accepted another account")
+        } catch ScreenCommentSessionError.wrongAccount {
+        } catch { Issue.record("Unexpected error") }
+        #expect(calls == 1)
+    }
+
+    @Test func cancelledRequestDoesNotReplay() async {
+        let task = Task {
+            try await transcribeScreenQAClip(isCurrentOwner: { true }) { refresh in
+                #expect(!refresh)
+                withUnsafeCurrentTask { $0?.cancel() }
+                throw ScreenQAAuthenticationError.unauthorized
+            }
+        }
+        do { _ = try await task.value; Issue.record("Expected cancellation") }
+        catch is CancellationError {}
+        catch { Issue.record("Unexpected error") }
+    }
+}
