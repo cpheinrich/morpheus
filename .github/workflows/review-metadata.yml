@@ -7,7 +7,7 @@ on:
 
 jobs:
   security-import-proof:
-    if: github.repository == 'cpheinrich/morpheus' && github.event.action == 'labeled' && github.event.label.name == 'security-import-reviewed' && github.event.pull_request.user.login == 'morpheus-security[bot]'
+    if: github.repository_id == '1315563549' && github.event.action == 'labeled' && github.event.label.name == 'security-import-reviewed' && github.event.pull_request.user.login == 'morpheus-security[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

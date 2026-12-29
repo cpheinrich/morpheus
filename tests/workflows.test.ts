@@ -604,7 +604,9 @@ describe("Morpheus-only Security import review", () => {
   it("uses the existing metadata check for a labeled Security PR without changing global CI events", async () => {
     const workflow = await readFile(join(DIR, "review-metadata.yml"), "utf8");
     expect(workflow).toContain("github.event.label.name == 'security-import-reviewed'");
-    expect(workflow).toContain("security-import-proof:");
+    expect(workflow).toContain("security-import-proof:\n    if: github.repository_id == '1315563549' && github.event.action == 'labeled'");
+    expect(workflow).toContain("github.event.pull_request.user.login == 'morpheus-security[bot]'");
+    expect(workflow).toContain("ref: ${{ github.event.pull_request.base.sha }}");
     expect(workflow).toContain("security-import-verified: ${{ needs.security-import-proof.outputs.verified == 'true' }}");
     expect(workflow).toContain("always() &&");
     const ci = await read("ci.yml") as { on?: { pull_request?: { types?: string[] } } };

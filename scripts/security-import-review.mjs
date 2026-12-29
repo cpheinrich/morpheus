@@ -3,7 +3,19 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export const REPOSITORY = "cpheinrich/morpheus";
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+// Only verify-pr runs in the repository being checked. Manager commands run in
+// a separate controller, whose GITHUB_REPOSITORY must never select their target.
+function proofRepository() {
+  const name = process.env.GITHUB_REPOSITORY;
+  if (process.env.GITHUB_REPOSITORY_ID !== "1315563549" || !/^[a-zA-Z0-9-]+\/morpheus$/.test(name ?? "")) {
+    throw new Error("Expected Morpheus repository identity for import verification");
+  }
+  return name;
+}
+
+export const REPOSITORY = isMain && process.argv[2] === "verify-pr" ? proofRepository() : "cpheinrich/morpheus";
 export const SECURITY_LOGIN = "morpheus-security[bot]";
 export const SECURITY_APP = "morpheus-security";
 export const MANAGER_APP = "morpheus-gh-manager";
@@ -340,7 +352,7 @@ function addReviewLabel(number) {
   execFileSync("gh", ["api", "--method", "POST", `repos/${REPOSITORY}/issues/${number}/labels`, "-f", `labels[]=${REVIEW_LABEL}`], { encoding: "utf8" });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain) {
   const [command, arg1, arg2, arg3] = process.argv.slice(2);
   if (command === "discover") discover();
   else if (command === "verify-pr") verifyPr(Number(arg1), arg2);

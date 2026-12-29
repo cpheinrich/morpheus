@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { prCommitMessages } from "../src/cli/check.js";
+import { prCommitMessages, securityImportVerified } from "../src/cli/check.js";
 
 describe("PR commit message extraction", () => {
   it("reads branch commits but excludes later trunk commits", () => {
@@ -25,4 +25,12 @@ describe("PR commit message extraction", () => {
     expect(prCommitMessages("main", head, root)).toEqual(["Fixes: #493"]);
     expect(prCommitMessages("missing-ref", head, root)).toBeNull();
   });
+});
+
+it("accepts the import proof only for the original repository ID and an explicit success", () => {
+  const env = { GITHUB_REPOSITORY_ID: "1315563549", MORPHEUS_SECURITY_IMPORT_VERIFIED: "true" };
+  expect(securityImportVerified({ ...env, GITHUB_REPOSITORY: "new-owner/morpheus" })).toBe(true);
+  expect(securityImportVerified({ ...env, GITHUB_REPOSITORY: "cpheinrich/morpheus", GITHUB_REPOSITORY_ID: "123" })).toBe(false);
+  expect(securityImportVerified({ ...env, GITHUB_REPOSITORY_ID: undefined })).toBe(false);
+  expect(securityImportVerified({ ...env, MORPHEUS_SECURITY_IMPORT_VERIFIED: "false" })).toBe(false);
 });
