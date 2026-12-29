@@ -3918,8 +3918,11 @@ The full normalized document text feeds MiniSearch's term postings but is not du
 result fields. Each build adapter stores one bounded precomputed excerpt for display, preserving
 full-text match coverage while keeping the private browser payload proportional to the index rather
 than the index plus another raw copy of every source document.
-Default ranking prioritizes exact record identities (complete title, path, filename or roadmap ID)
-before token scores and the result limit; ordinary topic searches retain source weighting.
+Approved pages and sections use title, route, aliases, short summary and real fragment IDs.
+Default ranking puts exact destination titles first, then exact record identities (complete
+title, path, filename or roadmap ID), then other matching destinations and finally file
+matches. Within each group token scores retain source weighting. Duplicate URLs collapse
+before applying the result limit.
 An explicit project `sourceWeight` callback replaces that default ranking policy.
 
 Each project still owns the consequential boundaries: its allowlisted content catalogue, route

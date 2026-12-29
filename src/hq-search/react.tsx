@@ -88,7 +88,7 @@ const DEFAULT_COPY: HqSearchCopy = {
   trigger: "Search HQ",
   dialogLabel: "Search HQ",
   inputLabel: "Search documents",
-  placeholder: "Search documents, plans, notes…",
+  placeholder: "Search pages, sections and files…",
   shortcut: "⌘ K",
   close: "Esc",
   loading: "Loading the HQ index…",
@@ -97,7 +97,7 @@ const DEFAULT_COPY: HqSearchCopy = {
   noResults: (query) => `No results for “${query}”.`,
   markdownKind: "Document",
   pdfKind: "PDF",
-  footer: "Searches Markdown and text-based PDFs. Images and scanned pages are matched by filename only.",
+  footer: "Search pages, sections, documents and PDFs. Scanned PDFs match by filename and path.",
 };
 
 export function HqSearchDialog({ indexUrl, classes, copy }: HqSearchDialogProps) {
@@ -253,11 +253,12 @@ export function HqSearchDialog({ indexUrl, classes, copy }: HqSearchDialogProps)
                           <div className={classNames.resultHeading}>
                             <h2 className={classNames.resultTitle}>{result.title}</h2>
                             <span className={classNames.resultKind}>
-                              {result.kind === "pdf" ? labels.pdfKind : labels.markdownKind}
+                              {result.kind === "page" ? "Page" : result.kind === "section" ? "Section" :
+                                result.kind === "pdf" ? labels.pdfKind : labels.markdownKind}
                             </span>
                           </div>
                           <p className={classNames.resultPath}>{result.path}</p>
-                          <p className={classNames.resultSnippet}>{result.snippet}</p>
+                          {result.snippet !== result.path && <p className={classNames.resultSnippet}>{result.snippet}</p>}
                         </a>
                       </li>
                     ))}

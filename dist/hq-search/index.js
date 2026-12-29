@@ -72,6 +72,23 @@ export async function loadHqSearchIndex(payload) {
         throw new Error("Unsupported HQ search index version");
     return MiniSearch.loadJSONAsync(JSON.stringify(payload.index), INDEX_OPTIONS);
 }
+function priority(result, query, roadmapId) {
+    const destination = result.kind === "page" || result.kind === "section";
+    // A section's display path is its parent's title, not the section's identity.
+    if (destination)
+        return result.title.toLocaleLowerCase() === query ? 4 : 2;
+    return exactIdentity(result, query, roadmapId) ? 3 : 1;
+}
+function uniqueDestinations(results) {
+    const seen = new Set();
+    return results.filter(({ href }) => {
+        const key = href.replace(/\/(?=[?#]|$)/, "");
+        if (seen.has(key))
+            return false;
+        seen.add(key);
+        return true;
+    });
+}
 export function searchHq(index, query, options = {}) {
     const normalized = query.trim().replace(/\bEIN\s+number\b/gi, "EIN");
     if (!normalized)
@@ -80,11 +97,12 @@ export function searchHq(index, query, options = {}) {
     const sourceWeight = resolved.sourceWeight ?? defaultSourceWeight;
     const identityQuery = query.trim().toLocaleLowerCase();
     const roadmapId = ROADMAP_ID.test(normalized.toUpperCase());
-    return index.search(normalized, SEARCH_OPTIONS)
+    const ranked = index.search(normalized, SEARCH_OPTIONS)
         .map((result) => ({ ...result, score: result.score * sourceWeight(result) }))
         // Token scores split punctuated IDs; an exact identity wins before applying the limit.
-        .sort((left, right) => (resolved.sourceWeight ? 0 : Number(exactIdentity(right, identityQuery, roadmapId)) -
-        Number(exactIdentity(left, identityQuery, roadmapId))) || right.score - left.score)
+        .sort((left, right) => (resolved.sourceWeight ? 0 : priority(right, identityQuery, roadmapId) -
+        priority(left, identityQuery, roadmapId)) || right.score - left.score);
+    return (resolved.sourceWeight ? ranked : uniqueDestinations(ranked))
         .slice(0, resolved.limit ?? 12)
         .map((result) => ({
         ...result,
