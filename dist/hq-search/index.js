@@ -82,7 +82,7 @@ function priority(result, query, roadmapId) {
 function uniqueDestinations(results) {
     const seen = new Set();
     return results.filter(({ href }) => {
-        const key = href.replace(/\/(?=[?#]|$)/, "");
+        const key = href.replace(/^([^?#]+)\/(?=[?#]|$)/, "$1");
         if (seen.has(key))
             return false;
         seen.add(key);

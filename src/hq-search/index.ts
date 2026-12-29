@@ -120,7 +120,7 @@ function priority(result: IndexedHqSearchResult, query: string, roadmapId: boole
 function uniqueDestinations(results: IndexedHqSearchResult[]) {
   const seen = new Set<string>();
   return results.filter(({ href }) => {
-    const key = href.replace(/\/(?=[?#]|$)/, "");
+    const key = href.replace(/^([^?#]+)\/(?=[?#]|$)/, "$1");
     if (seen.has(key)) return false;
     seen.add(key);
     return true;

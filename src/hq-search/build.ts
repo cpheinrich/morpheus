@@ -103,26 +103,26 @@ export type HqSearchPage = Destination & {
 
 /** Publish only destinations approved for every reader of this particular index. */
 export function pageSearchDocuments(pages: readonly HqSearchPage[]): HqSearchDocument[] {
-  return pages.flatMap((page) => {
+  return pages.flatMap((page, pageIndex) => {
     const url = new URL(page.href, "https://hq.invalid");
-    if (!page.href.startsWith("/") || url.origin !== "https://hq.invalid" ||
+    if (!/^\/hq(?:[/?]|$)/.test(page.href) || url.origin !== "https://hq.invalid" ||
         !/^\/hq(?:\/|$)/.test(url.pathname) || page.href.includes("#")) {
       throw new Error("Expected an HQ page path without a fragment");
     }
-    function record(item: Destination, anchor?: string): HqSearchDocument {
+    function record(item: Destination, anchor?: string, ordinal = 0): HqSearchDocument {
       const href = anchor ? page.href + "#" + encodeURIComponent(anchor) : page.href;
       const text = item.summary || (anchor ? page.title : page.href);
       return {
-        id: "destination:" + href, href, title: item.title,
+        id: `destination:${pageIndex}:${ordinal}:${href}`, href, title: item.title,
         kind: anchor ? "section" : "page",
         path: anchor ? page.title : page.href,
         headings: "", metadata: anchor ? page.href : "",
         aliases: item.aliases ?? "", text, excerpt: searchExcerpt(text),
       };
     }
-    return [record(page), ...(page.sections ?? []).map((section) => {
+    return [record(page), ...(page.sections ?? []).map((section, index) => {
       if (!section.anchor.trim()) throw new Error("Expected a section id");
-      return record(section, section.anchor);
+      return record(section, section.anchor, index + 1);
     })];
   });
 }

@@ -309,7 +309,19 @@ describe("HQ destinations", () => {
     expect(searchHq(index, "regression")[0]?.href).toBe("/hq/testing/");
   });
 
-  it.each(["//outside.example/hq", "/hq/../admin", "/hq#old", "/hq-other"])("rejects %s", href => {
+  it("retains aliases on duplicate destinations and distinguishes query values", () => {
+    const index = createHqSearchIndex(pageSearchDocuments([
+      { href: "/hq/logs?dir=/a/", title: "Logs", aliases: "historical" },
+      { href: "/hq/logs?dir=/a/", title: "Logs", aliases: "archive" },
+      { href: "/hq/logs?dir=/a", title: "Logs" },
+    ]));
+    expect(searchHq(index, "logs").map(r => r.href).sort()).toEqual(["/hq/logs?dir=/a", "/hq/logs?dir=/a/"]);
+    for (const term of ["historical", "archive"]) {
+      expect(searchHq(index, term)[0]?.href).toBe("/hq/logs?dir=/a/");
+    }
+  });
+
+  it.each(["//hq.invalid/hq", "//outside.example/hq", "/hq/../admin", "/hq#old", "/hq-other"])("rejects %s", href => {
     expect(() => pageSearchDocuments([{ href, title: "Invalid" }])).toThrow();
   });
 });
