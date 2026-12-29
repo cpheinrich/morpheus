@@ -988,8 +988,12 @@ describe("morpheus init", () => {
       // node-ci runs `pnpm install --frozen-lockfile`. Wiring it into a static
       // site or a Python repo puts CI in the red on the first push.
       expect(ci).not.toContain("node-ci.yml");
-      expect(ci).toContain("pm-check.yml");
-      expect(ci).toContain("pr-check.yml");
+      const workflows = "morpheus-enterprises/morpheus-workflows/.github/workflows";
+      const jobs = (load(ci) as { jobs: Record<"pm" | "pr", { uses: string }> }).jobs;
+      expect(jobs.pm.uses).toBe(`${workflows}/pm-check.yml@main`);
+      expect(jobs.pr.uses).toBe(`${workflows}/pr-check.yml@main`);
+      const metadata = load(await read(".github/workflows/review-metadata.yml")) as { jobs: Pick<typeof jobs, "pr"> };
+      expect(metadata.jobs.pr.uses).toBe(jobs.pr.uses);
     });
 
     it("includes the Node job for a pnpm project", async () => {

@@ -1187,8 +1187,7 @@ export const PR_CHECK_CALLER_IF = "github.event_name != 'pull_request' || !githu
  * day one teaches people to ignore red CI, which costs more than the workflow
  * was worth.
  *
- * The convention checks are toolchain-agnostic — they build the Morpheus CLI
- * from a checkout — so every project gets those.
+ * Every project can run the standalone checks without installing the CLI.
  */
 export const ci = (opts = { node: true }) => `name: CI
 
@@ -1208,7 +1207,7 @@ jobs:${opts.node
 `
     : ""}
   pm:
-    uses: cpheinrich/morpheus/.github/workflows/pm-check.yml@main${opts.rulesPath
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/pm-check.yml@main${opts.rulesPath
     ? `
     with:
       hq-rules-path: ${opts.rulesPath}`
@@ -1223,7 +1222,7 @@ jobs:${opts.node
     permissions:
       contents: read
       pull-requests: read
-    uses: cpheinrich/morpheus/.github/workflows/pr-check.yml@main
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/pr-check.yml@main
 `;
 /**
  * The nightly iOS TestFlight caller.
@@ -1820,7 +1819,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: cpheinrich/morpheus/.github/workflows/pr-check.yml@main
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/pr-check.yml@main
 `;
 /**
  * The comment-QA skill (MO-26-10-06-15.17.01). A pointer to `morpheus qa guide`, so the steps ship
