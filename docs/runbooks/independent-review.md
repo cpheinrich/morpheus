@@ -76,9 +76,15 @@ opt-out must pass the current review requirement before it takes effect. The PR 
 must still be valid, and the review label and committed record are verified against the exact head.
 The Manager also reads its protected paths from the target branch.
 
-Morpheus's own required check uses the shared workflow on protected `main` and the checker from
-the event's base commit. Consumers use the released checker on Morpheus `main`. Both checkouts
-are separate from the PR source. The hosted check resolves the target through its fully qualified
+Morpheus CI and review metadata pin the same reviewed `pr-check.yml` commit from
+`morpheus-enterprises/morpheus-workflows`. The generator and published checks come from the
+library's protected `main`. For Morpheus PRs targeting `main`, the workflow verifies the exact
+event base SHA in a separate checkout and builds the checker subset from that source. Look
+for `Built Morpheus checks from event base` in the install step. Other target branches and
+standalone consumers use the published checker. Consumers of the original Morpheus workflow
+still use the released checker on Morpheus `main`. Checker code stays separate from PR source.
+
+The hosted check resolves the target through its fully qualified
 remote-tracking ref and passes the commit SHA to the checker. The Morpheus Node tests exercise the proposed checker and workflow
 contract. The old `morpheus-ref` input is accepted for caller compatibility. It cannot select the
 required checker. GitHub branch protection and control of the workflow caller remain part of
