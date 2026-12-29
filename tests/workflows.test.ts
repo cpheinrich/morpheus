@@ -3884,9 +3884,12 @@ describe("local review metadata", () => {
     expect(conventions.steps.find(step => step.with?.["fetch-depth"] === 0)?.with?.path).toBe("pr-source");
     expect(stepNamed(conventions, "Check PR conventions")["working-directory"]).toBe("pr-source");
     expect(checkout?.with?.ref).toBe("${{ github.repository_id == '1315563549' && github.event.pull_request.base.sha || 'refs/heads/main' }}");
+  });
+
+  it("runs both Morpheus callers through the protected standalone checker without a ref override", async () => {
     for (const name of ["ci.yml", "review-metadata.yml"]) {
       const { jobs } = await read(name) as { jobs: Record<string, { uses?: string; with?: Record<string, unknown> }> };
-      expect(jobs.pr?.uses).toBe("cpheinrich/morpheus/.github/workflows/pr-check.yml@main");
+      expect(jobs.pr?.uses).toBe("morpheus-enterprises/morpheus-workflows/.github/workflows/pr-check.yml@c2059b357b50065730acad22d5180f7ca301e005");
       expect(jobs.pr?.with?.["morpheus-ref"]).toBeUndefined();
     }
     const metadata = await read("review-metadata.yml") as { jobs: Record<string, { steps?: PrCheckStep[] }> };

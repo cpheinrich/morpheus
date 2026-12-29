@@ -41,6 +41,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: cpheinrich/morpheus/.github/workflows/pr-check.yml@main
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/pr-check.yml@c2059b357b50065730acad22d5180f7ca301e005
     with:
       security-import-verified: ${{ needs.security-import-proof.outputs.verified == 'true' }}
