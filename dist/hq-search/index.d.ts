@@ -4,7 +4,7 @@ export type HqSearchDocument = {
     title: string;
     href: string;
     path: string;
-    kind: "markdown" | "pdf";
+    kind: "markdown" | "pdf" | "page" | "section";
     headings: string;
     metadata: string;
     aliases: string;
@@ -36,7 +36,7 @@ export declare function searchHq(index: MiniSearch<HqSearchDocument>, query: str
     terms: string[];
     queryTerms: string[];
     match: import("minisearch").MatchInfo;
-    kind: "markdown" | "pdf";
+    kind: "markdown" | "pdf" | "page" | "section";
     path: string;
     title: string;
     href: string;

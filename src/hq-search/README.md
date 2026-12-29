@@ -28,3 +28,22 @@ canonical READMEs over roadmap history. An explicit `sourceWeight` callback repl
 default ranking policy, including exact-match precedence. Existing version-1 indexes work
 without rebuilding their format; the browser falls back to their stored raw text when producing a
 snippet.
+
+## Pages and sections
+
+Add `...pageSearchDocuments(pages)` from the build subpath alongside existing
+documents. Use the same approved routes as the HQ navigation. For example:
+
+```ts
+const pages = [{
+  title: "Service health", href: "/hq/health", aliases: "uptime dashboard",
+  summary: "Availability and incidents by region.",
+  sections: [{ title: "Incident history", anchor: "incidents" }],
+}];
+```
+
+Use the real element ID (without #), including any duplicate suffix. Keep summaries
+static and omit restricted routes, individual users and live dashboard values.
+Include links to detail pages only from a catalogue authorized for this audience.
+Check route coverage when adding pages. A shared URL appears once in default results,
+even when Markdown also matches. File-only terms can still find that URL.

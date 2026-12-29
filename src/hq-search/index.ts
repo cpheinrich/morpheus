@@ -6,7 +6,7 @@ export type HqSearchDocument = {
   title: string;
   href: string;
   path: string;
-  kind: "markdown" | "pdf";
+  kind: "markdown" | "pdf" | "page" | "section";
   headings: string;
   metadata: string;
   aliases: string;
@@ -110,6 +110,23 @@ export async function loadHqSearchIndex(payload: HqSearchPayload) {
   return MiniSearch.loadJSONAsync<HqSearchDocument>(JSON.stringify(payload.index), INDEX_OPTIONS);
 }
 
+function priority(result: IndexedHqSearchResult, query: string, roadmapId: boolean) {
+  const destination = result.kind === "page" || result.kind === "section";
+  // A section's display path is its parent's title, not the section's identity.
+  if (destination) return result.title.toLocaleLowerCase() === query ? 4 : 2;
+  return exactIdentity(result, query, roadmapId) ? 3 : 1;
+}
+
+function uniqueDestinations(results: IndexedHqSearchResult[]) {
+  const seen = new Set<string>();
+  return results.filter(({ href }) => {
+    const key = href.replace(/^([^?#]+)\/(?=[?#]|$)/, "$1");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function searchHq(
   index: MiniSearch<HqSearchDocument>,
   query: string,
@@ -123,13 +140,14 @@ export function searchHq(
   const identityQuery = query.trim().toLocaleLowerCase();
   const roadmapId = ROADMAP_ID.test(normalized.toUpperCase());
 
-  return (index.search(normalized, SEARCH_OPTIONS) as IndexedHqSearchResult[])
+  const ranked = (index.search(normalized, SEARCH_OPTIONS) as IndexedHqSearchResult[])
     .map((result) => ({ ...result, score: result.score * sourceWeight(result) }))
     // Token scores split punctuated IDs; an exact identity wins before applying the limit.
     .sort((left, right) =>
-      (resolved.sourceWeight ? 0 : Number(exactIdentity(right, identityQuery, roadmapId)) -
-        Number(exactIdentity(left, identityQuery, roadmapId))) || right.score - left.score,
-    )
+      (resolved.sourceWeight ? 0 : priority(right, identityQuery, roadmapId) -
+        priority(left, identityQuery, roadmapId)) || right.score - left.score,
+    );
+  return (resolved.sourceWeight ? ranked : uniqueDestinations(ranked))
     .slice(0, resolved.limit ?? 12)
     .map((result) => ({
       ...result,

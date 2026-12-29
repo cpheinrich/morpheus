@@ -1886,7 +1886,7 @@ export function HqSearch({ indexUrl }: Readonly<{ indexUrl: string }>) {
 `;
 export const hqSearchBuild = (name) => `import {
   createHqSearchPayload,
-  markdownSearchDocument,
+  pageSearchDocuments,
 } from "morpheus-kit/hq-search/build";
 
 /**
@@ -1895,16 +1895,14 @@ export const hqSearchBuild = (name) => `import {
  * the project's HQ pages. Never scan private repository files independently of
  * that catalogue: a search result is another way of publishing the document.
  */
-const documents = [
-  markdownSearchDocument({
-    id: "hq:overview",
+const documents = pageSearchDocuments([
+  {
     title: "${name} HQ",
     href: "/hq",
-    path: "hq/README.md",
-    source:
+    summary:
       "${name} HQ is the private operating workspace. Access is granted by the allowlist in morpheus.json, reconciled at Google sign-in, and synced for prompt bulk changes.",
-  }),
-];
+  },
+]);
 
 let payload: ReturnType<typeof createHqSearchPayload> | undefined;
 

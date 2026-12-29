@@ -29,7 +29,7 @@ const DEFAULT_COPY = {
     trigger: "Search HQ",
     dialogLabel: "Search HQ",
     inputLabel: "Search documents",
-    placeholder: "Search documents, plans, notes…",
+    placeholder: "Search pages, sections and files…",
     shortcut: "⌘ K",
     close: "Esc",
     loading: "Loading the HQ index…",
@@ -38,7 +38,7 @@ const DEFAULT_COPY = {
     noResults: (query) => `No results for “${query}”.`,
     markdownKind: "Document",
     pdfKind: "PDF",
-    footer: "Searches Markdown and text-based PDFs. Images and scanned pages are matched by filename only.",
+    footer: "Search pages, sections, documents and PDFs. Scanned PDFs match by filename and path.",
 };
 export function HqSearchDialog({ indexUrl, classes, copy }) {
     const classNames = { ...DEFAULT_CLASSES, ...classes };
@@ -125,7 +125,8 @@ export function HqSearchDialog({ indexUrl, classes, copy }) {
                 createPortal(_jsx("div", { className: classNames.overlay, role: "dialog", "aria-modal": "true", "aria-label": labels.dialogLabel, onMouseDown: (event) => {
                         if (event.target === event.currentTarget)
                             closeSearch();
-                    }, children: _jsxs("div", { className: classNames.panel, children: [_jsxs("div", { className: classNames.header, children: [_jsx(SearchIcon, { className: classNames.icon }), _jsx("input", { ref: inputRef, value: query, onChange: (event) => updateQuery(event.target.value), placeholder: labels.placeholder, className: classNames.input, "aria-label": labels.inputLabel, autoComplete: "off" }), _jsx("button", { type: "button", onClick: closeSearch, className: classNames.closeButton, children: labels.close })] }), _jsxs("div", { className: classNames.content, "aria-live": "polite", children: [state.status === "loading" && _jsx("p", { className: classNames.status, children: labels.loading }), state.status === "error" && _jsx("p", { className: classNames.status, children: labels.loadError }), state.status === "ready" && !query.trim() && (_jsx("p", { className: classNames.status, children: labels.emptyPrompt })), state.status === "ready" && query.trim() && state.results.length === 0 && (_jsx("p", { className: classNames.status, children: labels.noResults(query.trim()) })), state.results.length > 0 && (_jsx("ol", { className: classNames.results, children: state.results.map((result) => (_jsx("li", { className: classNames.resultItem, children: _jsxs("a", { href: result.href, onClick: () => setOpen(false), className: classNames.resultLink, children: [_jsxs("div", { className: classNames.resultHeading, children: [_jsx("h2", { className: classNames.resultTitle, children: result.title }), _jsx("span", { className: classNames.resultKind, children: result.kind === "pdf" ? labels.pdfKind : labels.markdownKind })] }), _jsx("p", { className: classNames.resultPath, children: result.path }), _jsx("p", { className: classNames.resultSnippet, children: result.snippet })] }) }, result.id))) }))] }), _jsx("div", { className: classNames.footer, children: labels.footer })] }) }), document.body)] }));
+                    }, children: _jsxs("div", { className: classNames.panel, children: [_jsxs("div", { className: classNames.header, children: [_jsx(SearchIcon, { className: classNames.icon }), _jsx("input", { ref: inputRef, value: query, onChange: (event) => updateQuery(event.target.value), placeholder: labels.placeholder, className: classNames.input, "aria-label": labels.inputLabel, autoComplete: "off" }), _jsx("button", { type: "button", onClick: closeSearch, className: classNames.closeButton, children: labels.close })] }), _jsxs("div", { className: classNames.content, "aria-live": "polite", children: [state.status === "loading" && _jsx("p", { className: classNames.status, children: labels.loading }), state.status === "error" && _jsx("p", { className: classNames.status, children: labels.loadError }), state.status === "ready" && !query.trim() && (_jsx("p", { className: classNames.status, children: labels.emptyPrompt })), state.status === "ready" && query.trim() && state.results.length === 0 && (_jsx("p", { className: classNames.status, children: labels.noResults(query.trim()) })), state.results.length > 0 && (_jsx("ol", { className: classNames.results, children: state.results.map((result) => (_jsx("li", { className: classNames.resultItem, children: _jsxs("a", { href: result.href, onClick: () => setOpen(false), className: classNames.resultLink, children: [_jsxs("div", { className: classNames.resultHeading, children: [_jsx("h2", { className: classNames.resultTitle, children: result.title }), _jsx("span", { className: classNames.resultKind, children: result.kind === "page" ? "Page" : result.kind === "section" ? "Section" :
+                                                                    result.kind === "pdf" ? labels.pdfKind : labels.markdownKind })] }), _jsx("p", { className: classNames.resultPath, children: result.path }), result.snippet !== result.path && _jsx("p", { className: classNames.resultSnippet, children: result.snippet })] }) }, result.id))) }))] }), _jsx("div", { className: classNames.footer, children: labels.footer })] }) }), document.body)] }));
 }
 function SearchIcon({ className }) {
     return (_jsxs("svg", { "aria-hidden": "true", viewBox: "0 0 20 20", className: className, strokeWidth: "1.6", children: [_jsx("circle", { cx: "8.5", cy: "8.5", r: "5.25" }), _jsx("path", { d: "m12.4 12.4 4 4" })] }));

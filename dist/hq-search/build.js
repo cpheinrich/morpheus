@@ -71,6 +71,32 @@ export function markdownSearchDocument(input) {
         excerpt: searchExcerpt(text),
     };
 }
+/** Publish only destinations approved for every reader of this particular index. */
+export function pageSearchDocuments(pages) {
+    return pages.flatMap((page, pageIndex) => {
+        const url = new URL(page.href, "https://hq.invalid");
+        if (!/^\/hq(?:[/?]|$)/.test(page.href) || url.origin !== "https://hq.invalid" ||
+            !/^\/hq(?:\/|$)/.test(url.pathname) || page.href.includes("#")) {
+            throw new Error("Expected an HQ page path without a fragment");
+        }
+        function record(item, anchor, ordinal = 0) {
+            const href = anchor ? page.href + "#" + encodeURIComponent(anchor) : page.href;
+            const text = item.summary || (anchor ? page.title : page.href);
+            return {
+                id: `destination:${pageIndex}:${ordinal}:${href}`, href, title: item.title,
+                kind: anchor ? "section" : "page",
+                path: anchor ? page.title : page.href,
+                headings: "", metadata: anchor ? page.href : "",
+                aliases: item.aliases ?? "", text, excerpt: searchExcerpt(text),
+            };
+        }
+        return [record(page), ...(page.sections ?? []).map((section, index) => {
+                if (!section.anchor.trim())
+                    throw new Error("Expected a section id");
+                return record(section, section.anchor, index + 1);
+            })];
+    });
+}
 export function createHqSearchPayload(documents, options = {}) {
     const pdfDocuments = documents.filter((document) => document.kind === "pdf");
     const pdfTextDocumentCount = pdfDocuments.filter((document) => document.text.length > 0).length;

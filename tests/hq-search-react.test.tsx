@@ -4,10 +4,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createHqSearchPayload, markdownSearchDocument } from "../src/hq-search/build.js";
+import { createHqSearchPayload, markdownSearchDocument, pageSearchDocuments } from "../src/hq-search/build.js";
 import { HqSearchDialog } from "../src/hq-search/react.js";
 
 const payload = createHqSearchPayload([
+  ...pageSearchDocuments([{ title: "Analytics", href: "/hq/analytics", sections: [{ title: "Mobile overview", anchor: "mobile" }] }]),
   markdownSearchDocument({
     id: "legal",
     title: "Legal center",
@@ -70,4 +71,13 @@ describe("HqSearchDialog", () => {
     expect(document.activeElement).toBe(trigger);
     expect(document.body.style.overflow).toBe("");
   });
+});
+
+it("offers a labeled section link from the lazy-loaded index", async () => {
+  const user = userEvent.setup();
+  render(<HqSearchDialog indexUrl="/hq/search-index" />);
+  await user.click(screen.getByRole("button", { name: "Search HQ" }));
+  await user.type(screen.getByRole("textbox"), "mobile overview");
+  const result = await screen.findByRole("link", { name: /Mobile overview Section Analytics/ });
+  expect(result.getAttribute("href")).toBe("/hq/analytics#mobile");
 });

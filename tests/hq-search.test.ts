@@ -13,6 +13,7 @@ import {
   HQ_SEARCH_PRIVATE_CACHE_CONTROL,
   hqSearchResponseHeaders,
   markdownSearchDocument,
+  pageSearchDocuments,
   plainText,
 } from "../src/hq-search/build.js";
 import { pdfSearchDocument } from "../src/hq-search/pdf.js";
@@ -275,5 +276,52 @@ describe("HQ search documents", () => {
 
     expect(failures).toHaveLength(1);
     expect(document).toMatchObject({ kind: "pdf", text: "", title: "Board scan" });
+  });
+});
+
+describe("HQ destinations", () => {
+  const pages = pageSearchDocuments([{
+    title: "Automated QA", href: "/hq/testing", aliases: "nightly ad hoc testing dashboard",
+    summary: "Explore mobile builds.",
+    sections: [{ title: "App overview", anchor: "mobile-overview" }],
+  }]);
+
+  it("ranks navigation before the limit and preserves exact file queries", async () => {
+    const records = Array.from({ length: 15 }, (_, i) => markdownSearchDocument({
+      id: String(i), href: "/hq/doc/" + i, path: i + "/README.md",
+      title: "Testing notes " + i, source: "Nightly ad hoc testing dashboard",
+    }));
+    const payload = createHqSearchPayload([...records, ...pages]);
+    const index = await loadHqSearchIndex(JSON.parse(JSON.stringify(payload)));
+    expect(searchHq(index, "nightly ad hoc testing dashboard", 1)[0]?.href).toBe("/hq/testing");
+    expect(searchHq(index, "Testing notes 1", 1)[0]?.href).toBe("/hq/doc/1");
+    expect(searchHq(index, "app overview")[0]).toMatchObject({
+      href: "/hq/testing#mobile-overview", kind: "section", path: "Automated QA",
+    });
+    expect(searchHq(index, "Automated QA")[0]?.kind).toBe("page");
+  });
+
+  it("collapses duplicate links while keeping the section and file-only matches", () => {
+    const index = createHqSearchIndex([...pages, markdownSearchDocument({
+      id: "file", href: "/hq/testing/", title: "Automated QA", path: "testing.md", source: "Regression",
+    })]);
+    expect(searchHq(index, "Automated QA").map(r => r.kind)).toEqual(["page", "section"]);
+    expect(searchHq(index, "regression")[0]?.href).toBe("/hq/testing/");
+  });
+
+  it("retains aliases on duplicate destinations and distinguishes query values", () => {
+    const index = createHqSearchIndex(pageSearchDocuments([
+      { href: "/hq/logs?dir=/a/", title: "Logs", aliases: "historical" },
+      { href: "/hq/logs?dir=/a/", title: "Logs", aliases: "archive" },
+      { href: "/hq/logs?dir=/a", title: "Logs" },
+    ]));
+    expect(searchHq(index, "logs").map(r => r.href).sort()).toEqual(["/hq/logs?dir=/a", "/hq/logs?dir=/a/"]);
+    for (const term of ["historical", "archive"]) {
+      expect(searchHq(index, term)[0]?.href).toBe("/hq/logs?dir=/a/");
+    }
+  });
+
+  it.each(["//hq.invalid/hq", "//outside.example/hq", "/hq/../admin", "/hq#old", "/hq-other"])("rejects %s", href => {
+    expect(() => pageSearchDocuments([{ href, title: "Invalid" }])).toThrow();
   });
 });
