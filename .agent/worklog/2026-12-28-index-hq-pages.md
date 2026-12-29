@@ -29,7 +29,7 @@ Independent review checked the synthetic page and section captures. Conditional 
     "durationMs": 80000,
     "evidence": "UTC 2026-12-29 02:30:08 before spawning /root/review through 02:31:28 on observing the completed review."
   },
-  "outcome": "cleared",
+  "outcome": "complete",
   "summary": "Independent review checked the synthetic page and section captures. Conditional clearance was satisfied by fixing duplicate IDs, preserving query values and rejecting protocol-relative paths. All 75 focused tests passed.",
   "contextRead": [
     "hq/product/roadmap/MO-26-12-28-18.27.15-index-hq-pages.md",
