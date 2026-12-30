@@ -137,10 +137,10 @@ describe("the morpheus-swift-packages skill (distribution, not an agent behavior
 describe("the root Package.swift", () => {
   const manifest = () => readFile(join(REPO, "Package.swift"), "utf8");
 
-  it("declares the Swift 6.2 tools, Swift 5 mode and iOS 18 contract", async () => {
+  it("declares the Swift 6.2 tools, Swift 5 mode and iOS 18 and macOS 14 contract", async () => {
     const text = await manifest();
     expect(text.split("\n")[0]).toBe("// swift-tools-version: 6.2");
-    expect(text).toContain("    platforms: [.iOS(.v18)],\n");
+    expect(text).toContain("    platforms: [.iOS(.v18), .macOS(.v14)],\n");
     expect(text).toContain("    swiftLanguageModes: [.v5]\n");
   });
 
