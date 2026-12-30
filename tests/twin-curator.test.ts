@@ -1,3 +1,4 @@
+import { batch as batchSchema } from "../src/twin/store.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { runCurator } from "../src/twin/curator.js";
 
@@ -48,7 +49,12 @@ it("cannot apply one project's review to another project with the same revision"
     revision: 7,
     since: null,
     through: "2026-01-01T00:00:00.000Z",
+    missed: [],
+    reviewed: 0,
+    questions: [],
+    changes: [],
   };
+  expect(batchSchema.parse(batch)).toEqual(batch);
   read
     .mockResolvedValueOnce(JSON.stringify(batch))
     .mockResolvedValueOnce(
