@@ -21,7 +21,7 @@ import { recordRead } from "../src/session/read-hook.js";
 import { drainContextIndexBuilds } from "../src/context-search/engine.js";
 
 // The host may have opted into personal tools. This suite covers the unbound server.
-vi.mock("../src/twin/binding.js", () => ({ binding: () => undefined }));
+vi.mock("../src/twin/binding.js", () => ({ binding: () => undefined, enrolled: () => false }));
 
 const taskPath = "hq/product/roadmap/MO-001-verify.md";
 const worklogPath = ".agent/worklog/2026-11-08-verification.md";

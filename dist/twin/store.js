@@ -15,8 +15,8 @@ export function decode(raw) {
 function write(tx, ref, current, data) {
     const revision = current?.revision ?? 0;
     const payload = JSON.stringify(draft.parse(data));
-    if (Buffer.byteLength(payload) > 899000)
-        throw Error("Back up and consolidate this twin before saving.");
+    if (Buffer.byteLength(JSON.stringify({ revision: revision + 1, data })) > 900000)
+        throw new RangeError("Back up and consolidate this twin before saving.");
     if (current)
         tx.create(ref.collection("history").doc(String(revision)), current);
     tx.set(ref, { revision: revision + 1, payload, savedAt: new Date() });
@@ -119,23 +119,30 @@ export async function curate(db, value) {
             if (!input.missed.includes(source))
                 checkpoints[source] = input.through;
         tx.create(ref.collection("runs").doc(input.through), record);
-        tx.set(latest, { ...record, checkpoints });
+        // A quiet review advances source checkpoints but has no revision to undo.
+        const undoIds = changed.length ? changed : reversible(prior, revision);
+        tx.set(latest, { ...record, checkpoints, undoIds });
         return record;
     });
 }
 async function undo(tx, ref, revision, current) {
-    const last = activity.parse((await tx.get(ref.collection("learning").doc("latest"))).data());
-    if (last.revision !== revision ||
-        !last.changed.length ||
-        last.previous !== revision - 1)
+    const raw = (await tx.get(ref.collection("learning").doc("latest"))).data();
+    const ids = reversible(raw, revision);
+    if (!ids.length)
         return null;
-    const prior = (await tx.get(ref.collection("history").doc(String(last.previous)))).data();
-    if (!prior || prior.revision !== last.previous)
+    const prior = (await tx.get(ref.collection("history").doc(String(revision - 1)))).data();
+    if (!prior || prior.revision !== revision - 1)
         return null;
     const restored = decode(prior).data;
     for (const row of restored.entries)
-        if (last.changed.includes(row.id))
+        if (ids.includes(row.id))
             row.managedBy = "owner";
     return write(tx, ref, current, restored);
+}
+function reversible(raw, revision) {
+    if (!raw || raw.revision !== revision)
+        return [];
+    const info = activity.parse(raw);
+    return info.undoIds ?? info.changed;
 }
 //# sourceMappingURL=store.js.map

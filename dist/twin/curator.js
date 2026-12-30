@@ -54,7 +54,8 @@ async function prepare(db) {
 }
 export async function runCurator(args) {
     const config = binding();
-    if (!config?.curator ||
+    if (process.env.FIRESTORE_EMULATOR_HOST ||
+        !config?.curator ||
         args.length !== 1 ||
         !["prepare", "apply"].includes(args[0])) {
         console.error("Use context twin prepare|apply on the enrolled curator host.");
@@ -72,7 +73,7 @@ export async function runCurator(args) {
             meta.mode & 0o077)
             throw Error();
         if (args[0] === "prepare") {
-            const review = await prepare(db);
+            const review = { projectId: config.projectId, ...(await prepare(db)) };
             await unlink(analysis).catch(() => { });
             await writeFile(analysis, JSON.stringify(review), {
                 mode: 0o600,
@@ -82,8 +83,9 @@ export async function runCurator(args) {
         }
         else {
             const input = JSON.parse(await readFile(changes, "utf8"));
-            const { batch } = JSON.parse(await readFile(analysis, "utf8"));
-            if (input.through !== batch.through ||
+            const { batch, projectId } = JSON.parse(await readFile(analysis, "utf8"));
+            if (projectId !== config.projectId ||
+                input.through !== batch.through ||
                 input.revision !== batch.revision ||
                 input.since !== batch.since)
                 throw Error();

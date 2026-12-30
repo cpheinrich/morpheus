@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { listWorktrees } from "../session/worktrees.js";
 import { checkoutIdentity } from "../session/start.js";
-import { binding } from "./binding.js";
+import { binding, enrolled } from "./binding.js";
 import { compact, Guidance } from "./search.js";
 import { decode, twinPath } from "./store.js";
 import { domains, signal, type Entry } from "./model.js";
@@ -57,7 +57,7 @@ export function registerGuidance(
   open = connect,
 ) {
   const config = binding();
-  if (!config) return;
+  if (!config || !enrolled(cwd, config)) return false;
   let db: Firestore | undefined,
     index: Guidance | undefined,
     checked = 0;
@@ -218,4 +218,5 @@ export function registerGuidance(
       }
     },
   );
+  return true;
 }

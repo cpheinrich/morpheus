@@ -219,6 +219,7 @@ export declare const activity: z.ZodObject<{
     at: z.ZodISODateTime;
     revision: z.ZodInt;
     changed: z.ZodArray<z.ZodString>;
+    undoIds: z.ZodOptional<z.ZodArray<z.ZodString>>;
     missed: z.ZodArray<z.ZodEnum<{
         projects: "projects";
         owner: "owner";

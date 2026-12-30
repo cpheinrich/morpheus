@@ -12,6 +12,7 @@ export declare function loadOwner(db: Firestore): Promise<{
         reviewed: number;
         questions: string[];
         previous: number;
+        undoIds?: string[] | undefined;
     } | undefined;
     revision: number;
     data: {
@@ -171,5 +172,6 @@ export declare function curate(db: Firestore, value: unknown): Promise<{
     reviewed: number;
     questions: string[];
     previous: number;
+    undoIds?: string[] | undefined;
 }>;
 export {};

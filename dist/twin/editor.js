@@ -118,7 +118,8 @@ export function Twin() {
             lock(false);
         }
     }
-    function save(item) {
+    function save(value) {
+        const item = { ...value, managedBy: "owner" };
         const entries = all.some((e) => e.id === item.id)
             ? all.map((e) => (e.id === item.id ? item : e))
             : [item, ...all];
@@ -214,9 +215,9 @@ function Learning({ run, revision, busy, undo, }) {
                         timeStyle: "short",
                     })] }), _jsxs("p", { children: ["Reviewed ", run.reviewed, " \u00B7 Changed ", run.changed.length] }), Date.now() - Date.parse(run.at) > 48 * 3600000 && (_jsx("p", { role: "alert", children: "Review overdue. Check the curator." })), _jsx("p", { children: run.missed.length
                     ? "Incomplete sources · " + run.missed.join(", ")
-                    : "All sources reviewed" }), run.questions.map((q, i) => (_jsx("p", { children: q }, i))), run.changed.length > 0 && run.revision === revision && (_jsx("button", { disabled: busy, onClick: () => {
-                    if (confirm("Restore the revision before this review?"))
+                    : "All sources reviewed" }), run.questions.map((q, i) => (_jsx("p", { children: q }, i))), (run.undoIds ?? run.changed).length > 0 && run.revision === revision && (_jsx("button", { disabled: busy, onClick: () => {
+                    if (confirm("Undo the last automatic changes?"))
                         undo();
-                }, children: "Undo latest review" }))] }));
+                }, children: "Undo last changes" }))] }));
 }
 //# sourceMappingURL=editor.js.map

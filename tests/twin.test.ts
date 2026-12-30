@@ -4,7 +4,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Firestore } from "@google-cloud/firestore";
 import { checkoutIdentity } from "../src/session/start.js";
-import { dirname } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { blank, migrate, type State } from "../src/twin/model.js";
 import {
   curate,
@@ -101,6 +104,17 @@ it("retains failed checkpoints, archives once, rejects replay and protects resto
   expect(latest.changed).toEqual(["alpha"]);
   await expect(curate(db, input)).rejects.toThrow("Stale");
   expect(await saveOwner(db, { revision: 7, undo: true })).toBeNull();
+  await curate(db, {
+    ...input,
+    revision: 8,
+    since: input.through,
+    through: "2026-01-02T00:00:00.000Z",
+    changes: [],
+  });
+  expect(docs.get(twinPath + "/learning/latest")).toMatchObject({
+    changed: [],
+    undoIds: ["alpha"],
+  });
   const restored = await saveOwner(db, { revision: 8, undo: true });
   expect(restored?.data.entries).toEqual([{ ...one, managedBy: "owner" }, two]);
   expect(await saveOwner(db, { revision: 9, undo: true })).toBeNull();
@@ -196,4 +210,53 @@ it("binds feedback to shown results, separates personal context and fails closed
   binding.mockReturnValue(undefined);
   expect((await call("read_guidance", { id: "alpha" })).error).toBeDefined();
   await client.close();
+});
+
+it("does not advertise owner tools to another clone but accepts a registered worktree", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "twin-enroll-")));
+  const main = join(dir, "owner");
+  const linked = join(dir, "linked");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: dir, stdio: "ignore" });
+  try {
+    git("init", main);
+    git(
+      "-C",
+      main,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.org",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "empty",
+    );
+    git("-C", main, "worktree", "add", "--detach", linked);
+    git("clone", main, join(dir, "other"));
+    vi.spyOn(bindings, "binding").mockReturnValue({
+      projectId: "synthetic",
+      projects: [main],
+      curator: false,
+    });
+    const server = () => new McpServer({ name: "test", version: "1" });
+    expect(registerGuidance(server(), main)).toBe(true);
+    expect(registerGuidance(server(), linked)).toBe(true);
+    expect(registerGuidance(server(), join(dir, "other"))).toBe(false);
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+it("does not undo across an intervening owner save", async () => {
+  const { db } = fixture();
+  await curate(db, input);
+  await saveOwner(db, { revision: 8, data });
+  await curate(db, {
+    ...input,
+    revision: 9,
+    since: input.through,
+    through: "2026-01-02T00:00:00.000Z",
+    changes: [],
+  });
+  expect(await saveOwner(db, { revision: 9, undo: true })).toBeNull();
 });

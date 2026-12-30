@@ -6,4 +6,5 @@ declare const config: z.ZodObject<{
 }, z.core.$strict>;
 export type Binding = z.infer<typeof config>;
 export declare function binding(): Binding | undefined;
+export declare function enrolled(cwd: string, config: Binding | undefined): boolean;
 export {};

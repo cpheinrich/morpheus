@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { listWorktrees } from "../session/worktrees.js";
 import { checkoutIdentity } from "../session/start.js";
-import { binding } from "./binding.js";
+import { binding, enrolled } from "./binding.js";
 import { compact, Guidance } from "./search.js";
 import { decode, twinPath } from "./store.js";
 import { domains, signal } from "./model.js";
@@ -47,8 +47,8 @@ async function connect(projectId) {
 }
 export function registerGuidance(server, cwd, open = connect) {
     const config = binding();
-    if (!config)
-        return;
+    if (!config || !enrolled(cwd, config))
+        return false;
     let db, index, checked = 0;
     const processId = randomUUID();
     const client = process.env.CODEX_THREAD_ID
@@ -180,5 +180,6 @@ export function registerGuidance(server, cwd, open = connect) {
             return unavailable();
         }
     });
+    return true;
 }
 //# sourceMappingURL=mcp.js.map

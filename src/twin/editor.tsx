@@ -287,7 +287,8 @@ export function Twin() {
       lock(false);
     }
   }
-  function save(item: Entry) {
+  function save(value: Entry) {
+    const item: Entry = { ...value, managedBy: "owner" };
     const entries = all.some((e) => e.id === item.id)
       ? all.map((e) => (e.id === item.id ? item : e))
       : [item, ...all];
@@ -621,14 +622,14 @@ function Learning({
       {run.questions.map((q, i) => (
         <p key={i}>{q}</p>
       ))}
-      {run.changed.length > 0 && run.revision === revision && (
+      {(run.undoIds ?? run.changed).length > 0 && run.revision === revision && (
         <button
           disabled={busy}
           onClick={() => {
-            if (confirm("Restore the revision before this review?")) undo();
+            if (confirm("Undo the last automatic changes?")) undo();
           }}
         >
-          Undo latest review
+          Undo last changes
         </button>
       )}
     </section>

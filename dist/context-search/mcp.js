@@ -1,4 +1,4 @@
-import { binding } from "../twin/binding.js";
+import { binding, enrolled } from "../twin/binding.js";
 import { registerGuidance } from "../twin/mcp.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -163,7 +163,7 @@ export function createContextMcp(cwd, mcpStartedAt, indexes = new Map()) {
     }, (input, extra) => call(cwd, extra._meta, "overview", async (scope) => {
         const data = {
             ...await contextOverview(scope.root, scope.task),
-            ...(binding() ? { guidance: "When preferences could change the result, use search_guidance before design, writing or QA. Skip routine work. Report outcomes by receipt. Current instructions win." } : {}),
+            ...(guidance && enrolled(cwd, binding()) ? { guidance: "When preferences could change the result, use search_guidance before design, writing or QA. Skip routine work. Report outcomes by receipt. Current instructions win." } : {}),
         };
         return result(JSON.stringify(data), data);
     }, input.worktree));
@@ -172,7 +172,7 @@ export function createContextMcp(cwd, mcpStartedAt, indexes = new Map()) {
         inputSchema: { worktree: worktreeInput, path: pathInput, depth: z.number().int().min(1).max(3).default(1),
             limit: z.number().int().min(1).max(30).default(15) }, annotations: READ_ONLY,
     }, (input, extra) => call(cwd, extra._meta, "related", scope => related(scope, input), input.worktree));
-    registerGuidance(server, cwd);
+    const guidance = registerGuidance(server, cwd);
     return server;
 }
 export async function runContextMcp() {

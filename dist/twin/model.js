@@ -138,6 +138,7 @@ export const activity = z.object({
     at: z.iso.datetime(),
     revision: z.int().nonnegative(),
     changed: z.array(z.string()),
+    undoIds: z.array(z.string()).optional(),
     missed: z.array(z.enum(sources)),
     reviewed: z.int().nonnegative(),
     questions: z.array(z.string()),
