@@ -1,0 +1,88 @@
+.twin {
+  max-width: 64rem;
+  margin: 0 auto 6rem;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  line-height: 1.55;
+}
+.twin article {
+  padding: 1.7rem 0;
+  border-top: 1px solid var(--rule);
+}
+.twin h2 {
+  font: 500 clamp(1.4rem, 3vw, 2.1rem)/1.2 var(--font-serif);
+  margin: 0.55rem 0;
+}
+.twin p {
+  max-width: 75ch;
+  white-space: pre-wrap;
+  margin: 0.65rem 0;
+}
+.twin fieldset {
+  display: grid;
+  gap: 0.85rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+  margin: 0.9rem 0;
+}
+.twin label {
+  display: block;
+  min-width: 0;
+  font-size: 0.88rem;
+}
+.twin :is(input:not([type="checkbox"]), select, textarea, button) {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--rule);
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.7rem;
+  max-width: 100%;
+  min-height: 44px;
+}
+.twin :is(input:not([type="checkbox"]), select, textarea) {
+  display: block;
+  width: 100%;
+  margin-top: 0.3rem;
+  font-size: 1rem;
+}
+.twin :is(button, summary) {
+  cursor: pointer;
+}
+.twin button {
+  font-size: 0.9rem;
+}
+.twin button:is(:hover, [aria-pressed="true"], .primary),
+.notice {
+  color: var(--paper);
+  background: var(--ink);
+}
+.twin details {
+  color: var(--ink-soft);
+  font-size: 0.94rem;
+  margin: 0.65rem 0;
+}
+.meta {
+  font: 0.74rem/1.6 var(--font-mono);
+  color: var(--ink-muted);
+}
+.search {
+  flex: 1 1 17rem;
+}
+.dependencies {
+  max-height: 15rem;
+  overflow: auto;
+}
+.notice {
+  padding: 0.7rem 1rem;
+  border-radius: 0.7rem;
+  width: fit-content;
+}

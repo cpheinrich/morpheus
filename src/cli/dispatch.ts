@@ -483,6 +483,7 @@ async function dispatchContextLookup(command: string | undefined, rest: string[]
 }
 
 async function dispatchContext({ flags, command, rest }: Invocation): Promise<number> {
+  if (command === "twin") return (await import("../twin/curator.js")).runCurator(rest);
     // `--offline` reaches these the way it reaches `doctor`: each consults a
     // remote, and on an unreachable one the declaration already answers the
     // question. `brief` also checks the installed CLI and is

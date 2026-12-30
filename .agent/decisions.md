@@ -2923,3 +2923,11 @@ MO-26-12-28-15.55.47. Considered swift-concurrency-retry 1.0.0 (March 2025,
 no package dependencies). One owner-bound credential refresh needs no backoff
 or retry scheduler. Keep this policy in Screen QA and leave credential storage
 and HTTP status mapping with each host.
+
+## 2026-12-30 — Keep owner guidance in memory
+
+MO-26-12-30-02.24.56 uses the existing Context server, MiniSearch dependency (registry 7.3.0,
+zero runtime dependencies) for a small private index and the pinned Firestore SDK 8.7.0
+(five runtime dependencies) for transactions and ADC. The project Tantivy cache persists
+documents and shares snapshots across worktrees. Keep personal data out of it. A curator
+receives evidence with checkpoints. Usage alone cannot modify the model.

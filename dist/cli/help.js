@@ -119,6 +119,7 @@ Usage
   morpheus context status   what the current lease says, and how old it is
   morpheus context brief    session start: fetches trunk, updates clean trunk, identifies task
   morpheus context mcp                   # Local stdio MCP server
+  morpheus context twin prepare|apply     # Enrolled private curator host only
   morpheus context profile [YYYY-MM-DD]  # Local pilot traces grouped by transport and arm
   morpheus context task-read <indexed-path> [start-line] [--session-id <id>]
   morpheus context search <query> [--max-tokens <n>] [--session-id <id>] [--json]
