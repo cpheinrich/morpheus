@@ -870,7 +870,7 @@ with explicit account, project and full resource identifiers (console prose is f
 the caller-perspective verification probe and expected result beside it.
 Upload, archive or deploy success proves delivery, not acceptance: close the item only with evidence of the
 user-visible result. Release jobs must depend on
-\`cpheinrich/morpheus/.github/workflows/release-preflight.yml@main\` and check out its \`sha\` output.
+\`morpheus-enterprises/morpheus-workflows/.github/workflows/release-preflight.yml@main\` and check out its \`sha\` output.
 Do not extract a recurring production probe until a second project needs the same one.
 
 **Build vs. borrow.** Before writing generic code, make one quick search for a maintained

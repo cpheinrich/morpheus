@@ -4748,6 +4748,11 @@ lane uses no model. A separate, explicitly opted-in import-only replacement lane
 distinct Manager model review of the exact App-attested head before Security can merge; the model
 does not hold Security's write token. See [the execution contract](docs/runbooks/osv-maintenance.md).
 
+New project instructions and the Firebase examples use
+`morpheus-enterprises/morpheus-workflows/.github/workflows/release-preflight.yml@main`.
+This hosted workflow uses the same source checks and outputs as the core workflow.
+The optional `self-hosted-apple` runner selection stays in the core workflow.
+
 `release-preflight` is the secret-free gate before any job that publishes outside GitHub. It accepts
 no caller-selected source: the workflow requires `refs/heads/main`, checks out `github.sha`, refuses
 a dirty tree, confirms the SHA is still the repository's current `main`, and requires GitHub to
