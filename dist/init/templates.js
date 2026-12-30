@@ -1203,7 +1203,9 @@ on:
 jobs:${opts.node
     ? `
   node:
-    uses: cpheinrich/morpheus/.github/workflows/node-ci.yml@main
+    permissions:
+      contents: read
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/node-ci.yml@main
 `
     : ""}
   pm:

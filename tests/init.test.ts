@@ -996,11 +996,18 @@ describe("morpheus init", () => {
       expect(metadata.jobs.pr.uses).toBe(jobs.pr.uses);
     });
 
-    it("includes the Node job for a pnpm project", async () => {
-      await writeFile(join(dir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    it.each([
+      ["pnpm-lock.yaml", "lockfileVersion: '9.0'\n"],
+      ["pnpm-workspace.yaml", "packages: []\n"],
+    ])("uses the standalone Node job when %s is present", async (file, content) => {
+      await writeFile(join(dir, file), content);
       await scaffold(dir, SEED);
 
-      expect(await read(".github/workflows/ci.yml")).toContain("node-ci.yml");
+      const ci = load(await read(".github/workflows/ci.yml")) as { jobs: { node: unknown } };
+      expect(ci.jobs.node).toEqual({
+        permissions: { contents: "read" },
+        uses: "morpheus-enterprises/morpheus-workflows/.github/workflows/node-ci.yml@main",
+      });
     });
 
     it("says why the Node job is absent rather than leaving it a mystery", async () => {

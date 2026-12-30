@@ -4078,30 +4078,27 @@ is written once and guidance added later reaches a project only by hand.
 
 ### 18.2 Reusable GitHub workflows
 
-General project-management workflows with an `on: workflow_call` trigger live in Morpheus; each
-project keeps a thin delegator supplying project-specific inputs. Security remediation is the
-exception: its reviewed source and policy live in the narrow public
-[`cpheinrich/morpheus-security`](https://github.com/cpheinrich/morpheus-security) repository so an
-operator can review and adopt it without importing Morpheus itself. A separate private operations
-repository holds the schedule, sole App key, logs, and raw scan receipts.
+Projects keep thin callers for reusable workflows. New projects use
+[`morpheus-enterprises/morpheus-workflows`](https://github.com/morpheus-enterprises/morpheus-workflows)
+for hosted checks. When a pnpm lockfile or workspace file is present, the scaffold includes
+`node / check` alongside the PM and PR checks. The job needs a root lockfile and runs the
+project’s `typecheck`, `test` and `build` scripts in order. Existing workflow files stay in place.
 
 ```yaml
-# acme/.github/workflows/ci.yml — the whole file
-name: CI
-on: [push, pull_request]
+# Node job in a generated .github/workflows/ci.yml
 jobs:
-  ci:
-    uses: cpheinrich/morpheus/.github/workflows/web-ci.yml@main
-    with:
-      run-e2e: true
-    secrets: inherit
+  node:
+    permissions:
+      contents: read
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/node-ci.yml@main
 ```
 
-Improving CI for every project becomes one commit in Morpheus. **Projects pin `@main`, not a tag** —
-with one operator and a handful of repos, instant propagation is worth more than staged rollout,
-and a broken workflow is noticed and fixed in minutes.
+Generated callers follow `@main` so a reviewed update reaches projects together.
+Security remediation uses [Morpheus Security](https://github.com/morpheus-enterprises/morpheus-security)
+and a separate private operations repository for the schedule, App key, logs and raw scan receipts.
 
-**The caller chooses the runner.** `node-ci`, `web-ci` and `python-ci` take a `runner` input, a single
+**Runner selection.** Standalone Node and web checks run on GitHub-hosted Ubuntu.
+The core `node-ci`, `web-ci` and `python-ci` workflows also accept a `runner` input, a single
 label defaulting to `ubuntu-latest`, as `ios-ci` already does. A private project may pass an isolated
 self-hosted label (`with: runner: linux-vm`), under the isolation rules for repo-scoped self-hosted
 runners in the iOS CI section above (never the operator's account, never a public repository). Three
