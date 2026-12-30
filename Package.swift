@@ -20,7 +20,7 @@ let swiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "Morpheus",
-    platforms: [.iOS(.v18)],
+    platforms: [.iOS(.v18), .macOS(.v14)],
     products: [
         .library(name: "MorpheusScreenQA", targets: ["MorpheusScreenQA"]),
         .library(name: "MorpheusSubscriptions", targets: ["MorpheusSubscriptions"]),

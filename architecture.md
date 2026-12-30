@@ -3925,6 +3925,45 @@ makes it a useful test: if the roadmap schema is awkward here, it is awkward eve
 `src/hq/` (the renderer, shipped in the package) and `hq/` (Morpheus's own data) sit side by side
 without colliding — one is code the kit exports, the other is content this repo owns.
 
+#### Native and delegated HQs
+
+A project may host an HQ, delegate its presentation to a host, or have no HQ.
+A host can present its own records alongside delegated children. A child may
+have children of its own. An existing standalone HQ needs no migration.
+Web remains supported, including alongside native clients.
+
+Keep the placement map in the host's private repository. Document it in
+`docs/hq-placement.md` for agents and link it from the host instructions.
+Use a stable project ID, parent ID (empty for the host), display name,
+authoritative repository and record paths, and supported surfaces. For example:
+
+| ID | Parent | Name | Source | Surfaces |
+|---|---|---|---|---|
+| personal | | Personal | example/home · hq | Mac, iOS, web |
+| studio | personal | Studio | example/studio · hq/ops | Mac, iOS |
+| notes | studio | Notes | example/notes · hq/product | Mac, iOS |
+
+The map describes presentation only. Keep IDs unique, give each child one
+parent, and require every path to reach the host without a cycle. A host
+with a static menu can express this directly in its view hierarchy. Validate
+these invariants before rendering a dynamic map. Keep private parent links
+out of public children. This convention requires no CLI settings or submodules.
+
+When filing a record, follow the responsible project's ownership and
+`inherits` rules first. Then consult the map for where to surface it.
+Link to the authoritative record or use an authorized read service.
+Parent membership grants no child credentials, access, or write permission.
+The source must enforce access on every protected request. Scope any local
+copies to the account and source and clear them on sign-out or account change.
+
+For an Apple host, keep shared views and models in a project Swift package.
+A standalone Mac app, standalone iOS app or an authorized area embedded
+inside an existing app can supply the session, navigation entry, window
+lifecycle and platform services. Keep app-specific policy and third-party
+SDKs in the host. Preserve working web routes while migrating one feature
+at a time. See [Swift package boundaries](docs/swift-packages.md) before
+moving common behavior upstream.
+
 #### HQ search
 
 Repository-backed HQs use build-time lexical search rather than sending private company material to

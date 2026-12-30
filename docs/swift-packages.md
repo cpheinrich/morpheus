@@ -19,11 +19,24 @@ product, and all products share this repository's SemVer release tags.
   never adds third-party code to a consumer's `Package.resolved`. A dependency would be an
   architecture decision, recorded before it lands, and CI would then require a committed
   `Package.resolved` beside the manifest.
-- **One toolchain contract.** Swift tools 6.2, Swift 5 language mode, iOS 18 minimum, and the same
+- **One toolchain contract.** Swift tools 6.2, Swift 5 language mode, iOS 18 and macOS 14 minimums, and the same
   `swiftSettings` for every target: main-actor default isolation and the upcoming features listed
   in the manifest.
 - **Generic code only.** Package source, tests and fixtures carry no app identifiers, private
   data or credentials; app-specific configuration stays in the app.
+
+## Native HQ consumers
+
+The minimums apply to the package. Check platform support per product.
+`MorpheusSubscriptions` builds on macOS and iOS. `MorpheusScreenQA` uses
+UIKit and stays iOS-only. On a Mac run `swift build --target MorpheusSubscriptions`
+from the repository root. Test the full package on an iOS simulator.
+For new cross-platform products, check both destinations and add the Mac
+target to this list. Keep iOS-only dependencies out of Mac targets.
+
+Follow the [HQ placement convention](../architecture.md#native-and-delegated-hqs).
+Compare real host use cases before extracting a shared view. Account policy,
+provider SDKs, project menus and deployment belong in the consuming apps.
 
 ## Extracting a product from an app
 
