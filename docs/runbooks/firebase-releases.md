@@ -5,6 +5,10 @@ by [Evo PR205](https://github.com/darwin-health/evo/pull/205). It is a composite
 remain in caller-owned jobs. Adding the shared action does not activate any consumer or deploy
 anything. Evo's proposal remains held until its separate activation requirements are approved.
 
+The backend and client examples use the hosted source check from
+`morpheus-enterprises/morpheus-workflows`. Give that job read access to contents and pull
+requests. The separate `firebase-release` action still requires access to the core repository.
+
 ## What it verifies
 
 The caller depends on the shared `release-preflight` workflow, checks out its full **reviewed main

@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source:
-    uses: cpheinrich/morpheus/.github/workflows/release-preflight.yml@main
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/release-preflight.yml@main
   publish:
     needs: source
     runs-on: ubuntu-24.04

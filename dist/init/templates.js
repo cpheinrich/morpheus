@@ -823,12 +823,11 @@ voice and browser chat enter the same lifecycle: create or link the roadmap item
 its branch, test it, open a PR and merge it. The channel cannot waive the records or review path.
 Never edit or release directly from a transcript.
 
-**An external mutation ships with an exact target and proof.** Prefer a pasted one-shot CLI command
-with explicit account, project and full resource identifiers (console prose is fallback only), with
-the caller-perspective verification probe and expected result beside it.
-Upload, archive or deploy success proves delivery, not acceptance: close the item only with evidence of the
-user-visible result. Release jobs must depend on
-\`cpheinrich/morpheus/.github/workflows/release-preflight.yml@main\` and check out its \`sha\` output.
+**Name the exact target and prove the result.** Prefer a one-shot CLI command with explicit
+account, project and full resource IDs. Use console steps only as a fallback. Include the
+caller’s verification probe and expected result. An upload, archive or deployment proves delivery, not acceptance.
+Close only after verifying the user-visible result. Release jobs must depend on
+\`morpheus-enterprises/morpheus-workflows/.github/workflows/release-preflight.yml@main\` and check out its \`sha\` output.
 Do not extract a recurring production probe until a second project needs the same one.
 
 **Build vs. borrow.** Before writing generic code, make one quick search for a maintained

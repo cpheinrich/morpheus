@@ -258,8 +258,14 @@ it("keeps backend writes and complete client publication in one caller-owned loc
   const client = await read("client.yml");
   expect(backend.concurrency).toEqual({ group: "firebase-client-release", "cancel-in-progress": false });
   expect(client.concurrency).toEqual(backend.concurrency);
-  expect(backend.permissions["pull-requests"]).toBe("read");
-  expect(backend.jobs.source?.uses).toBe("cpheinrich/morpheus/.github/workflows/release-preflight.yml@main");
+  for (const caller of [backend, client]) {
+    expect(caller.permissions).toEqual({ contents: "read", "pull-requests": "read" });
+    expect(caller.jobs.source).toEqual({
+      uses: "morpheus-enterprises/morpheus-workflows/.github/workflows/release-preflight.yml@main",
+    });
+  }
+  expect(client.jobs.publish?.needs).toBe("source");
+  expect(client.jobs.publish?.steps?.[0]?.with?.ref).toBe("${{ needs.source.outputs.sha }}");
   expect(backend.jobs.deploy?.needs).toEqual(["source", "tests"]);
   expect(backend.jobs.deploy?.steps?.[0]?.with?.ref).toBe("${{ needs.source.outputs.sha }}");
   expect(backend.jobs.tests?.needs).toBe("source");

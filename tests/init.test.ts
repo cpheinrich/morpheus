@@ -355,7 +355,7 @@ describe("morpheus init", () => {
       expect(agents).toContain("one-shot CLI command");
       expect(agents).toContain("verification probe and expected result");
       expect(agents).toContain("proves delivery, not acceptance");
-      expect(agents).toContain("release-preflight.yml@main");
+      expect(agents).toContain("morpheus-enterprises/morpheus-workflows/.github/workflows/release-preflight.yml@main");
       expect(agents).toContain("check out its `sha` output");
       expect(agents).toContain("until a second project needs the same one");
     });
