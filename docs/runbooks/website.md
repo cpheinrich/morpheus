@@ -148,7 +148,9 @@ not hand-build Firebase auth. It extends `web init` with what Evo shipped and ha
 are already encoded (login CSRF, the enumeration-oracle-proof reset route, the backslash open
 redirect, the cross-device verification remint), starter sign-in/sign-up/reset/action pages, and
 **three test suites that run against the Firebase emulators with no secrets** — wired into CI via
-the reusable `firebase-tests.yml`. `--check` reports drift between a project's shared auth files
+the standalone `morpheus-enterprises/morpheus-workflows/.github/workflows/firebase-tests.yml@main`.
+Existing callers stay unchanged when the scaffold runs again.
+`--check` reports drift between a project's shared auth files
 and the current templates. The console half — providers, authorized domains, the service-account
 key scoped to Vercel Preview *only*, mail keys, the staging domain — is
 [`consumer-auth.md`](consumer-auth.md).

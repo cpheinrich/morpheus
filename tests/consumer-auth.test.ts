@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { load } from "js-yaml";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   buildContext,
@@ -262,6 +263,25 @@ describe("scaffoldConsumerAuth", () => {
     expect(second.written).toEqual([]);
     expect(second.drifted).toEqual([]);
     expect(second.merged).toEqual([]);
+  });
+
+  it("creates a standalone Firebase caller and leaves an existing caller intact", async () => {
+    const path = ".github/workflows/firebase-tests.yml";
+    await scaffoldConsumerAuth({ root, survey, ctx });
+    const caller = await readFile(join(root, path), "utf8");
+    expect(load(caller)).toEqual({
+      name: "Firebase tests",
+      on: { push: { branches: ["main"] }, pull_request: null },
+      permissions: { contents: "read" },
+      concurrency: { group: "firebase-tests-${{ github.ref }}", "cancel-in-progress": true },
+      jobs: { firebase: { uses: "morpheus-enterprises/morpheus-workflows/.github/workflows/firebase-tests.yml@main" } },
+    });
+
+    const existing = caller.replace("morpheus-enterprises/morpheus-workflows", "cpheinrich/morpheus");
+    await writeFile(join(root, path), existing);
+    const rerun = await scaffoldConsumerAuth({ root, survey, ctx });
+    expect(rerun.skipped).toContain(path);
+    expect(await readFile(join(root, path), "utf8")).toBe(existing);
   });
 
   it("lints consumer auth scaffold output with the new web app defaults", async () => {
