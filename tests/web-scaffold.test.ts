@@ -190,6 +190,14 @@ describe("scaffoldWeb", () => {
     expect(layout).not.toContain("cookies(");
 
     const hqPage = await readFile(join(root, "apps/web/app/hq/page.tsx"), "utf8");
+    expect(hqPage).toContain("<TwinSetup />");
+    const setup = await readFile(join(root, "apps/web/app/hq/TwinSetup.tsx"), "utf8");
+    expect(setup).toContain("navigator.clipboard.writeText(handoff)");
+    expect(setup).toContain("field.current?.select()");
+    const eligibility = await readFile(join(root, "apps/web/app/api/hq/twin-setup/route.ts"), "utf8");
+    expect(eligibility).toContain('user.role !== "admin"');
+    expect(eligibility).toContain('roleForEmail(user.email ?? undefined) !== "admin"');
+    expect(eligibility).toContain('private, no-store');
     expect(hqPage).toContain('export const dynamic = "force-static"');
     expect(hqPage).not.toContain("currentUser");
 

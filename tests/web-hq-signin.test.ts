@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { apiAuthSession, authRoles, hqAllowlist, signInForm, type TemplateContext } from "../src/web/templates.js";
+import { twinSetupRoute, apiAuthSession, authRoles, hqAllowlist, signInForm, type TemplateContext } from "../src/web/templates.js";
 import { apiAuthSessionRoute } from "../src/web/consumer-auth/templates-app.js";
 import { libAuthSessionClient } from "../src/web/consumer-auth/templates-lib.js";
 import type { ConsumerAuthContext } from "../src/web/consumer-auth/context.js";
@@ -195,4 +196,29 @@ describe("generated HQ first sign-in", () => {
     expect(getIdToken.mock.calls).toEqual([[false]]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+});
+
+it("provides stable account-scoped dismissal only for current admins", async () => {
+  const session = vi.fn();
+  const get = new Function("currentUser", "roleForEmail", "createHash",
+    `${runnable(twinSetupRoute(context))}\nreturn GET;`,
+  )(session, roleForEmail, createHash) as () => Promise<Response>;
+  const owner = { uid: "one", email: "boss@example.com", role: "admin" };
+  for (const denied of [null, { ...owner, email: "removed@example.com" }, { ...owner, role: "employee" }]) {
+    session.mockResolvedValueOnce(denied);
+    const response = await get();
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  }
+  async function account(uid: string) {
+    session.mockResolvedValueOnce({ ...owner, uid });
+    const response = await get();
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const body = await response.json();
+    expect(body).toEqual({ account: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    return body.account;
+  }
+  expect(await account("one")).toBe(await account("one"));
+  expect(await account("two")).not.toBe(await account("one"));
 });

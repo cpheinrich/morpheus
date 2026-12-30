@@ -71,3 +71,10 @@ review. A committed transaction records runs, learning/latest and successful che
 archiving history only for changes. On failure inspect the private last receipt before retry.
 The Learning view shows incomplete sources, warns after 48 hours and permits undo before
 another save. Check the scheduler independently if the host is offline.
+
+## Digital twin handoff
+
+Open **Set up a digital twin** in HQ and choose **Copy handoff**. Paste the prompt into a trusted agent chat to discuss use cases, storage and source permissions before creating a draft. If copying fails, copy the selected text manually.
+
+The project checks the signed-in owner through its own session. It never queries a personal database or sets up a twin. **Already set up** hides the offer for this account on this browser and site. Clearing this site's local storage restores it. Other browsers can still show the offer. The optional check fails closed when the account cannot be verified.
+New HQ scaffolds use a session with an admin claim and a matching entry on the deployed admin list. Projects with a narrower owner policy should apply that policy in the setup route. Scaffolding preserves existing pages.

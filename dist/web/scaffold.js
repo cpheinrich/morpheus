@@ -160,6 +160,8 @@ async function scaffoldHq(run) {
         await app("app/sign-in/SignInForm.tsx", t.signInForm(ctx));
         await app("app/hq/layout.tsx", t.hqLayout(ctx, name));
         await app("app/hq/page.tsx", t.hqPage(ctx, name));
+        await app("app/hq/TwinSetup.tsx", t.twinSetup());
+        await app("app/api/hq/twin-setup/route.ts", t.twinSetupRoute(ctx));
         await app("app/hq/HqSearch.tsx", t.hqSearch(name));
         await app("app/hq/search-index/route.ts", t.hqSearchRoute(ctx));
         await app("app/hq/SignOutButton.tsx", t.signOutButton(ctx));
