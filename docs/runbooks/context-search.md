@@ -269,3 +269,8 @@ Use literal absolute paths (bare, single-quoted or double-quoted). Expansions,
 redirects, pipelines and additional commands after cd earn no task-context credit;
 start the session in the target checkout for more complex shell forms. Output caps
 and exact citation verification still apply.
+
+## Personal guidance
+
+[Optional owner guidance](digital-twin.md) uses the same local server and separate in-memory
+search. Project indexing, startup records and caches never include the personal database.

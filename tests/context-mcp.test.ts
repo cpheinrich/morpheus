@@ -18,6 +18,11 @@ import { sessionTag } from "../src/session/evidence.js";
 import { bindTask, boundTask } from "../src/session/tasks.js";
 import { recordRead } from "../src/session/read-hook.js";
 
+import { drainContextIndexBuilds } from "../src/context-search/engine.js";
+
+// The host may have opted into personal tools. This suite covers the unbound server.
+vi.mock("../src/twin/binding.js", () => ({ binding: () => undefined, enrolled: () => false }));
+
 const taskPath = "hq/product/roadmap/MO-001-verify.md";
 const worklogPath = ".agent/worklog/2026-11-08-verification.md";
 const secretQuery = "signed release authority";
@@ -194,7 +199,8 @@ exec "$PROBE_PYTHON" "$@"
       partial: true, citations: [{ path: added, from: 1, to: 1, kind: "other" }],
     });
     await release(2);
-    await vi.waitFor(async () => expect(await published()).toBe(4));
+    await drainContextIndexBuilds();
+    expect(await published()).toBe(4);
     const second = await search("secondphrase");
     expect(second.structuredContent?.partial).toBeUndefined();
     expect(second.structuredContent?.citations).toEqual([{ path: added, from: 1, to: 1, kind: "other" }]);
@@ -206,6 +212,7 @@ exec "$PROBE_PYTHON" "$@"
     })]);
   } finally {
     await Promise.all([0, 1, 2].map(release));
+    await drainContextIndexBuilds();
   }
 });
 
