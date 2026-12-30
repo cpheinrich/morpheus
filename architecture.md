@@ -3154,7 +3154,9 @@ no Functions; the readable hint cookie that keeps marketing pages static; scoped
 five-minute `auth_time` recency window with its same-account re-issue exception), starter surfaces
 the project owns afterwards, and **the three test suites as the contract** — unit, Firestore
 rules, and Playwright E2E, all emulator-backed, all secret-free, wired into CI through the
-reusable `firebase-tests.yml`. `--check` reports drift between a project's shared auth files and
+standalone `morpheus-enterprises/morpheus-workflows/.github/workflows/firebase-tests.yml@main`.
+Existing callers stay unchanged when the scaffold runs again.
+`--check` reports drift between a project's shared auth files and
 the current templates. The console half lives in `docs/runbooks/consumer-auth.md`.
 
 #### `morpheus research-library` publishes private books without owning acquisition

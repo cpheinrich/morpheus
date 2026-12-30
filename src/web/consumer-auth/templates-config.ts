@@ -51,9 +51,7 @@ export const firebaseJson = (rulesPath: string): string =>
 /** The thin CI delegator, calling the reusable workflow beside web-ci's. */
 export const ciCaller = (): string => `name: Firebase tests
 
-# Delegates to Morpheus's reusable workflow: emulator-backed unit and rules
-# tests, then Playwright over the emulators. No secrets — the emulators
-# authenticate nobody, so this passes identically on a fork pull request.
+# Emulator tests and Playwright run in separate jobs without deployment secrets.
 #
 # Deliberately beside ci.yml rather than inside it: web-ci.yml stays free of
 # Firebase so projects without one pay nothing for it.
@@ -75,7 +73,7 @@ concurrency:
 
 jobs:
   firebase:
-    uses: cpheinrich/morpheus/.github/workflows/firebase-tests.yml@main
+    uses: morpheus-enterprises/morpheus-workflows/.github/workflows/firebase-tests.yml@main
 `;
 
 /**
