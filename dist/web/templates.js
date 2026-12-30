@@ -1997,8 +1997,89 @@ export default function HqLayout({ children }: { children: React.ReactNode }) {
 }
 `;
 };
+export const twinSetup = () => `"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+const handoff = "Help me decide whether to set up a private Morpheus digital twin. Explain how agents could use my preferences for a real development or QA decision, what stays private, and how I could edit, export or remove it. Check with me first in case I already have one. Ask where I want it stored, including a personal Firebase project I control, and which sources and agents I approve. Start with a few questions and show me a small draft with sources, distinguishing facts from inferences. My current instructions always win. Get my approval before reading sources, saving anything, connecting agents or scheduling updates. Keep personal data and credentials out of shared projects.";
+
+export function TwinSetup() {
+  const [key, setKey] = useState("");
+  const [message, setMessage] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function check() {
+      const response = await fetch("/api/hq/twin-setup", {
+        cache: "no-store", signal: controller.signal,
+      });
+      if (!response.ok) return;
+      const { account } = await response.json();
+      if (typeof account !== "string" || !/^[a-f0-9]{64}$/.test(account)) return;
+      const preference = "hq.twin.hidden." + account;
+      if (!controller.signal.aborted && !localStorage.getItem(preference)) setKey(preference);
+    }
+    void check().catch(() => {}); // Optional guidance should never interrupt HQ.
+    return () => controller.abort();
+  }, []);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(handoff);
+      setMessage("Copied. Paste this into your agent chat.");
+    } catch {
+      field.current?.focus();
+      field.current?.select();
+      setMessage("Copy the selected text and paste it into your agent chat.");
+    }
+  }
+
+  function hide() {
+    try { localStorage.setItem(key, "1"); } catch { /* Dismiss for this visit. */ }
+    setKey("");
+  }
+
+  if (!key) return null;
+  return (
+    <details style={{ maxWidth: "38rem", lineHeight: 1.5, fontSize: "1rem" }}>
+      <summary style={{ cursor: "pointer", paddingBlock: "0.75rem", fontWeight: 500 }}>Set up a digital twin</summary>
+      <p>Give your agents a private guide to how you work. Copy this prompt to explore it with your agent. Nothing is set up here.</p>
+      <textarea aria-label="Digital twin setup prompt" ref={field} readOnly value={handoff} rows={5}
+        style={{ marginBlock: "0.75rem", width: "100%", boxSizing: "border-box", background: "transparent", color: "inherit", border: "1px solid currentColor", borderRadius: 8, padding: 12, font: "inherit" }} />
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
+        <button type="button" onClick={copy} style={{ cursor: "pointer", textDecoration: "underline", minHeight: 44 }}>Copy handoff</button>
+        <button type="button" onClick={hide} style={{ cursor: "pointer", minHeight: 44 }}>Already set up · Hide on this browser</button>
+      </div>
+      <p role="status">{message}</p>
+    </details>
+  );
+}
+`;
+export const twinSetupRoute = (ctx) => {
+    const self = "app/api/hq/twin-setup/route.ts";
+    return `import { createHash } from "node:crypto";
+import { currentUser } from "${ctx.imp(self, "lib/auth/current-user")}";
+import { roleForEmail } from "${ctx.imp(self, "lib/auth/hq-allowlist")}";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const headers = { "Cache-Control": "private, no-store" };
+  const user = await currentUser();
+  if (!user || user.role !== "admin" || roleForEmail(user.email ?? undefined) !== "admin") {
+    return new Response(null, { status: 404, headers });
+  }
+  // Scope dismissal to this login without putting email or UID in browser storage.
+  const account = createHash("sha256").update("twin-setup:" + user.uid).digest("hex");
+  return Response.json({ account }, { headers });
+}
+`;
+};
 export const hqPage = (_ctx, name) => {
-    return `/**
+    return `import { TwinSetup } from "./TwinSetup";
+
+/**
  * The first HQ page. It exists to prove the whole chain works end to end —
  * Google sign-in, a session cookie, a verified \`role\` claim — and says so
  * plainly rather than rendering an empty dashboard that cannot be distinguished
@@ -2025,6 +2106,7 @@ export default function HqPage() {
         Firestore rules read. Add pages under <code>app/hq/</code>; the route gate in{" "}
         <code>proxy.ts</code> already covers them.
       </p>
+      <TwinSetup />
     </main>
   );
 }
