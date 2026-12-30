@@ -13,3 +13,43 @@ Generated agent instructions and both Firebase example callers now use the hoste
 - New assertions failed on the old path. Ran pnpm exec vitest run tests/init.test.ts tests/firebase-release.test.ts (108 passed) for the generated instructions and both example callers.
 - Compared parsed core and standalone preflight at 7c98cba after resolving the core-only Apple runner selector to its hosted default. Verified both examples byte-for-byte except the workflow reference. Ran ruby test.rb in the standalone library and actionlint -shellcheck= -pyflakes= on both examples.
 - Ran pnpm typecheck, pnpm compile, pnpm morpheus pm index, morpheus pm validate, morpheus complexity check (5 functions passed) and git diff --check. No release dispatched.
+
+## Independent review
+
+Independent review cleared 5e3e48cb. The hosted verifier preserves the SHA handoff, test gates and permissions. The runbook identifies the separate core action dependency. No findings.
+
+```morpheus-review
+{
+  "version": 2,
+  "base": "397437e4edd229fae40b5dc6b1fc3c436b603d96",
+  "reviewed": "5e3e48cb8c3884bd8e866f099eda24d5f098e6b2",
+  "covered": "5e3e48cb8c3884bd8e866f099eda24d5f098e6b2",
+  "authorSession": "01a2ba4e-092d-7381-84c3-543fbba5a6fe",
+  "reviewerSession": "01a2c4b7-2c02-7eb1-a8ee-98bc1fe393f8",
+  "risk": "normal",
+  "elapsedMinutes": 1.5833333333333333,
+  "timing": {
+    "source": "clock",
+    "durationMs": 95000,
+    "evidence": "Factory 8543dd96-88d5-4178-a155-0b3109c077de controller 2026-12-30 02:11:07 UTC through 2026-12-30 02:12:42 UTC"
+  },
+  "outcome": "complete",
+  "summary": "Independent review cleared 5e3e48cb. The hosted verifier preserves the SHA handoff, test gates and permissions. The runbook identifies the separate core action dependency. No findings.",
+  "contextRead": [
+    "AGENTS.md",
+    ".agent/context-core.md",
+    ".agent/decisions.md",
+    ".agent/worklog/2026-12-29-document-hosted-preflight.md",
+    ".agent/worklog/MO-26-11-04-00.19.43.md",
+    "hq/product/roadmap/MO-26-12-29-18.08.52-document-hosted-preflight.md",
+    "hq/product/roadmap/MO-26-09-10-21.58.31-share-firebase-release.md",
+    "architecture.md",
+    "docs/examples/firebase-release/README.md",
+    "docs/runbooks/firebase-releases.md",
+    "docs/runbooks/independent-review.md",
+    "docs/runbooks/test-quality.md",
+    "docs/runbooks/context-freshness.md"
+  ],
+  "findings": []
+}
+```
