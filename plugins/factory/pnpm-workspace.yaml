@@ -16,3 +16,4 @@ overrides:
   websocket-driver@0.8.2: 0.8.3
   hono@4.13.17: 4.13.26
   "@grpc/grpc-js@1.13.6": 1.13.7
+  "@isaacs/nonrecursive-glob-match@1.1.0": 1.1.11

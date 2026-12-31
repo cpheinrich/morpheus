@@ -18,6 +18,7 @@ overrides:
   websocket-driver@0.8.2: 0.8.3
   hono@4.13.17: 4.13.26
   '@grpc/grpc-js@1.13.6': 1.13.7
+  '@isaacs/nonrecursive-glob-match@1.1.0': 1.1.11
 
 importers:
 
@@ -356,8 +357,8 @@ packages:
     peerDependencies:
       hono: 4.13.26
 
-  '@isaacs/nonrecursive-glob-match@1.1.0':
-    resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
+  '@isaacs/nonrecursive-glob-match@1.1.11':
+    resolution: {integrity: sha512-sOusAQgGncjOTVw+B4F9fZOiyW4Azu+iMCg7zGOSCCUE6G3NgYL7FITkl2vb1sKbSTbZq+7vbd9OYqcGi4ls2g==}
 
   '@js-sdsl/ordered-map@4.4.2':
     resolution: {integrity: sha512-iUKgm52T8HOE/makSxjqoWhe95ZJA1/G1sYsGev2JDKUSS14KAgg1LHb+Ba+IPow0xflbnSkOsZcO08C7w1gYw==}
@@ -1633,7 +1634,7 @@ snapshots:
     dependencies:
       hono: 4.13.26
 
-  '@isaacs/nonrecursive-glob-match@1.1.0':
+  '@isaacs/nonrecursive-glob-match@1.1.11':
     optional: true
 
   '@js-sdsl/ordered-map@4.4.2': {}
@@ -2305,7 +2306,7 @@ snapshots:
 
   minimatch@11.0.10:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.0
+      '@isaacs/nonrecursive-glob-match': 1.1.11
       brace-expansion: 5.0.12
     optional: true
 
