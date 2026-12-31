@@ -21,6 +21,7 @@ struct ScreenQAHostLayoutTests {
         defer { launcher.isHidden = true }
         launcher.showLauncher()
         launcher.hideLauncher(fading: true)
+        #expect(!launcher.isHidden)
         #expect(launcher.alpha == 0)
         #expect(!launcher.isUserInteractionEnabled)
         #expect(launcher.accessibilityElementsHidden)
@@ -31,7 +32,9 @@ struct ScreenQAHostLayoutTests {
         #expect(launcher.isUserInteractionEnabled)
         #expect(!launcher.accessibilityElementsHidden)
         launcher.hideLauncher(fading: true)
+        #expect(!launcher.isHidden)
         launcher.hideLauncher(fading: true)
+        #expect(!launcher.isHidden)
         try await Task.sleep(for: .milliseconds(350))
         #expect(launcher.isHidden)
         launcher.showLauncher()
