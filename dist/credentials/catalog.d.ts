@@ -1,15 +1,16 @@
 import { z } from "zod";
 export declare const projectId: z.ZodString;
 export declare const slug: z.ZodString;
+export declare const key: z.ZodString;
 export declare const managerSchema: z.ZodObject<{
     provider: z.ZodLiteral<"hq-secrets">;
     project: z.ZodString;
     manager: z.ZodString;
     consumer: z.ZodString;
     account: z.ZodOptional<z.ZodUnion<readonly [z.ZodEmail, z.ZodLiteral<"active">]>>;
+    names: z.ZodOptional<z.ZodArray<z.ZodString>>;
 }, z.core.$strict>;
 export type Manager = z.infer<typeof managerSchema>;
-export declare const key: z.ZodString;
 export declare const readers: z.ZodUnion<readonly [z.ZodLiteral<"*">, z.ZodArray<z.ZodEmail>]>;
 export declare const item: z.ZodObject<{
     readers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"*">, z.ZodArray<z.ZodEmail>]>>;
@@ -60,6 +61,14 @@ export declare const prefix: (manager: string) => string;
 export declare const canUse: (i: Item, account?: string) => boolean;
 export declare const applies: (i: Item, project: string) => boolean;
 export declare class MissingResource extends Error {
+}
+export declare class Denied extends Error {
+    readonly status: number;
+    constructor(status: number);
+}
+export declare class Failed extends Error {
+    readonly status: number;
+    constructor(status: number);
 }
 export declare function googleStore(project: string, manager: string, token: string): {
     read: () => Promise<{

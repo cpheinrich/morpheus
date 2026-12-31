@@ -22,7 +22,7 @@ export declare function localStore(config: Manager): {
     base: string;
     request: (path: string, method?: string, body?: unknown) => Promise<any>;
 };
-export declare function loadFields(store: Store, items: Item[]): Promise<{
+export declare function loadFields(store: Store, items: Item[], who?: string): Promise<{
     entry: string | {
         file: string;
     };
