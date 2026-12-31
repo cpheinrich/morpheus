@@ -211,6 +211,9 @@ ScreenQAHost(controller: screenQA, configuration: configuration) {
 ```
 
 Screen QA opens from a centered glass capsule with a thin line in the bottom safe area.
+Set `configuration.fadesLauncherOnHide = true` to fade the idle handle over 0.2 seconds
+when setting `showsLauncher` to false. It stops accepting touches immediately.
+Reduce Motion, loss of access and the default configuration hide it immediately.
 The launcher gives way to individually spaced glass controls, including a labeled Exit.
 On iOS 26 and later these surfaces use native Liquid Glass. Older hosts use system
 material. For an eligible signed-in account the host requests that iOS hide persistent system

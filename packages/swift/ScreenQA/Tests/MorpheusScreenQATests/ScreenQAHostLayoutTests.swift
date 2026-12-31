@@ -15,6 +15,30 @@ struct ScreenQAHostLayoutTests {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     }
 
+    @Test func launcherFadeReleasesTouchesAndSurvivesImmediateReveal() async throws {
+        let launcher = ScreenCommentOverlayWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        launcher.rootViewController = UIViewController()
+        defer { launcher.isHidden = true }
+        launcher.showLauncher()
+        launcher.hideLauncher(fading: true)
+        #expect(launcher.alpha == 0)
+        #expect(!launcher.isUserInteractionEnabled)
+        #expect(launcher.accessibilityElementsHidden)
+        launcher.showLauncher()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!launcher.isHidden)
+        #expect(launcher.alpha == 1)
+        #expect(launcher.isUserInteractionEnabled)
+        #expect(!launcher.accessibilityElementsHidden)
+        launcher.hideLauncher(fading: true)
+        launcher.hideLauncher(fading: true)
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(launcher.isHidden)
+        launcher.showLauncher()
+        launcher.hideLauncher(fading: false)
+        #expect(launcher.isHidden)
+    }
+
     @Test func compactControlsTaperTheTouchRegionAtTheirPaintedTopEdge() {
         let bounds = CGRect(x: 0, y: 0, width: 430, height: 814)
         let insets = UIEdgeInsets(top: 60, left: 20, bottom: 34, right: 20)

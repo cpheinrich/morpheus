@@ -132,7 +132,10 @@ struct ScreenCommentGesture: UIViewRepresentable {
                 configuration.showsLauncher || configuration.showsToolbar || configuration.keepsOverlay
             else {
                 toolbarWindow?.isHidden = true
-                launcherWindow?.isHidden = true
+                let host = configuration?.configuration
+                launcherWindow?.hideLauncher(
+                    fading: host?.fadesLauncherOnHide == true && host?.showsLauncher == false
+                        && host?.canComment == true && !UIAccessibility.isReduceMotionEnabled)
                 return
             }
             let toolbar = makeToolbarWindow(in: scene)
@@ -239,7 +242,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
             visible: Bool
         ) {
             guard visible else {
-                launcherWindow?.isHidden = true
+                launcherWindow?.hideLauncher(fading: false)
                 return
             }
             let root = ScreenCommentLauncherOverlay(
@@ -260,7 +263,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
                     .rootView = root
             }
             launcherWindow?.controlsFrame = touchFrame
-            launcherWindow?.isHidden = false
+            launcherWindow?.showLauncher()
         }
 
         private func overlay(
@@ -357,6 +360,30 @@ struct ScreenCommentControlLayout {
 }
 
 final class ScreenCommentOverlayWindow: UIWindow {
+    func hideLauncher(fading: Bool) {
+        guard !isHidden else { return }
+        guard fading else {
+            isHidden = true
+            return
+        }
+        // Repeated layout passes must not restart the fade or intercept a second tap.
+        guard alpha != 0 else { return }
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseOut) {
+            self.alpha = 0
+        } completion: { finished in
+            if finished && self.alpha == 0 { self.isHidden = true }
+        }
+    }
+
+    func showLauncher() {
+        alpha = 1
+        isUserInteractionEnabled = true
+        accessibilityElementsHidden = false
+        isHidden = false
+    }
+
     var controlsFrame = CGRect.null
     var capturesAllTouches = false
     var geometryDidChange: (() -> Void)?
