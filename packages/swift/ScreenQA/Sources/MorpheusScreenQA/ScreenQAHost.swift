@@ -154,6 +154,8 @@ public struct ScreenQAConfiguration {
     public var isForeground: Bool
     /// Whether to offer the launcher to an eligible account.
     public var showsLauncher: Bool
+    /// Fade an idle launcher when the host hides it, for example with video controls.
+    public var fadesLauncherOnHide = false
     /// Hosts without a bottom navigation row can use the bottom edge even on short insets.
     public var alignsControlsToBottom: Bool
     /// The current screen or tab name that prefixes each pin's screen identity.
