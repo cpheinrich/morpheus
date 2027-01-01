@@ -1,3 +1,4 @@
+import { identifier } from "./naming.js";
 import { z } from "zod";
 export const projectId = z.string().regex(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/);
 export const slug = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/);
@@ -16,6 +17,34 @@ export const item = z.strictObject({
     fields: z.array(field).min(1).max(12), updated: z.number().int(),
     pending: z.enum(["grant", "activate", "rotate", "delete", "restore"]).optional(), deleted: z.number().int().optional(),
 });
+export function identify(items) {
+    const taken = new Set(items.flatMap(i => i.keyId ? [i.keyId] : []));
+    return items.map(i => ({ ...i, keyId: i.keyId ?? identifier(i.title, taken) }));
+}
+// Both arrays are published under one etag. Keep entries readable by older strict CLIs.
+export function annotations(items) {
+    const entries = JSON.stringify(catalog.parse(items.map(({ keyId, fields, ...item }) => ({
+        ...item, fields: fields.map(({ label, ...field }) => field),
+    }))));
+    if (!items.length || items.every(i => !i.keyId))
+        return { entries };
+    const display = JSON.stringify(items.map(i => [i.keyId, ...i.fields.map(f => f.label ?? "")]));
+    return { entries, display };
+}
+const displaySchema = z.array(z.tuple([z.string().regex(/^[a-z0-9-]{1,56}$/)], z.string().max(48)));
+function withDisplay(items, raw) {
+    if (raw === undefined)
+        return items;
+    const rows = displaySchema.parse(JSON.parse(raw));
+    if (rows.length !== items.length || new Set(rows.map(r => r[0])).size !== items.length)
+        throw new Error("Invalid IDs");
+    return items.map((item, index) => {
+        const [keyId, ...labels] = rows[index];
+        if (labels.length !== item.fields.length)
+            throw new Error("Invalid labels");
+        return { ...item, keyId, fields: item.fields.map((f, n) => labels[n] ? { ...f, label: labels[n] } : f) };
+    });
+}
 export function namesOf(field) {
     return [field.name, ...field.aliases ?? []];
 }
@@ -49,7 +78,7 @@ export function googleStore(project, manager, token) {
     async function read() {
         const result = await request("/" + base + "catalog");
         const etag = z.string().min(1).parse(result.etag);
-        const items = catalog.parse(JSON.parse(result.annotations?.entries ?? "[]"));
+        const items = withDisplay(catalog.parse(JSON.parse(result.annotations?.entries ?? "[]")), result.annotations?.display);
         return { items, etag, until: Number(result.annotations?.until ?? 0) };
     }
     return { read, base, request };

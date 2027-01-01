@@ -7,7 +7,6 @@ export function Secrets({ endpoint }) {
     const [snapshot, setSnapshot] = useState();
     const [editing, edit] = useState();
     const [query, search] = useState("");
-    const [project, select] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     async function refresh(change) {
@@ -22,6 +21,8 @@ export function Secrets({ endpoint }) {
             if (!response.ok)
                 throw new Error();
             setSnapshot(await response.json());
+            if (change)
+                search("");
         }
         catch {
             setError("Couldn’t confirm the catalog. Reload to check for changes. Interrupted saves may need 90 seconds before retry.");
@@ -32,8 +33,7 @@ export function Secrets({ endpoint }) {
         }
     }
     useEffect(() => { void refresh(); }, [endpoint]);
-    const rows = snapshot?.items.filter(i => (!project || i.projects === "*" || i.projects.includes(project))
-        && [i.title, ...i.fields.flatMap(f => [f.name, ...f.aliases ?? []])].join(" ").toLowerCase().includes(query.toLowerCase()));
-    return _jsxs("section", { className: "mhs ph-no-capture", "data-private": "true", children: [_jsxs("div", { className: "mhs-bar", children: [_jsx("h1", { children: "Secrets" }), _jsx("button", { disabled: !snapshot || busy || !!error, className: "primary", onClick: () => edit("new"), children: "+ Add secret" })] }), _jsx("p", { children: "Manage credentials shared with your projects. Saved values stay hidden." }), error && _jsxs("p", { role: "alert", children: [error, " ", _jsx("button", { onClick: () => refresh(), children: "Reload" })] }), !snapshot && !error && _jsx("p", { children: "Loading\u2026" }), snapshot && _jsxs(_Fragment, { children: [_jsxs("div", { className: "mhs-bar", children: [_jsx("input", { placeholder: "Search secrets", "aria-label": "Search secrets", type: "search", onChange: e => search(e.target.value) }), _jsxs("select", { "aria-label": "Filter by project", onChange: e => select(e.target.value), children: [_jsx("option", { value: "", children: "All projects" }), snapshot.projects.map(p => _jsx("option", { children: p }, p))] })] }), _jsx(SecretRows, { entries: rows ?? [], send: refresh, busy: busy || !!error, edit: edit }), !rows?.length && _jsx("p", { children: "No matching secrets." }), editing && _jsx(Editor, { team: snapshot.team, projects: snapshot.projects, entry: editing === "new" ? undefined : editing, busy: busy, close: () => edit(undefined), send: refresh })] })] });
+    const rows = snapshot?.items.filter(i => [i.title, i.keyId, ...i.fields.flatMap(f => [f.name, f.label, ...f.aliases ?? []])].join(" ").toLowerCase().includes(query.toLowerCase()));
+    return _jsxs("section", { className: "mhs ph-no-capture", "data-private": "true", children: [_jsxs("div", { className: "mhs-bar", children: [_jsx("h1", { children: "Secrets" }), _jsx("button", { disabled: !snapshot || busy || !!error, className: "primary", onClick: () => edit("new"), children: "+ Add secret" })] }), _jsx("p", { children: "Saved values stay hidden." }), error && _jsxs("p", { role: "alert", children: [error, " ", _jsx("button", { onClick: () => refresh(), children: "Reload" })] }), !snapshot && !error && _jsx("p", { children: "Loading\u2026" }), snapshot && _jsxs(_Fragment, { children: [_jsx("div", { className: "mhs-bar", children: _jsx("input", { placeholder: "Search secrets", "aria-label": "Search secrets", type: "search", value: query, onChange: e => search(e.target.value) }) }), _jsx(SecretRows, { entries: rows ?? [], send: refresh, busy: busy || !!error, edit: edit }), !rows?.length && _jsx("p", { children: "No matching secrets." }), editing && _jsx(Editor, { team: snapshot.team, ids: snapshot.items.map(i => i.keyId), entry: editing === "new" ? undefined : editing, busy: busy, close: () => edit(undefined), send: refresh })] })] });
 }
 //# sourceMappingURL=react.js.map

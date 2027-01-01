@@ -9,7 +9,7 @@ export function Secrets({ endpoint }: { endpoint: string }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [editing, edit] = useState<Item | "new">();
   const [query, search] = useState("");
-  const [project, select] = useState("");
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function refresh(change?: unknown) {
@@ -23,27 +23,24 @@ export function Secrets({ endpoint }: { endpoint: string }) {
       });
       if (!response.ok) throw new Error();
       setSnapshot(await response.json());
+      if (change) search("");
     } catch { setError("Couldn’t confirm the catalog. Reload to check for changes. Interrupted saves may need 90 seconds before retry."); }
     finally { edit(undefined); setBusy(false); }
   }
   useEffect(() => { void refresh(); }, [endpoint]);
-  const rows = snapshot?.items.filter(i => (!project || i.projects === "*" || i.projects.includes(project))
-    && [i.title, ...i.fields.flatMap(f => [f.name, ...f.aliases ?? []])].join(" ").toLowerCase().includes(query.toLowerCase()));
+  const rows = snapshot?.items.filter(i => [i.title, i.keyId, ...i.fields.flatMap(f => [f.name, f.label, ...f.aliases ?? []])].join(" ").toLowerCase().includes(query.toLowerCase()));
   return <section className="mhs ph-no-capture" data-private="true">
     <div className="mhs-bar"><h1>Secrets</h1>
       <button disabled={!snapshot || busy || !!error} className="primary" onClick={() => edit("new")}>+ Add secret</button></div>
-    <p>Manage credentials shared with your projects. Saved values stay hidden.</p>
+    <p>Saved values stay hidden.</p>
     {error && <p role="alert">{error} <button onClick={() => refresh()}>Reload</button></p>}
     {!snapshot && !error && <p>Loading…</p>}
     {snapshot && <><div className="mhs-bar">
-      <input placeholder="Search secrets" aria-label="Search secrets" type="search" onChange={e => search(e.target.value)}/>
-      <select aria-label="Filter by project" onChange={e => select(e.target.value)}>
-        <option value="">All projects</option>{snapshot.projects.map(p => <option key={p}>{p}</option>)}
-      </select>
+      <input placeholder="Search secrets" aria-label="Search secrets" type="search" value={query} onChange={e => search(e.target.value)}/>
     </div>
     <SecretRows entries={rows ?? []} send={refresh} busy={busy || !!error} edit={edit}/>
     {!rows?.length && <p>No matching secrets.</p>}
-    {editing && <Editor team={snapshot.team} projects={snapshot.projects} entry={editing === "new" ? undefined : editing} busy={busy}
+    {editing && <Editor team={snapshot.team} ids={snapshot.items.map(i => i.keyId!)} entry={editing === "new" ? undefined : editing} busy={busy}
       close={() => edit(undefined)} send={refresh}/>}</>}
   </section>;
 }

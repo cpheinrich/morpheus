@@ -32,7 +32,33 @@ export declare const item: z.ZodObject<{
     }>>;
     deleted: z.ZodOptional<z.ZodNumber>;
 }, z.core.$strict>;
-export type Item = z.infer<typeof item>;
+type Stored = z.infer<typeof item>;
+export type Item = Omit<Stored, "fields"> & {
+    keyId?: string;
+    fields: (Stored["fields"][number] & {
+        label?: string;
+    })[];
+};
+export declare function identify(items: Item[]): {
+    keyId: string;
+    projects: string[] | "*";
+    id: string;
+    updated: number;
+    title: string;
+    pending?: "grant" | "activate" | "rotate" | "delete" | "restore" | undefined;
+    readers?: string[] | "*" | undefined;
+    deleted?: number | undefined;
+    fields: (Stored["fields"][number] & {
+        label?: string;
+    })[];
+}[];
+export declare function annotations(items: Item[]): {
+    entries: string;
+    display?: undefined;
+} | {
+    entries: string;
+    display: string;
+};
 export declare function namesOf(field: Item["fields"][number]): string[];
 export declare const catalog: z.ZodArray<z.ZodObject<{
     readers: z.ZodOptional<z.ZodUnion<readonly [z.ZodLiteral<"*">, z.ZodArray<z.ZodEmail>]>>;
@@ -63,21 +89,7 @@ export declare class MissingResource extends Error {
 }
 export declare function googleStore(project: string, manager: string, token: string): {
     read: () => Promise<{
-        items: {
-            id: string;
-            title: string;
-            projects: string[] | "*";
-            fields: {
-                name: string;
-                file: boolean;
-                version: string;
-                aliases?: string[] | undefined;
-            }[];
-            updated: number;
-            readers?: string[] | "*" | undefined;
-            pending?: "grant" | "activate" | "rotate" | "delete" | "restore" | undefined;
-            deleted?: number | undefined;
-        }[];
+        items: Item[];
         etag: string;
         until: number;
     }>;
@@ -85,3 +97,4 @@ export declare function googleStore(project: string, manager: string, token: str
     request: (path: string, method?: string, body?: unknown) => Promise<any>;
 };
 export type Store = ReturnType<typeof googleStore>;
+export {};

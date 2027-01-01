@@ -14,9 +14,9 @@ const post = (body: unknown, from = origin) => new Request(origin, { method: "PO
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-function mockStore() {
+function mockStore(legacy:Item[] = []) {
   const versions: { data: string; state: string; name: string }[] = [];
-  let metadata = { annotations: {}, etag: "1" };
+  let metadata = { annotations: {entries: JSON.stringify(legacy)}, etag: "1" };
   let expires: string | undefined;
   let fail = "";
   const request = vi.fn(async (url: string, init: RequestInit) => {
@@ -312,4 +312,58 @@ it("pins the operator account and never fetches hidden or pending team values", 
   } finally {
     output.mockRestore(); errors.mockRestore(); vi.doUnmock("node:child_process"); vi.resetModules();
   }
+});
+
+it("allocates manager-wide IDs and bindings including aliases, repeated types and recoverable entries", async () => {
+  const s = mockStore();
+  const first = await s.save({...change, title:"Café! Test", fields:[{...field, aliases:["HQ_CAFE_TEST_2_PASSWORD"]}]});
+  await s.save({op:"delete", id:first.id});
+  const password = {label:"Password", file:false, data:"YWJj"};
+  await s.save({...change, title:"Cafe test", fields:[password, password, {...password,label:"密码"}]});
+  const {items,etag} = await s.store.read();
+  expect(items.map(i=>i.keyId)).toEqual(["cafe-test","cafe-test-2"]);
+  const second = items[1]!;
+  expect(second.fields.map(f=>f.name)).toEqual(["HQ_CAFE_TEST_2_PASSWORD_2","HQ_CAFE_TEST_2_PASSWORD_3","HQ_CAFE_TEST_2_FIELD"]);
+  await s.save({...change, id:second.id, title:"Renamed", fields:second.fields.map(({name,file})=>({name,file}))});
+  expect((await s.store.read()).items[1]).toMatchObject({title:"Renamed",keyId:"cafe-test-2",fields:second.fields});
+  await expect(update(s.store,host.projects,etag,change)).rejects.toThrow(Invalid);
+  expect(s.versions).toHaveLength(4);
+});
+
+it("keeps old strict CLI entries byte-compatible in shape and never writes display data to the payload", async () => {
+  const s = mockStore();
+  const saved = await s.save({...change,title:"Computer password",fields:[{label:"Password",file:false,data:"YWJj"}]});
+  const patch = s.request.mock.calls.filter(([url])=>url.includes("catalog?")).at(-1)!;
+  const {entries,display} = JSON.parse(String(patch[1].body)).annotations;
+  expect(JSON.parse(entries)).toEqual([{id:saved.id, title:saved.title, projects:["alpha"],updated:saved.updated,
+    fields:[{name:"HQ_COMPUTER_PASSWORD",file:false,version:"1"}]}]);
+  expect(JSON.parse(display)).toEqual([["computer-password","Password"]]);
+  expect((await loadFields(s.store,[saved]))[0]).toEqual({entry:"HQ_COMPUTER_PASSWORD",data:Buffer.from("abc")});
+});
+
+it("pins duplicate legacy IDs before reorder, retry, restore and expiry", async () => {
+  const initial:Item[] = ["FIRST", "SECOND"].map(name=>({id:crypto.randomUUID(),title:"Demo",projects:"*",updated:1,
+    fields:[{name,file:false,version:"1"}]}));
+  const s=mockStore(initial);
+  s.versions.push({data:"YQ==",name:"versions/1",state:"ENABLED"});
+  const id=initial[0]!.id;
+  async function ids() {
+    const response=await secretsResponse(new Request(origin),host);
+    const {items}=await response.json() as {items:Item[]};
+    return Object.fromEntries(items.map(i=>[i.fields[0]!.name,i.keyId]));
+  }
+  const expected={FIRST:"demo",SECOND:"demo-2"};
+  expect(await ids()).toEqual(expected);
+  s.fail("expire_time");
+  await expect(s.save({op:"delete",id})).rejects.toThrow();
+  s.fail("");
+  expect(await ids()).toEqual(expected);
+  const afterLease=vi.spyOn(Date,"now").mockReturnValue(Date.now()+90001);
+  try { await s.save({op:"retry",id}); } finally { afterLease.mockRestore(); }
+  expect(await ids()).toEqual(expected);
+  await s.save({op:"restore",id});
+  expect(await ids()).toEqual(expected);
+  await s.save({op:"delete",id});
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+week+1);
+  try { expect(await ids()).toEqual({SECOND:"demo-2"}); } finally {clock.mockRestore();}
 });

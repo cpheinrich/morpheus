@@ -231,3 +231,22 @@ current legacy credential. Never use recovery to override a denial, project
 restriction, removal or rotation. Check with an admin if uncertain. No
 automatic failover or dual writes. The old copies can be stale. Never add
 new secrets there. Keep the repositories until a separate retirement decision.
+
+### Named fields in HQ
+
+Choose a preset or add individual values and files. The gray ID follows the name until
+save. Copy the saved ID from the list and find exact bindings under **For scripts**.
+Agents still use `morpheus credentials list` and `run` against their enrolled manager.
+A descriptive label belongs in Other. Never paste a value into the name or label.
+Changing the name keeps the ID, bindings, aliases, project selection and version pins.
+New entries apply across the manager. A separate manager requires separate host
+authorization, deployment and agent enrollment. Never pass a browser-supplied Google
+project to the writer or combine personal and shared credentials in a command.
+
+The first catalog mutation checks recovery capacity and adds a display annotation with
+IDs and labels, aligned with the entries and fields in the same revision. Existing CLI
+readers still parse the original entries. Do not run an older writer or an importer that
+replaces annotations after cutover. Freeze writes on rollback until the writer supports
+both annotations. If a legacy catalog lacks recovery space, it withholds IDs and still permits deletion and restore. If capacity runs out, leave the catalog intact and plan additional
+storage before retrying. Keep the declared Git companion available only for authorized
+outage recovery until each operator has verified the new path.
