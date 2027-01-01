@@ -43,6 +43,7 @@ describe("Morpheus CI inputs", () => {
     [".agent/worklog/delivery.md", none], ["qa/acceptance/task.md", none],
     ["docs/runbooks/independent-review.md", node], ["docs/examples/firebase-release/backend.yml", node],
     ["src/cd/control.ts", node], ["tests/pm.test.ts", node],
+    ["src/credentials/naming.ts", { ...node, browser: true }], ["dist/credentials/editor.js", { ...node, browser: true }],
     ["src/research-library/client.ts", { ...node, browser: true }],
     ["src/qa/web/server.ts", { ...node, browser: true }],
     ["dist/qa/store.js", { ...node, browser: true }], ["tests/browser/fixture.html", { ...node, browser: true }],
