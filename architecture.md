@@ -4975,3 +4975,11 @@ share catalog metadata. Roster changes require explicit IAM reconciliation.
 Teams can commit a shared HQ enrollment alongside the retained companion.
 The CLI pins the active Google account and only uses the companion for an
 explicit github-fallback invocation when enrolled.
+
+### Stable HQ secret names
+
+The server allocates manager-wide IDs from titles and unique HQ-prefixed environment
+variables from field labels. The editor previews IDs. The catalog revision serializes
+allocation with writes, including names reserved by aliases and recoverable deletions.
+An atomic display annotation keeps the existing strict entries contract for CLI clients.
+See [named fields in HQ](docs/runbooks/local-credentials.md#named-fields-in-hq).

@@ -1,21 +1,7 @@
 import { type Item, type Manager, type Store } from "./catalog.js";
 export declare function localStore(config: Manager): {
     read: () => Promise<{
-        items: {
-            id: string;
-            title: string;
-            projects: string[] | "*";
-            fields: {
-                name: string;
-                file: boolean;
-                version: string;
-                aliases?: string[] | undefined;
-            }[];
-            updated: number;
-            readers?: string[] | "*" | undefined;
-            pending?: "grant" | "activate" | "rotate" | "delete" | "restore" | undefined;
-            deleted?: number | undefined;
-        }[];
+        items: Item[];
         etag: string;
         until: number;
     }>;

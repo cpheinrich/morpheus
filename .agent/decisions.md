@@ -2931,3 +2931,11 @@ zero runtime dependencies) for a small private index and the pinned Firestore SD
 (five runtime dependencies) for transactions and ADC. The project Tantivy cache persists
 documents and shares snapshots across worktrees. Keep personal data out of it. A curator
 receives evidence with checkpoints. Usage alone cannot modify the model.
+
+## 2026-12-31 — Generate names inside the credential manager
+
+Use the same bounded normalization in the editor and writer. The writer owns uniqueness,
+alias reservation and stable IDs on rename. The short domain rules use native Unicode
+normalization. Adding @sindresorhus/slugify and its two dependencies would still require
+the manager-specific allocation logic. Enroll isolated managers outside the shared
+writer's authority. Leave existing bindings and reader grants unchanged.

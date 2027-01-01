@@ -313,3 +313,30 @@ it("pins the operator account and never fetches hidden or pending team values", 
     output.mockRestore(); errors.mockRestore(); vi.doUnmock("node:child_process"); vi.resetModules();
   }
 });
+
+it("allocates manager-wide IDs and bindings including aliases, repeated types and recoverable entries", async () => {
+  const s = mockStore();
+  const first = await s.save({...change, title:"Café! Test", fields:[{...field, aliases:["HQ_CAFE_TEST_2_PASSWORD"]}]});
+  await s.save({op:"delete", id:first.id});
+  const password = {label:"Password", file:false, data:"YWJj"};
+  await s.save({...change, title:"Cafe test", fields:[password, password, {...password,label:"密码"}]});
+  const {items,etag} = await s.store.read();
+  expect(items.map(i=>i.keyId)).toEqual(["cafe-test","cafe-test-2"]);
+  const second = items[1]!;
+  expect(second.fields.map(f=>f.name)).toEqual(["HQ_CAFE_TEST_2_PASSWORD_2","HQ_CAFE_TEST_2_PASSWORD_3","HQ_CAFE_TEST_2_FIELD"]);
+  await s.save({...change, id:second.id, title:"Renamed", fields:second.fields.map(({name,file})=>({name,file}))});
+  expect((await s.store.read()).items[1]).toMatchObject({title:"Renamed",keyId:"cafe-test-2",fields:second.fields});
+  await expect(update(s.store,host.projects,etag,change)).rejects.toThrow(Invalid);
+  expect(s.versions).toHaveLength(4);
+});
+
+it("keeps old strict CLI entries byte-compatible in shape and never writes display data to the payload", async () => {
+  const s = mockStore();
+  const saved = await s.save({...change,title:"Computer password",fields:[{label:"Password",file:false,data:"YWJj"}]});
+  const patch = s.request.mock.calls.filter(([url])=>url.includes("catalog?")).at(-1)!;
+  const {entries,display} = JSON.parse(String(patch[1].body)).annotations;
+  expect(JSON.parse(entries)).toEqual([{id:saved.id, title:saved.title, projects:["alpha"],updated:saved.updated,
+    fields:[{name:"HQ_COMPUTER_PASSWORD",file:false,version:"1"}]}]);
+  expect(JSON.parse(display)).toEqual([["computer-password","Password"]]);
+  expect((await loadFields(s.store,[saved]))[0]).toEqual({entry:"HQ_COMPUTER_PASSWORD",data:Buffer.from("abc")});
+});

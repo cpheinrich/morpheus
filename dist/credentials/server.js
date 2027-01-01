@@ -1,8 +1,9 @@
 import { retire, setEnabled, applyReaders, authorized, teamSchema } from "./team.js";
 import { isUtf8 } from "node:buffer";
 import { z } from "zod";
-import { MissingResource, catalog, googleStore, item, key, slug, week } from "./catalog.js";
-const input = z.strictObject({ name: key, aliases: z.array(key).max(6).optional(), file: z.boolean(), data: z.base64().min(4).max(87384).optional() });
+import { MissingResource, annotations, identify, namesOf, googleStore, item, key, slug, week } from "./catalog.js";
+import { binding, identifier } from "./naming.js";
+const input = z.strictObject({ name: key.optional(), label: z.string().trim().min(1).max(48).optional(), aliases: z.array(key).max(6).optional(), file: z.boolean(), data: z.base64().min(4).max(87384).optional() });
 const change = z.discriminatedUnion("op", [
     z.strictObject({ op: z.literal("save"), id: z.uuid().optional(), title: item.shape.title, readers: z.literal("*").optional(),
         projects: item.shape.projects, fields: z.array(input).min(1).max(12) }),
@@ -21,10 +22,13 @@ function decode(f) {
     check(bytes.length <= 65536 && bytes.length && (f.file || (isUtf8(bytes) && !bytes.includes(0))));
 }
 async function publish(store, items, etag, locked = false) {
-    const entries = JSON.stringify(catalog.parse(items));
-    check(Buffer.byteLength(entries) < 16320);
-    const result = await store.request("/" + store.base + "catalog?updateMask=annotations", "PATCH", { etag, annotations: { entries, until: String(locked ? Date.now() + 90000 : 0) } });
+    const metadata = annotations(items);
+    check(size(metadata) < 16320);
+    const result = await store.request("/" + store.base + "catalog?updateMask=annotations", "PATCH", { etag, annotations: { ...metadata, until: String(locked ? Date.now() + 90000 : 0) } });
     return z.string().min(1).parse(result.etag);
+}
+function size(meta) {
+    return Buffer.byteLength(meta.entries) + Buffer.byteLength(meta.display ?? "");
 }
 // Every accepted entry must still fit after deletion, including one outstanding
 // operation. Version numbers are assigned remotely after validation.
@@ -33,21 +37,33 @@ function fitsRecovery(items, changing) {
         updated: Number.MAX_SAFE_INTEGER,
         fields: i.id === changing.id ? i.fields.map(f => ({ ...f, version: "9".repeat(19) })) : i.fields,
     }));
-    return Buffer.byteLength(JSON.stringify(largest)) + 32 < 16320;
+    return size(annotations(largest)) + 32 < 16320;
 }
-async function stage(store, v, previous, items) {
-    const id = previous?.id ?? crypto.randomUUID();
+function allocate(v, previous, items) {
+    const keyId = previous?.keyId ?? identifier(v.title, new Set(items.map(i => i.keyId)));
+    const used = new Set(items.concat(previous ?? []).flatMap(i => i.fields.flatMap(namesOf)));
     const fields = v.fields.map(f => {
         decode(f);
         const old = previous?.fields.find(a => a.name === f.name);
         check(old ? old.file === f.file : f.data !== undefined);
-        return { name: f.name, aliases: old ? old.aliases : f.aliases, file: f.file, version: old?.version ?? "1" };
+        check(f.name || (f.label && !f.aliases));
+        const name = f.name ?? binding(keyId, f.label, used);
+        return { name, label: old ? old.label : f.label, aliases: old ? old.aliases : f.aliases,
+            file: f.file, version: old?.version ?? "1" };
     });
-    // Bindings are stable. Changing their names would silently break scripts.
     check(previous?.fields.every(a => fields.some(f => f.name === a.name)) ?? true);
-    const next = { id, readers: v.readers, title: v.title, projects: v.projects, updated: Date.now(), fields };
-    const result = catalog.safeParse([...items, next]);
-    check(result.success && fitsRecovery(result.data, next));
+    return { fields, keyId };
+}
+async function stage(store, v, previous, items) {
+    const id = previous?.id ?? crypto.randomUUID();
+    const { fields, keyId } = allocate(v, previous, items);
+    const next = { id, keyId, readers: v.readers, title: v.title, projects: v.projects, updated: Date.now(), fields };
+    try {
+        check(fitsRecovery([...items, next], next));
+    }
+    catch {
+        throw new Invalid();
+    }
     const path = store.base + id;
     if (!previous) {
         await store.request("?secretId=" + path, "POST", { replication: { automatic: {} }, ttl: "604800s" });
@@ -110,6 +126,10 @@ async function saveEntry({ store, projects, items, others, etag, cmd, old, team 
     check(cmd.projects === "*" || cmd.projects.every(p => projects.includes(p)));
     if (team)
         cmd.readers = "*";
+    // Freeze legacy identifiers only after a successful, capacity-checked save.
+    const named = identify(items);
+    old = named.find(i => i.id === cmd.id);
+    others = named.filter(i => others.some(o => o.id === i.id));
     const lease = await publish(store, items, etag, true);
     let next;
     try {
@@ -183,11 +203,14 @@ export async function secretsResponse(request, host) {
             await update(store, projects, revision, change, team);
         }
         const { etag, items } = await store.read();
-        const visible = items.filter(i => authorized(team, i, undefined));
-        return send(200, { team, projects, revision: etag, items: visible.filter(i => i.pending || !i.deleted || i.deleted + week > Date.now()) });
+        return send(200, { team, projects, revision: etag, items: visibleItems(items, team) });
     }
     catch (error) {
         return send(error instanceof Invalid ? 409 : 503);
     }
+}
+function visibleItems(items, team) {
+    return identify(items).filter(i => authorized(team, i, undefined) &&
+        (i.pending || !i.deleted || i.deleted + week > Date.now()));
 }
 //# sourceMappingURL=server.js.map
