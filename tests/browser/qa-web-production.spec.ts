@@ -279,11 +279,14 @@ test("selected photo survives reload separately from automatic evidence", async 
 test("checks setup, records and shows progress on automatic stop", async ({ page }, testInfo) => {
   await page.route("https://qa.example.test/", route => route.fulfill({ contentType: "text/html", body: "<h1>Sample</h1>" }));
   let configured = false;
+  let ready!: () => void;
+  const preparing = new Promise<void>(resolve => { ready = resolve; });
   let finish!: () => void;
   const hold = new Promise<void>(resolve => { finish = resolve; });
   await page.route("**/dictate", async route => {
     if (!configured) return route.fulfill({ status: 503 });
-    if (!route.request().headers()["x-qa-check"]) await hold;
+    if (route.request().headers()["x-qa-check"]) await preparing;
+    else await hold;
     return route.fulfill({ json: { text: "Dictated words" } });
   });
   await page.goto("https://qa.example.test/");
@@ -305,6 +308,14 @@ test("checks setup, records and shows progress on automatic stop", async ({ page
   await capture("setup");
   configured = true;
   await mic.click();
+  const field = page.getByLabel("Comment", { exact: true });
+  await field.press("Enter");
+  await field.press("Meta+Enter");
+  await expect(page.getByText("Preparing microphone…")).toBeVisible();
+  ready();
+  await expect(page.getByLabel("Stop recording")).toBeVisible();
+  await field.press("Enter");
+  await field.press("Meta+Enter");
   await expect(page.getByLabel("Stop recording")).toBeVisible();
   await capture("recording");
   await page.evaluate("window.autoStop()");

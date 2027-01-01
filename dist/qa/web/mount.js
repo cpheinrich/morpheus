@@ -513,7 +513,7 @@ function mountPanel(options, basic) {
         captures.delete(id);
         deleteArm = null;
         if (focusedId === id)
-            focusedId = null;
+            focusedId = taskPin ?? null;
         update({ ...session, drafts: session.drafts.filter(d => d.id !== id) });
         setStatus("Comment deleted.");
     }
@@ -649,6 +649,11 @@ function mountPanel(options, basic) {
         persist();
     });
     textEl.addEventListener("keydown", e => {
+        // Keep the inline Stop control reachable during microphone setup and recording.
+        if (task && e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            return;
+        }
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             saveAndClear();

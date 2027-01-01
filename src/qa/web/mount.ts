@@ -477,7 +477,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     captures.get(id)?.abort();
     captures.delete(id);
     deleteArm = null;
-    if (focusedId === id) focusedId = null;
+    if (focusedId === id) focusedId = taskPin ?? null;
     update({ ...session, drafts: session.drafts.filter(d => d.id !== id) });
     setStatus("Comment deleted.");
   }
@@ -603,6 +603,8 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     persist();
   });
   textEl.addEventListener("keydown", e => {
+    // Keep the inline Stop control reachable during microphone setup and recording.
+    if (task && e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) { e.preventDefault(); return; }
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveAndClear(); void send(); return; }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); saveAndClear(); setStatus("Saved. Send when ready."); return; }
     if (e.key === "Escape") { e.preventDefault(); if (!e.repeat) escape(); }
