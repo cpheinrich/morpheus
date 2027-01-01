@@ -27,8 +27,8 @@ local/qa-comments/
     <batchId>/        # same shape, moved here by `resolve`
 ```
 
-`batchId` is `YYYYMMDDTHHMMSSZ-<short>` (UTC clock + 4–6 char suffix) so ids
-sort chronologically without consulting a remote.
+Web preview batches use `QA-1ABC23EF-45DE` style IDs. Simulator and older batches retain
+`YYYYMMDDTHHMMSSZ-<short>`. The queue orders both by creation time.
 
 An optional Notes field gives the whole batch context. It is saved as `notes` (up to 2,000 characters). Read it before working on the individual comments.
 
@@ -490,7 +490,7 @@ flowchart TB
 
 ### Embedded comment tools
 
-Send copies the batch ID after a matching receipt. The confirmation clears after five seconds. If the browser denies access, select the ID in the status line to copy it manually.
+Send copies the first two UUID groups as `QA-1ABC23EF-45DE` after a matching receipt. The full UUID stays in storage, retries and build requests. Resolve the lowercase prefix against document IDs and require exactly one match before reading the batch. The confirmation clears after five seconds. If the browser denies access, select the ID in the status line to copy it manually.
 
 Import the mount with the signed-in launcher so an open tab needs no additional script fetch on click. Supply a same-origin dictationUrl. The POST route must verify origin, current QA permission and X-QA-Account before calling dictateWebQa from morpheus-kit/qa/web/dictation. Configure OPENAI_API_KEY or OPENAI_DEFAULT_API_KEY on the server. The mic checks configuration before requesting permission, records up to two minutes, and sends audio for transcription when stopped. Review the resulting text before Send.
 

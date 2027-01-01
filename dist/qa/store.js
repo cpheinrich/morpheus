@@ -123,9 +123,10 @@ async function listStatus(root, status) {
             previewUrl: batch.preview.url,
         });
     }
-    return listings;
+    const time = (entry) => Date.parse(entry.createdAt) || 0;
+    return listings.sort((a, b) => time(a) - time(b));
 }
-/** Pending batches newest-last (id sort is chronological). */
+/** Pending batches newest-last, including older timestamp IDs. */
 export async function listPending(root) {
     return listStatus(root, "pending");
 }

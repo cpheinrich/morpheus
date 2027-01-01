@@ -141,10 +141,11 @@ async function listStatus(
       previewUrl: batch.preview.url,
     });
   }
-  return listings;
+  const time = (entry: BatchListing) => Date.parse(entry.createdAt) || 0;
+  return listings.sort((a, b) => time(a) - time(b));
 }
 
-/** Pending batches newest-last (id sort is chronological). */
+/** Pending batches newest-last, including older timestamp IDs. */
 export async function listPending(root: string): Promise<BatchListing[]> {
   return listStatus(root, "pending");
 }

@@ -63,14 +63,23 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
     await expect(page.locator("body")).toHaveAttribute("data-feature-flag", "false");
     await expect(page.locator("body")).toHaveAttribute("data-evidence", "false");
     await expect(page.getByRole("status")).toContainText("Batch ID copied to clipboard.");
-    await expect(page.locator("body")).toHaveAttribute("data-copied", (await page.locator("body").getAttribute("data-batch"))!);
+    const reference = async () => {
+      const uuid = (await page.locator("body").getAttribute("data-batch"))!;
+      expect(uuid).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+      return "QA-" + uuid.slice(0, 13).toUpperCase();
+    };
+    const first = await reference();
+    await expect(page.locator("body")).toHaveAttribute("data-copied", first);
     if (process.env.QA_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `copied-${viewport.width}-${testInfo.project.name}.png`) });
     await expect(page.getByRole("status")).toHaveText("Saved 1 comment.", { timeout: 7000 });
     await page.evaluate(() => { navigator.clipboard.write = async () => { throw new Error("Denied"); }; });
     await heading.click({ button: "right" });
     await page.getByRole("textbox", { name: "Comment" }).fill("Another comment");
     await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Copy batch ID manually: " + await page.locator("body").getAttribute("data-batch"));
+    await expect(page.getByRole("status")).toContainText("Copy batch ID manually:");
+    const second = await reference();
+    expect(second).not.toBe(first);
+    await expect(page.getByRole("status")).toContainText("Copy batch ID manually: " + second);
     if (process.env.QA_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `manual-${viewport.width}-${testInfo.project.name}.png`) });
   });
 }

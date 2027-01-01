@@ -7,6 +7,7 @@
  * redacted JPEG and bounded diagnostics. Objects are strict: no markup, raw logs or selectors.
  */
 import { z } from "zod";
+export { qaBatchReference } from "../batch-reference.js";
 export declare const WEB_QA_LIMITS: {
     readonly comments: 20;
     readonly textChars: 2000;

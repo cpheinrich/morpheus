@@ -32,7 +32,10 @@ and resolve only when authorized to act on the batch.
 
 1. **Live web.** Use the Firebase project for the site and environment that received the
    comment, even when the page is about a different project. Open \`webQaBatches/{batchId}\` if
-   you have a receipt ID. Otherwise query a small set ordered by \`createdAt\` newest first and
+   you have the full UUID. For a web or Mac receipt like QA-1ABC23EF-45DE, range-query document
+   IDs by the lowercase prefix 1abc23ef-45de- and require a single match. Use its full UUID
+   for evidence and handoffs. If the source is unclear check iOS too and resolve ambiguity
+   before acting. Without an ID, query a small set ordered by \`createdAt\` newest first and
    match the submitter, time, page, or comment. Read the batch's \`notes\`, then its comments
    and deployment metadata. Use each comment's zero-based \`evidenceIndex\` to read
    \`webQaBatches/{batchId}/evidence/{evidenceIndex}\` in the same Firebase project when present. Inspect the pinned

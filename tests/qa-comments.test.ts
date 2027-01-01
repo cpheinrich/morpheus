@@ -91,12 +91,15 @@ describe("qa comment batches", () => {
 
   it("queues later batches while two agents own distinct earlier batches", async () => {
     root = await mkdtemp(join(tmpdir(), "morpheus-qa-"));
-    const first = sample("20261002T192800Z-ab12");
+    const first = { ...sample("QA-FF123456-ABCD"), createdAt: "2026-10-02T18:00:00.000Z" };
     const second = sample("20261002T192801Z-ab12");
     const third = sample("20261002T192802Z-ab12");
     await writePendingBatch(root, first, Buffer.from("first-frame"));
     await writePendingBatch(root, second);
 
+    const oldest = await claimNextBatch(root, "codex:check-order");
+    expect(oldest?.id).toBe(first.id);
+    await releaseBatchClaim(root, first.id, "codex:check-order");
     const [a, b] = await Promise.all([
       claimNextBatch(root, "claude:session-a"),
       claimNextBatch(root, "codex:session-b"),
@@ -897,6 +900,7 @@ describe("qa comment placement frames", () => {
     const jpeg = `data:image/jpeg;base64,${bytes.toString("base64")}`;
     try {
       const saved = await recordBatch(root, "site", { comments: [comment(jpeg)] }, preview);
+      expect(saved.id).toMatch(/^QA-[A-F0-9]{8}-[A-F0-9]{4}$/);
       expect(saved.batch.comments[0]?.frame?.path).toBe("comment-1.jpg");
       expect(await readFile(join(saved.path, "comment-1.jpg"))).toEqual(bytes);
       await expect(recordBatch(root, "site", { comments: [comment("data:image/jpeg;base64,Zmlyc3Q=")] }, preview)).rejects.toThrow("invalid signature");
