@@ -70,7 +70,15 @@ test("create, reload, rename and resolve the same file and text through the agen
   await page.getByLabel("Secret value").fill("abc");
   await button("+ Add file").click();
   await page.getByLabel("File value").setInputFiles({name:"sample.bin",mimeType:"application/octet-stream",buffer:Buffer.from([0,255])});
+  await expect(dialog.getByText("sample.bin")).toBeVisible();
+  await button("Remove File").click();
+  await expect(page.getByLabel("File value")).toBeHidden();
+  await button("Undo").click();
+  await expect(dialog.getByText("sample.bin")).toBeVisible();
   await capture("api");
+  await button("+ Add field").click();
+  await page.getByLabel("Username value").fill("omit-me");
+  await button("Remove Username").click();
   await button("Save secret").click();
   await expect(button("Edit")).toBeVisible();
   await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{
@@ -96,7 +104,18 @@ test("create, reload, rename and resolve the same file and text through the agen
   await button("+ Add secret").click();
   await button("Service account").click();
   await expect(page.getByLabel("Project ID value")).toBeVisible();
+  await expect(dialog.locator("output")).toHaveCount(0);
+  await expect(dialog.getByText("Sample HQ")).toBeVisible();
+  await expect(dialog.getByText("Choose file")).toBeVisible();
+  await expect(dialog.getByText("Change")).toHaveCount(0);
   await capture("phone");
+  await page.getByLabel("Project ID value").fill("sample");
+  await page.getByLabel("File value").setInputFiles({name:"sample-key.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+  await button("Remove Project ID").click();
+  await expect(dialog.getByText("sample-key.json")).toBeVisible();
+  await capture("undo");
+  await button("Undo").click();
+  await expect(page.getByLabel("Project ID value")).toHaveValue("sample");
   globalThis.fetch=mock;
   try {
     const store=googleStore(host.project,host.manager,"synthetic");
