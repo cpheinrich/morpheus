@@ -43,7 +43,7 @@ The fresh reviewer verified the synthetic receipt and full UUID matching, and co
   ],
   "findings": [
     {
-      "id": "R1",
+      "id": "R-01",
       "severity": "substantive",
       "description": "Lexical ordering of timestamp strings can reverse local queue order across offsets.",
       "paths": [
