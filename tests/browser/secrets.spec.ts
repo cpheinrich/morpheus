@@ -69,6 +69,13 @@ test("create, reload, rename and resolve the same file and text through the agen
   await capture("api");
   await button("Save secret").click();
   await expect(button("Edit")).toBeVisible();
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{
+    async writeText(value:string){document.body.dataset.copied=value;}
+  }}));
+  await button("Copy ID").click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied","demo-computer-password-2");
+  await expect(button("Copied")).toBeVisible();
+  if(process.env.QA_EVIDENCE_DIR) await page.locator("main").screenshot({path:process.env.QA_EVIDENCE_DIR+"/"+info.project.name+"-list.png"});
   await page.setViewportSize({width:390,height:844});
   await mount();
   await button("Edit").click();
@@ -78,6 +85,7 @@ test("create, reload, rename and resolve the same file and text through the agen
   await button("Save secret").click();
   await expect(page.getByText("Renamed",{exact:true})).toBeVisible();
   await expect(page.locator("li small")).toContainText("demo-computer-password-2");
+  if(process.env.QA_EVIDENCE_DIR) await page.locator("main").screenshot({path:process.env.QA_EVIDENCE_DIR+"/"+info.project.name+"-mobile-list.png"});
   await button("+ Add secret").click();
   await button("Service account").click();
   await expect(page.getByLabel("Project ID value")).toBeVisible();

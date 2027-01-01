@@ -60,12 +60,17 @@ type EditorProps = {
   team?: Team; ids: string[];
   entry?: Item; send: Send; close: () => void; busy: boolean;
 };
+function preview(entry: Item | undefined, title: string, ids: string[]) {
+  if (entry) return entry.keyId ?? "ID pending catalog space";
+  return title.trim() ? identifier(title, new Set(ids)) : "";
+}
+
 export function Editor({team, ids, entry, send, close, busy}: EditorProps) {
   const [title, setTitle] = useState(entry?.title ?? "");
   const [preset, choose] = useState("Password");
   const [fields, setFields] = useState<{field:Draft;id:number}[]>(() => (entry?.fields ?? [blank("Password")]).map((field, id) => ({ field, id })));
   const next = useRef(fields.length);
-  const keyId = entry?.keyId ?? (title.trim() ? identifier(title, new Set(ids)) : "");
+  const keyId = preview(entry, title, ids);
   function populate(name:string, form:HTMLFormElement) {
     const filled = Array.from(form.querySelectorAll<HTMLInputElement>(".mhs-field input")).some(input => input.value);
     if (filled && !window.confirm("Replace the fields you entered?")) return;

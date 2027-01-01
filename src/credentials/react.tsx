@@ -32,7 +32,7 @@ export function Secrets({ endpoint }: { endpoint: string }) {
   return <section className="mhs ph-no-capture" data-private="true">
     <div className="mhs-bar"><h1>Secrets</h1>
       <button disabled={!snapshot || busy || !!error} className="primary" onClick={() => edit("new")}>+ Add secret</button></div>
-    <p>Manage credentials shared with your projects. Saved values stay hidden.</p>
+    <p>Saved values stay hidden.</p>
     {error && <p role="alert">{error} <button onClick={() => refresh()}>Reload</button></p>}
     {!snapshot && !error && <p>Loading…</p>}
     {snapshot && <><div className="mhs-bar">

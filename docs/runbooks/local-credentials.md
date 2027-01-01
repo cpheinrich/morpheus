@@ -243,10 +243,10 @@ New entries apply across the manager. A separate manager requires separate host
 authorization, deployment and agent enrollment. Never pass a browser-supplied Google
 project to the writer or combine personal and shared credentials in a command.
 
-The first successful save checks recovery capacity and adds a display annotation with
+The first catalog mutation checks recovery capacity and adds a display annotation with
 IDs and labels, aligned with the entries and fields in the same revision. Existing CLI
 readers still parse the original entries. Do not run an older writer or an importer that
 replaces annotations after cutover. Freeze writes on rollback until the writer supports
-both annotations. If capacity runs out, leave the catalog intact and plan additional
+both annotations. If a legacy catalog lacks recovery space, it withholds IDs and still permits deletion and restore. If capacity runs out, leave the catalog intact and plan additional
 storage before retrying. Keep the declared Git companion available only for authorized
 outage recovery until each operator has verified the new path.

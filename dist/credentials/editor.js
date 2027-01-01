@@ -25,12 +25,17 @@ function Audience({ team }) {
 function Details({ entry }) {
     return _jsxs(_Fragment, { children: [entry.projects !== "*" && _jsxs("p", { children: ["Available to ", entry.projects.join(", ")] }), _jsxs("details", { children: [_jsx("summary", { children: "For scripts" }), entry.fields.map(f => _jsxs("small", { children: [caption(f), " \u00B7 ", [f.name, ...f.aliases ?? []].join(", ")] }, f.name))] })] });
 }
+function preview(entry, title, ids) {
+    if (entry)
+        return entry.keyId ?? "ID pending catalog space";
+    return title.trim() ? identifier(title, new Set(ids)) : "";
+}
 export function Editor({ team, ids, entry, send, close, busy }) {
     const [title, setTitle] = useState(entry?.title ?? "");
     const [preset, choose] = useState("Password");
     const [fields, setFields] = useState(() => (entry?.fields ?? [blank("Password")]).map((field, id) => ({ field, id })));
     const next = useRef(fields.length);
-    const keyId = entry?.keyId ?? (title.trim() ? identifier(title, new Set(ids)) : "");
+    const keyId = preview(entry, title, ids);
     function populate(name, form) {
         const filled = Array.from(form.querySelectorAll(".mhs-field input")).some(input => input.value);
         if (filled && !window.confirm("Replace the fields you entered?"))

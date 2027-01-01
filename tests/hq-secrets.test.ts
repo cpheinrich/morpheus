@@ -14,9 +14,9 @@ const post = (body: unknown, from = origin) => new Request(origin, { method: "PO
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-function mockStore() {
+function mockStore(legacy:Item[] = []) {
   const versions: { data: string; state: string; name: string }[] = [];
-  let metadata = { annotations: {}, etag: "1" };
+  let metadata = { annotations: {entries: JSON.stringify(legacy)}, etag: "1" };
   let expires: string | undefined;
   let fail = "";
   const request = vi.fn(async (url: string, init: RequestInit) => {
@@ -339,4 +339,31 @@ it("keeps old strict CLI entries byte-compatible in shape and never writes displ
     fields:[{name:"HQ_COMPUTER_PASSWORD",file:false,version:"1"}]}]);
   expect(JSON.parse(display)).toEqual([["computer-password","Password"]]);
   expect((await loadFields(s.store,[saved]))[0]).toEqual({entry:"HQ_COMPUTER_PASSWORD",data:Buffer.from("abc")});
+});
+
+it("pins duplicate legacy IDs before reorder, retry, restore and expiry", async () => {
+  const initial:Item[] = ["FIRST", "SECOND"].map(name=>({id:crypto.randomUUID(),title:"Demo",projects:"*",updated:1,
+    fields:[{name,file:false,version:"1"}]}));
+  const s=mockStore(initial);
+  s.versions.push({data:"YQ==",name:"versions/1",state:"ENABLED"});
+  const id=initial[0]!.id;
+  async function ids() {
+    const response=await secretsResponse(new Request(origin),host);
+    const {items}=await response.json() as {items:Item[]};
+    return Object.fromEntries(items.map(i=>[i.fields[0]!.name,i.keyId]));
+  }
+  const expected={FIRST:"demo",SECOND:"demo-2"};
+  expect(await ids()).toEqual(expected);
+  s.fail("expire_time");
+  await expect(s.save({op:"delete",id})).rejects.toThrow();
+  s.fail("");
+  expect(await ids()).toEqual(expected);
+  const afterLease=vi.spyOn(Date,"now").mockReturnValue(Date.now()+90001);
+  try { await s.save({op:"retry",id}); } finally { afterLease.mockRestore(); }
+  expect(await ids()).toEqual(expected);
+  await s.save({op:"restore",id});
+  expect(await ids()).toEqual(expected);
+  await s.save({op:"delete",id});
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+week+1);
+  try { expect(await ids()).toEqual({SECOND:"demo-2"}); } finally {clock.mockRestore();}
 });

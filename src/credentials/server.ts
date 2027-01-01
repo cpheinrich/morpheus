@@ -36,12 +36,20 @@ function size(meta: ReturnType<typeof annotations>) {
 
 // Every accepted entry must still fit after deletion, including one outstanding
 // operation. Version numbers are assigned remotely after validation.
-function fitsRecovery(items: Item[], changing: Item) {
+function fitsRecovery(items: Item[], changing?: Item) {
   const largest = items.map(i => ({ ...i, deleted: Number.MAX_SAFE_INTEGER,
     updated: Number.MAX_SAFE_INTEGER,
-    fields: i.id === changing.id ? i.fields.map(f => ({ ...f, version: "9".repeat(19) })) : i.fields,
+    fields: i.id === changing?.id ? i.fields.map(f => ({ ...f, version: "9".repeat(19) })) : i.fields,
   }));
   return size(annotations(largest)) + 32 < 16320;
+}
+
+// Freeze IDs before any reorder, including delete and interrupted-operation recovery.
+// A full legacy catalog must still permit recovery. Never advertise temporary IDs.
+function prepare(items: Item[]) {
+  if (items.every(i => i.keyId)) return items;
+  const named = identify(items);
+  return fitsRecovery(named) ? named : items;
 }
 
 function allocate(v: Save, previous: Item | undefined, items: Item[]) {
@@ -123,10 +131,11 @@ async function saveEntry({store,projects,items,others,etag,cmd,old,team}: {
     check((!cmd.id || old) && !old?.deleted);
     check(cmd.projects === "*" || cmd.projects.every(p => projects.includes(p)));
     if (team) cmd.readers = "*";
-    // Freeze legacy identifiers only after a successful, capacity-checked save.
-    const named = identify(items);
-    old = named.find(i => i.id === cmd.id);
-    others = named.filter(i => others.some(o => o.id === i.id));
+    if (items.some(i => !i.keyId)) {
+      const named = identify(items);
+      old = named.find(i => i.id === cmd.id);
+      others = named.filter(i => others.some(o => o.id === i.id));
+    }
     const lease = await publish(store, items, etag, true);
     let next: Item;
     try {
@@ -142,7 +151,8 @@ async function saveEntry({store,projects,items,others,etag,cmd,old,team}: {
 
 export async function update(store: Store, projects: string[], revision: string, raw: unknown, context?: Team) {
   const team = context ? teamSchema.parse(context) : undefined;
-  const { etag, items, until } = await store.read();
+  const { etag, items: stored, until } = await store.read();
+  const items = prepare(stored);
   check(etag === revision && until <= Date.now());
   const parsed = change.safeParse(raw);
   check(parsed.success);
@@ -207,6 +217,6 @@ export async function secretsResponse(request: Request, host: Host) {
 }
 
 function visibleItems(items: Item[], team?: Team) {
-  return identify(items).filter(i => authorized(team, i, undefined) &&
+  return prepare(items).filter(i => authorized(team, i, undefined) &&
     (i.pending || !i.deleted || i.deleted + week > Date.now()));
 }

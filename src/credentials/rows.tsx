@@ -9,10 +9,10 @@ export function SecretRows({entries, send, busy, edit}: { entries: Item[]; send:
 function Row({ entry: i, edit, send, busy }: { entry: Item; edit: () => void; send: Send; busy: boolean }) {
   const [copied, copy] = useState("Copy ID");
   const action = i.pending ? "retry" : i.deleted ? "restore" : "edit";
-  return <li><div><strong>{i.title}</strong><small>{i.keyId} <button className="mhs-copy" onClick={async () => {
+  return <li><div><strong>{i.title}</strong>{i.keyId && <small>{i.keyId} <button className="mhs-copy" onClick={async () => {
       try { await navigator.clipboard.writeText(i.keyId!); copy("Copied"); }
       catch { copy("Select ID to copy"); }
-    }}>{copied}</button></small></div>
+    }}>{copied}</button></small>}</div>
     <span>{i.fields.map(caption).join(", ")}</span>
     <span>{i.pending ? "Change incomplete" : i.deleted ? "Recently deleted" : new Date(i.updated).toLocaleDateString()}</span>
     <button disabled={busy} onClick={() => action === "edit" ? edit() : send({ op: action, id: i.id })}>

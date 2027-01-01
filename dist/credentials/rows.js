@@ -7,7 +7,7 @@ export function SecretRows({ entries, send, busy, edit }) {
 function Row({ entry: i, edit, send, busy }) {
     const [copied, copy] = useState("Copy ID");
     const action = i.pending ? "retry" : i.deleted ? "restore" : "edit";
-    return _jsxs("li", { children: [_jsxs("div", { children: [_jsx("strong", { children: i.title }), _jsxs("small", { children: [i.keyId, " ", _jsx("button", { className: "mhs-copy", onClick: async () => {
+    return _jsxs("li", { children: [_jsxs("div", { children: [_jsx("strong", { children: i.title }), i.keyId && _jsxs("small", { children: [i.keyId, " ", _jsx("button", { className: "mhs-copy", onClick: async () => {
                                     try {
                                         await navigator.clipboard.writeText(i.keyId);
                                         copy("Copied");
