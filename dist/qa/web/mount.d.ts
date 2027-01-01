@@ -8,7 +8,7 @@ export interface WebQaMountOptions {
     project: string;
     /** An opaque per-account key (for example a user id), so two accounts in one tab never share drafts. */
     accountKey: string;
-    /** Show the Build and deploy option. The server must still authorize it. */
+    /** @deprecated Ignored. New comments never request deployment. */
     canBuild: boolean;
     /** Attach a redacted pin-time viewport image and bounded diagnostics. Defaults to off. */
     captureEvidence?: boolean;

@@ -18,8 +18,8 @@
 - The shared schema rejects raw page data and unbounded diagnostics or JPEGs. The
   integration proves private authorized readback and atomic capture writes in the host
   emulator; replay preserves attachment bytes and conflicting retries are refused.
-- Only an entitled mount shows the two Factory options. They default to off for each
-  new batch and the flag depends on Build and deploy.
+- Every right-click adds a pin with an inline editor. Batch notes follow the list.
+  New submissions never request a build or feature flag.
 - A lost response retries the exact same batch. A first, definite server rejection
   can be corrected. A closed panel cannot overwrite a reopened panel's newer draft.
 - Existing loopback web QA tests and the shared package checks pass.

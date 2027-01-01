@@ -29,7 +29,7 @@ export interface WebQaMountOptions {
   project: string;
   /** An opaque per-account key (for example a user id), so two accounts in one tab never share drafts. */
   accountKey: string;
-  /** Show the Build and deploy option. The server must still authorize it. */
+  /** @deprecated Ignored. New comments never request deployment. */
   canBuild: boolean;
   /** Attach a redacted pin-time viewport image and bounded diagnostics. Defaults to off. */
   captureEvidence?: boolean;
@@ -44,9 +44,9 @@ background:var(--qa-bg);color:var(--qa-fg);border-left:1px solid var(--qa-rule);
 header{padding:12px 16px;border-bottom:1px solid var(--qa-rule);display:flex;flex-direction:column;gap:8px}
 .row{display:flex;align-items:center;gap:8px}.row strong{flex:1;font-weight:600;font-size:14px}
 .hint,.keys,.count{color:var(--qa-muted);font-size:12px;margin:0}
-ol{list-style:none;margin:0;padding:8px 12px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:8px}
+ol{list-style:none;margin:0;padding:8px 12px;overflow:auto;flex:1;min-height:130px;display:flex;flex-direction:column;gap:8px}
 li{display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid var(--qa-rule);border-radius:8px;background:var(--qa-panel)}
-li.focused{border-color:var(--qa-fg)}li.pending{opacity:.7}
+li.focused{border-color:var(--qa-fg);flex-wrap:wrap}.editor{width:100%;display:grid;gap:8px}li.pending{opacity:.7}
 li .open{flex:1;text-align:left;border:0;padding:0;white-space:pre-wrap;overflow-wrap:anywhere}
 li .meta{display:block;color:var(--qa-muted);font-size:11px}.empty{color:var(--qa-muted);font-style:italic}
 .num{flex:0 0 auto;min-width:20px;height:20px;border-radius:10px;background:${QA_PIN_COLOR};color:#fff;font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center}
@@ -60,7 +60,7 @@ textarea{width:100%;min-height:80px;resize:vertical;font:inherit;color:var(--qa-
 .tools img{object-fit:contain}.tools p{margin-left:auto}.tools [aria-pressed=true]{background:#ac3018;color:white}
 textarea:disabled{opacity:.5}select{font:inherit}
 label{display:flex;align-items:center;gap:6px}
-.batch-notes{display:grid;gap:5px;padding:12px 16px 0;font-weight:600}.batch-notes textarea{min-height:58px;font-weight:400}
+.batch-notes{display:grid;gap:5px;font-weight:600}.batch-notes textarea{min-height:58px;font-weight:400}
 .status{overflow-wrap:anywhere;user-select:text;min-height:1.3em;font-size:12px;color:var(--qa-muted);margin:0}.status.ok{color:var(--qa-ok)}.status.err{color:#d93025}
 button{font:inherit;color:var(--qa-fg);background:transparent;border:1px solid var(--qa-rule);border-radius:6px;padding:6px 10px;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
@@ -71,7 +71,7 @@ button.x{border:0;padding:0 4px;line-height:20px;color:var(--qa-muted)}
 font:700 11px/20px system-ui,-apple-system,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.4);pointer-events:none}
 .pin.live{pointer-events:auto}.pin.pending{opacity:.6}.pin.focused{outline:2px solid ${QA_PIN_COLOR};outline-offset:2px}
 [hidden]{display:none!important}
-@media (max-width:999px){.panel{top:auto;left:0;width:auto;max-height:55vh;border-left:0;border-top:1px solid var(--qa-rule);box-shadow:0 -2px 12px rgba(0,0,0,.12)}ol{max-height:18vh}}`;
+@media (max-width:999px){.panel{top:auto;left:0;width:auto;max-height:68vh;border-left:0;border-top:1px solid var(--qa-rule);box-shadow:0 -2px 12px rgba(0,0,0,.12)}ol{max-height:32vh}}`;
 
 const SCOPES: Array<[WebQaScope, string]> = [["element", "Element"], ["view", "Current view"], ["page", "Whole page"]];
 
@@ -168,7 +168,7 @@ function checkBasicPanel(panel: HTMLElement): void {
 }
 
 function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
-  const { project, accountKey, canBuild, captureEvidence, submit, onClose } = options;
+  const { project, accountKey, captureEvidence, submit, onClose } = options;
   const storage = safeStorage();
   const key = sessionKey(project, accountKey, location.origin);
   let session: WebQaSession = loadSession(storage, key);
@@ -193,10 +193,6 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
   const scopeEl = h("select", { "aria-label": "Applies to" }, ...SCOPES.map(([v, label]) => h("option", { value: v }, label)));
   const textEl = h("textarea", { "aria-label": "Comment", maxlength: String(WEB_QA_LIMITS.textChars), placeholder: "Comment for this pin…" });
   const countEl = h("p", { class: "count", "aria-hidden": "true" });
-  const buildEl = h("input", { type: "checkbox" });
-  const flagEl = h("input", { type: "checkbox" });
-  const flagRow = h("label", {}, flagEl, "Feature flag");
-  const buildRow = h("div", {}, h("label", {}, buildEl, "Build and deploy"), flagRow);
   const statusEl = h("p", { class: "status", role: "status", "aria-live": "polite" });
   const sendBtn = h("button", { type: "button", class: "primary" }, "Send");
   const pinsEl = h("div", { class: "pins" });
@@ -298,16 +294,17 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     } catch { if (!signal.aborted) setStatus("Choose a supported photo up to 20 MB.", "err"); }
     finally { if (!signal.aborted) finishTask(); }
   };
+  const editor = h("div", { class: "editor" },
+    h("label", {}, "Applies to", scopeEl), textEl, h("div", { class: "tools" }, mic, photo, picker, clearPhoto, countEl));
   const panel = h("aside", { class: "panel", "aria-label": `QA comments for ${project}` },
     h("header", {},
       h("div", { class: "row" }, h("strong", {}, `QA · ${project}`), closeBtn),
       h("p", { class: "hint" }, "Right-click the page to add a comment. Shift+right-click opens the browser menu.")),
-    h("label", { class: "batch-notes" }, "Notes", notesEl), list, pendingBox,
+    list, pendingBox,
     h("div", { class: "composer" },
-      h("label", {}, "Applies to", scopeEl), textEl, h("div", { class: "tools" }, mic, photo, picker, clearPhoto, countEl),
+      h("label", { class: "batch-notes" }, "Batch notes", notesEl),
       h("p", { class: "keys" }, "Enter saves · Shift+Enter newline · Esc Esc deletes · ⌘Enter sends"),
-      buildRow, statusEl, sendBtn));
-  buildRow.hidden = !canBuild;
+      statusEl, sendBtn));
   root.append(pinsEl, panel);
 
   // ---- state helpers ----------------------------------------------------------------------------
@@ -352,27 +349,37 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     else if (textEl.value !== d.text) textEl.value = d.text;
     if (d) scopeEl.value = d.scope;
     countEl.textContent = `${textEl.value.length}/${WEB_QA_LIMITS.textChars}`;
-    buildEl.checked = session.buildAndDeploy;
-    flagEl.checked = session.makeFeatureFlag;
-    flagRow.hidden = !session.buildAndDeploy;
     sendBtn.textContent = busy ? "Sending…" : session.pending ? "Retry" : "Send";
     sendBtn.disabled = sendDisabled();
     renderPins();
   }
   function renderList(): void {
-    const items = session.drafts.map((d, i) => {
+    // Never detach a live textarea when a screenshot or dictation finishes.
+    const active = focused() ? list.querySelector("li.focused") : null;
+    for (const row of Array.from(list.children)) if (row !== active) row.remove();
+    session.drafts.forEach((d, i) => {
+      const editing = d.id === focusedId;
       const del = h("button", { type: "button", class: "x", "aria-label": `Delete comment ${i + 1}` }, "✕");
       del.addEventListener("click", () => remove(d.id));
       const evidence = evidenceLabel(d.evidence, captures.has(d.id));
       const open = h("button", { type: "button", class: "open" },
-        d.text.trim() ? d.text : h("span", { class: "empty" }, "No text yet"),
+        editing ? "" : d.text.trim() ? d.text : h("span", { class: "empty" }, "No text yet"),
         h("span", { class: "meta" }, `${SCOPES.find(s => s[0] === d.scope)![1]} · ${d.path}`),
         ...(d.photo ? [h("span", { class: "meta" }, "Photo attached")] : []),
         ...(evidence ? [h("span", { class: "meta" }, evidence)] : []));
       open.addEventListener("click", () => select(d.id));
-      return h("li", { class: d.id === focusedId ? "focused" : "" }, h("span", { class: "num", "aria-hidden": "true" }, String(i + 1)), open, del);
+      const num = h("span", { class: "num", "aria-hidden": "true" }, String(i + 1));
+      if (editing && active) {
+        active.querySelector(".num")!.replaceWith(num);
+        active.querySelector(".open")!.replaceWith(open);
+        active.querySelector(".x")!.replaceWith(del);
+        return;
+      }
+      const row = h("li", { class: editing ? "focused" : "" }, num, open, del);
+      if (editing) row.append(editor);
+      list.insertBefore(row, list.children.item(i));
     });
-    list.replaceChildren(...(items.length ? items : [h("li", { class: "none" }, "No comments yet.")]));
+    if (!session.drafts.length) list.append(h("li", { class: "none" }, "No comments yet."));
   }
   function renderPending(): void {
     const p = session.pending;
@@ -438,6 +445,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     update({ ...session, drafts: [...session.drafts, result.draft] });
     setStatus(unavailable ? "Screenshot unavailable. Type a comment." : `Pin ${session.drafts.length} placed; type a comment.`);
     textEl.focus();
+    editor.scrollIntoView?.({ block: "nearest" });
   }
   function startCapture(draft: WebQaDraft, target: Element, input: WebQaEvidenceInput): void {
     const evidence = evidenceMetadata(window, target, input, errorsSinceMount);
@@ -462,13 +470,14 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     textEl.value = focused()?.text ?? "";
     render();
     textEl.focus();
+    editor.scrollIntoView?.({ block: "nearest" });
   }
   function remove(id: string): void {
     if (task && taskPin === id) { task.abort(); finishTask(); }
     captures.get(id)?.abort();
     captures.delete(id);
     deleteArm = null;
-    if (focusedId === id) focusedId = null;
+    if (focusedId === id) focusedId = taskPin ?? null;
     update({ ...session, drafts: session.drafts.filter(d => d.id !== id) });
     setStatus("Comment deleted.");
   }
@@ -477,7 +486,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     if (!d) return;
     session = { ...session, drafts: session.drafts.map(x => (x === d ? { ...x, ...change } : x)) };
     persist();
-    renderList();
+    if (change.scope) renderList();
     countEl.textContent = `${textEl.value.length}/${WEB_QA_LIMITS.textChars}`;
     sendBtn.disabled = sendDisabled();
   }
@@ -498,7 +507,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
   async function send(): Promise<void> {
     if (sendBlocked()) return;
     const canCorrect = !session.pending || session.pending.state === "rejected";
-    const frozen = freeze(session, session.pending?.batch.batchId ?? uuid(), canBuild);
+    const frozen = freeze(session, session.pending?.batch.batchId ?? uuid(), false);
     if ("error" in frozen) { setStatus(frozen.error, "err"); return; }
     // The frozen batch is stored before the request so a lost response or reload retries this UUID.
     const next: WebQaSession = { ...frozen.session, pending: { ...frozen.session.pending!, state: "unconfirmed" } };
@@ -593,9 +602,9 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     session = { ...session, notes: notesEl.value };
     persist();
   });
-  buildEl.addEventListener("change", () => update({ ...session, buildAndDeploy: buildEl.checked, makeFeatureFlag: buildEl.checked && session.makeFeatureFlag }));
-  flagEl.addEventListener("change", () => update({ ...session, makeFeatureFlag: session.buildAndDeploy && flagEl.checked }));
   textEl.addEventListener("keydown", e => {
+    // Keep the inline Stop control reachable during microphone setup and recording.
+    if (task && e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) { e.preventDefault(); return; }
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveAndClear(); void send(); return; }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); saveAndClear(); setStatus("Saved. Send when ready."); return; }
     if (e.key === "Escape") { e.preventDefault(); if (!e.repeat) escape(); }
@@ -614,7 +623,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     if (deleteArmed()) { remove(d.id); return; }
     deleteArm = { id: d.id, at: Date.now() };
     textEl.blur();
-    sendBtn.focus();
+    (sendBtn.disabled ? closeBtn : sendBtn).focus();
     setStatus(`Press Esc again to delete pin ${session.drafts.indexOf(d) + 1}.`);
   }
 

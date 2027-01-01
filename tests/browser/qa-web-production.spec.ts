@@ -16,7 +16,7 @@ async function productionBundle(): Promise<string> {
 }
 
 for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 }]) {
-  test(`owner can send from a ${viewport.width}×${viewport.height} viewport with both Factory options`, async ({ page }, testInfo) => {
+  test(`owner can send from a ${viewport.width}×${viewport.height} viewport without deployment options`, async ({ page }, testInfo) => {
     const bundle = await productionBundle();
     await page.setViewportSize(viewport);
     await page.route("https://qa.example.test/", route => route.fulfill({ contentType: "text/html", body: "<main><h1>Test page</h1></main>" }));
@@ -29,7 +29,7 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
           document.body.dataset.notes = batch.notes;
           document.body.dataset.featureFlag = String(batch.makeFeatureFlag);
           document.body.dataset.evidence = String(Object.hasOwn(batch.comments[0], "evidence"));
-          return {batchId: batch.batchId, factory: "queued"};
+          return {batchId: batch.batchId, factory: "not-requested"};
         }
       });
     ` });
@@ -47,12 +47,11 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
     }
     const heading = page.getByRole("heading", { name: "Test page" });
     await heading.click();
-    await expect(page.getByRole("textbox", { name: "Comment" })).toBeDisabled();
+    await expect(page.getByRole("textbox", { name: "Comment" })).toHaveCount(0);
     await heading.click({ button: "right" });
     await page.getByRole("textbox", { name: "Comment" }).fill("Synthetic short-screen review");
     await page.getByLabel("Notes").fill("  Prioritize the mobile layout.  ");
-    await page.getByLabel("Build and deploy").check();
-    await page.getByLabel("Feature flag").check();
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
     if (process.env.QA_EVIDENCE_DIR) {
       await mkdir(process.env.QA_EVIDENCE_DIR, { recursive: true });
       await page.getByLabel("Notes").scrollIntoViewIfNeeded();
@@ -61,12 +60,12 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.locator("body")).toHaveAttribute("data-notes", "Prioritize the mobile layout.");
     await expect(page.getByLabel("Notes")).toHaveValue("");
-    await expect(page.locator("body")).toHaveAttribute("data-feature-flag", "true");
+    await expect(page.locator("body")).toHaveAttribute("data-feature-flag", "false");
     await expect(page.locator("body")).toHaveAttribute("data-evidence", "false");
     await expect(page.getByRole("status")).toContainText("Batch ID copied to clipboard.");
     await expect(page.locator("body")).toHaveAttribute("data-copied", (await page.locator("body").getAttribute("data-batch"))!);
     if (process.env.QA_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `copied-${viewport.width}-${testInfo.project.name}.png`) });
-    await expect(page.getByRole("status")).toHaveText("Saved 1 comment; build and deploy queued.", { timeout: 7000 });
+    await expect(page.getByRole("status")).toHaveText("Saved 1 comment.", { timeout: 7000 });
     await page.evaluate(() => { navigator.clipboard.write = async () => { throw new Error("Denied"); }; });
     await heading.click({ button: "right" });
     await page.getByRole("textbox", { name: "Comment" }).fill("Another comment");
@@ -280,11 +279,14 @@ test("selected photo survives reload separately from automatic evidence", async 
 test("checks setup, records and shows progress on automatic stop", async ({ page }, testInfo) => {
   await page.route("https://qa.example.test/", route => route.fulfill({ contentType: "text/html", body: "<h1>Sample</h1>" }));
   let configured = false;
+  let ready!: () => void;
+  const preparing = new Promise<void>(resolve => { ready = resolve; });
   let finish!: () => void;
   const hold = new Promise<void>(resolve => { finish = resolve; });
   await page.route("**/dictate", async route => {
     if (!configured) return route.fulfill({ status: 503 });
-    if (!route.request().headers()["x-qa-check"]) await hold;
+    if (route.request().headers()["x-qa-check"]) await preparing;
+    else await hold;
     return route.fulfill({ json: { text: "Dictated words" } });
   });
   await page.goto("https://qa.example.test/");
@@ -306,6 +308,14 @@ test("checks setup, records and shows progress on automatic stop", async ({ page
   await capture("setup");
   configured = true;
   await mic.click();
+  const field = page.getByLabel("Comment", { exact: true });
+  await field.press("Enter");
+  await field.press("Meta+Enter");
+  await expect(page.getByText("Preparing microphone…")).toBeVisible();
+  ready();
+  await expect(page.getByLabel("Stop recording")).toBeVisible();
+  await field.press("Enter");
+  await field.press("Meta+Enter");
   await expect(page.getByLabel("Stop recording")).toBeVisible();
   await capture("recording");
   await page.evaluate("window.autoStop()");
@@ -391,5 +401,37 @@ for (const failure of ["shadow", "theme", "strict CSP"]) {
     expect(await page.evaluate(() => document.documentElement.style.marginInlineEnd)).toBe("");
     expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(1);
     await expect(target).toHaveCSS("color", "rgb(255, 0, 0)");
+  });
+}
+
+for (const width of [1440, 1024, 390]) {
+  test(`four right-clicks keep four editable pins at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.route(FIXTURE_URL, route => route.fulfill({
+      contentType: "text/html", body: "<main style='height:250px'><h1>Review</h1></main>",
+    }));
+    await page.goto(FIXTURE_URL);
+    await page.addScriptTag({ content: await productionBundle() + `
+      ProductionQA.mountWebQa({ project:"Fixture", accountKey:"test", canBuild:true, captureEvidence:true, onClose(){} });` });
+    const editor = page.locator("li.focused textarea");
+    for (let i = 1; i <= 4; i++) {
+      const x = i * 70, y = 100 + i * 30;
+      await page.mouse.click(x, y, { button: "right" });
+      const pin = page.locator(".pin.live").nth(i - 1);
+      await expect(pin).toHaveText(String(i));
+      await expect(pin).toHaveCSS("left", x + "px");
+      await expect(pin).toHaveCSS("top", y + "px");
+      await expect(editor).toBeFocused();
+    }
+    await editor.fill("Adjust the spacing");
+    await expect(page.getByText("Screenshot attached", { exact: true })).toHaveCount(4);
+    await expect(editor).toBeFocused();
+    await expect(editor).toBeInViewport();
+    if (process.env.QA_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.QA_EVIDENCE_DIR, `pins-${width}-${testInfo.project.name}.png`) });
+    await page.locator(".pin.live").first().click();
+    await editor.fill("Update heading");
+    await editor.press("Enter");
+    await page.locator(".pin.live").last().click();
+    await expect(editor).toHaveValue("Adjust the spacing");
   });
 }
