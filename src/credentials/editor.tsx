@@ -10,6 +10,11 @@ type Draft = { aliases?: string[]; name?: string; label?: string; kind?: string;
 type Send = (command: unknown) => Promise<void>;
 const blank = (kind: string, optional = false): Draft => ({ kind, optional, file: kind === "File" });
 
+const defaultPreset = "Login";
+function presetFields(name: string) {
+  return presets[name]!.map(kind => blank(kind, name === "API key" && kind === "Key ID"));
+}
+
 async function encode(field: Draft, index: number, form: FormData) {
   const value = form.get("value" + index);
   if (field.optional && !value) return;
@@ -94,8 +99,8 @@ function preview(entry: Item | undefined, title: string, ids: string[]) {
 
 export function Editor({workspaceLabel, team, ids, entry, send, close, busy}: EditorProps) {
   const [title, setTitle] = useState(entry?.title ?? "");
-  const [preset, choose] = useState("Password");
-  const [fields, setFields] = useState<Row[]>(() => (entry?.fields ?? [blank("Password")]).map((field, id) => ({ field, id })));
+  const [preset, choose] = useState(defaultPreset);
+  const [fields, setFields] = useState<Row[]>(() => (entry?.fields ?? presetFields(defaultPreset)).map((field, id) => ({ field, id })));
   const active = fields.filter(row => !row.removed);
   const next = useRef(fields.length);
   const keyId = preview(entry, title, ids);
@@ -103,7 +108,7 @@ export function Editor({workspaceLabel, team, ids, entry, send, close, busy}: Ed
     const filled = Array.from(form.querySelectorAll<HTMLInputElement>(".mhs-field input")).some(input => input.value);
     if (filled && !window.confirm("Replace the fields you entered?")) return;
     choose(name);
-    setFields(presets[name]!.map(kind => ({id:next.current++, field:blank(kind, name === "API key" && kind === "Key ID")})));
+    setFields(presetFields(name).map(field => ({id:next.current++, field})));
   }
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
