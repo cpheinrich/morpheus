@@ -1,7 +1,7 @@
 "use client";
 
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Team } from "./team.js";
 import { caption, identifier, presets, types } from "./naming.js";
 import type { Item } from "./catalog.js";
@@ -41,10 +41,11 @@ function Field({ field, index, set }: { field: Draft; index: number; set: (f?: D
 }
 
 function Audience({team}: {team:Team}) {
-  return <fieldset><legend>Admins with access</legend>
-    <div>These accounts and their agents can use this secret.</div>
-    {team.admins.map(email => <small key={email}>{email}</small>)}
-  </fieldset>;
+  const heading = useId();
+  return <div className="mhs-audience" role="group" aria-labelledby={heading}>
+    <span id={heading}>Admins with access</span>
+    {team.admins.map(email => <span key={email}>{email}</span>)}
+  </div>;
 }
 
 function Details({entry}: {entry:Item}) {

@@ -250,3 +250,6 @@ replaces annotations after cutover. Freeze writes on rollback until the writer s
 both annotations. If a legacy catalog lacks recovery space, it withholds IDs and still permits deletion and restore. If capacity runs out, leave the catalog intact and plan additional
 storage before retrying. Keep the declared Git companion available only for authorized
 outage recovery until each operator has verified the new path.
+
+The team editor lists enrolled addresses inline under **Admins with access**.
+The display does not change any authority.

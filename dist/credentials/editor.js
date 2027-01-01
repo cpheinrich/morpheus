@@ -1,6 +1,6 @@
 "use client";
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { caption, identifier, presets, types } from "./naming.js";
 const blank = (kind, optional = false) => ({ kind, optional, file: kind === "File" });
 async function encode(field, index, form) {
@@ -20,7 +20,8 @@ function Field({ field, index, set }) {
                         _jsx("select", { "aria-label": "Field type", value: field.kind, onChange: e => set(blank(e.target.value)), children: types.map(t => _jsx("option", { children: t }, t)) }), _jsx("input", { type: field.file ? "file" : "password", required: !field.version && !field.optional, autoComplete: "new-password", name: "value" + index, "data-private": "true", "aria-label": label + " value", placeholder: field.version ? "Leave blank to keep" : field.optional ? "Optional" : "Enter value" }, String(field.file)), !field.version && _jsx("button", { type: "button", "aria-label": "Remove " + label, onClick: () => set(), children: "\u00D7" })] }), field.kind === "Other" && _jsx("input", { required: true, maxLength: 48, "aria-label": "Field label", placeholder: "Field label", value: field.label ?? "", onChange: e => set({ ...field, label: e.target.value }) }), field.version && field.file && _jsx("small", { children: "Choose a file only to replace this one." })] });
 }
 function Audience({ team }) {
-    return _jsxs("fieldset", { children: [_jsx("legend", { children: "Admins with access" }), _jsx("div", { children: "These accounts and their agents can use this secret." }), team.admins.map(email => _jsx("small", { children: email }, email))] });
+    const heading = useId();
+    return _jsxs("div", { className: "mhs-audience", role: "group", "aria-labelledby": heading, children: [_jsx("span", { id: heading, children: "Admins with access" }), team.admins.map(email => _jsx("span", { children: email }, email))] });
 }
 function Details({ entry }) {
     return _jsxs(_Fragment, { children: [entry.projects !== "*" && _jsxs("p", { children: ["Available to ", entry.projects.join(", ")] }), _jsxs("details", { children: [_jsx("summary", { children: "For scripts" }), entry.fields.map(f => _jsxs("small", { children: [caption(f), " \u00B7 ", [f.name, ...f.aliases ?? []].join(", ")] }, f.name))] })] });

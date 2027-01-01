@@ -60,7 +60,11 @@ test("create, reload, rename and resolve the same file and text through the agen
   await button("+ Add secret").click();
   await page.getByLabel("Name",{exact:true}).fill("Demo! Computer Password 2");
   await expect(page.locator("output")).toHaveText("demo-computer-password-2");
-  await expect(dialog.getByText("b@example.org")).toBeVisible();
+  const roster = dialog.getByRole("group", {name:"Admins with access"});
+  await expect(roster.locator("span")).toHaveText(["Admins with access", ...host.team.admins]);
+  await expect(dialog.getByText(/their agents/)).toHaveCount(0);
+  const rowPositions = () => roster.locator("span").evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().top));
+  expect(new Set(await rowPositions()).size).toBe(1);
   await capture("create");
   await button("API key").click();
   await page.getByLabel("Secret value").fill("abc");
@@ -81,6 +85,9 @@ test("create, reload, rename and resolve the same file and text through the agen
   await button("Edit").click();
   await page.getByLabel("Name",{exact:true}).fill("Renamed");
   await dialog.locator("summary").click();
+  const [heading, first, second] = await rowPositions();
+  expect(first).toBeGreaterThan(heading!);
+  expect(second).toBe(first);
   await capture("edit");
   await button("Save secret").click();
   await expect(page.getByText("Renamed",{exact:true})).toBeVisible();
