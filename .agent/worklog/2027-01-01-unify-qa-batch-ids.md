@@ -19,7 +19,7 @@ The fresh reviewer verified the synthetic receipt and full UUID matching, and co
   "version": 2,
   "base": "f28563a9ffbe9d3aac60866d3f322cc7e0371378",
   "reviewed": "d8f0fb906e3d41552b97cd52d72e069089fdeaf0",
-  "covered": "6344463bc56f6e04486eaf5cd71a07507dcb2e50",
+  "covered": "5833825f4cea8aae19fea8912891344ac0677efe",
   "authorSession": "01a2cef3-7f51-7bf2-a968-c42cc0b60504",
   "reviewerSession": "/root/webqa_review",
   "risk": "normal",
@@ -64,6 +64,23 @@ The fresh reviewer verified the synthetic receipt and full UUID matching, and co
       },
       "conditionMet": "The new test claimed the later timestamp ID before the fix. After the fix the oldest short ID was claimed first, compile passed, all 233 focused tests passed and complexity passed for 20 functions. Only the permitted files changed."
     }
+  ],
+  "followUps": [
+    {
+      "reviewerSession": "/root/webqa_review",
+      "commit": "5833825f4cea8aae19fea8912891344ac0677efe",
+      "outcome": "cleared",
+      "elapsedMinutes": 0.48333333333333334,
+      "timing": {
+        "source": "clock",
+        "durationMs": 29000,
+        "evidence": "UTC clock from follow-up launch 2027-01-01T10:37:04Z to result 2027-01-01T10:37:33Z."
+      },
+      "scopeReason": "The browser suite still asserted the full UUID in the clipboard and manual message. Update both expectations while retaining the full UUID transport assertion.",
+      "summary": "The same reviewer cleared R1 and the separate browser test correction after checking both clipboard paths in Chromium and WebKit at 375 and 1280 pixels. All four affected Playwright cases passed."
+    }
   ]
 }
 ```
+
+The same reviewer cleared R1 and the separate browser test correction after checking both clipboard paths in Chromium and WebKit at 375 and 1280 pixels. All four affected Playwright cases passed.
