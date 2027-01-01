@@ -5,7 +5,7 @@ import { SecretRows } from "./rows.js";
 import type { Item } from "./catalog.js";
 type Snapshot = { team?: import("./team.js").Team; revision: string; projects: string[]; items: Item[] };
 
-export function Secrets({ endpoint }: { endpoint: string }) {
+export function Secrets({ endpoint, workspaceLabel }: { endpoint: string; workspaceLabel?: string }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [editing, edit] = useState<Item | "new">();
   const [query, search] = useState("");
@@ -40,7 +40,7 @@ export function Secrets({ endpoint }: { endpoint: string }) {
     </div>
     <SecretRows entries={rows ?? []} send={refresh} busy={busy || !!error} edit={edit}/>
     {!rows?.length && <p>No matching secrets.</p>}
-    {editing && <Editor team={snapshot.team} ids={snapshot.items.map(i => i.keyId!)} entry={editing === "new" ? undefined : editing} busy={busy}
+    {editing && <Editor workspaceLabel={workspaceLabel} team={snapshot.team} ids={snapshot.items.map(i => i.keyId!)} entry={editing === "new" ? undefined : editing} busy={busy}
       close={() => edit(undefined)} send={refresh}/>}</>}
   </section>;
 }
