@@ -19,7 +19,7 @@ export function binding(id, label, taken) {
     return reserve("HQ_" + stem.replaceAll("-", "_").toUpperCase(), taken, "_");
 }
 export const presets = {
-    Login: ["Email", "Password"], "API key": ["Key ID", "Secret"], Password: ["Password"],
+    Login: ["Username", "Password"], "API key": ["Key ID", "Secret"], Password: ["Password"],
     Token: ["Token"], "Signing key": ["Issuer ID", "Key ID", "File"], "Service account": ["Project ID", "File"],
 };
 export const types = ["Email", "Username", "Password", "API key", "Key ID", "Secret", "Token", "Issuer ID",

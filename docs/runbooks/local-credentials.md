@@ -234,7 +234,7 @@ new secrets there. Keep the repositories until a separate retirement decision.
 
 ### Named fields in HQ
 
-Choose a preset or add individual values and files. The gray ID follows the name until
+New secrets start with Login (Username and Password). Choose another preset or add individual values and files. The gray ID follows the name until
 save. Copy the saved ID from the list and find exact bindings under **For scripts**.
 Agents still use `morpheus credentials list` and `run` against their enrolled manager.
 A descriptive label belongs in Other. Never paste a value into the name or label.

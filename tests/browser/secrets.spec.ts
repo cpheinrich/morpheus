@@ -56,6 +56,12 @@ test("create, reload, rename and resolve the same file and text through the agen
     expect(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth)).toBe(true);
     if(process.env.QA_EVIDENCE_DIR) await dialog.screenshot({path:process.env.QA_EVIDENCE_DIR+"/"+info.project.name+"-"+state+".png"});
   }
+  async function expectLogin() {
+    await expect(button("Login")).toHaveAttribute("aria-pressed","true");
+    await expect(dialog.getByLabel("Field type")).toHaveCount(2);
+    await expect(dialog.getByLabel("Field type").first()).toHaveValue("Username");
+    await expect(dialog.getByLabel("Field type").last()).toHaveValue("Password");
+  }
   await mount();
   await button("+ Add secret").click();
   await page.getByLabel("Name",{exact:true}).fill("Demo! Computer Password 2");
@@ -65,7 +71,13 @@ test("create, reload, rename and resolve the same file and text through the agen
   await expect(dialog.getByText(/their agents/)).toHaveCount(0);
   const rowPositions = () => roster.locator("span").evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().top));
   expect(new Set(await rowPositions()).size).toBe(1);
+  await expectLogin();
   await capture("create");
+  await button("Password").click();
+  await expect(dialog.getByLabel("Field type")).toHaveCount(1);
+  await expect(dialog.getByLabel("Field type")).toHaveValue("Password");
+  await button("Login").click();
+  await expectLogin();
   await button("API key").click();
   await page.getByLabel("Secret value").fill("abc");
   await button("+ Add file").click();
@@ -110,6 +122,8 @@ test("create, reload, rename and resolve the same file and text through the agen
   await expect(page.locator("li small")).toContainText("demo-computer-password-2");
   if(process.env.QA_EVIDENCE_DIR) await page.locator("main").screenshot({path:process.env.QA_EVIDENCE_DIR+"/"+info.project.name+"-mobile-list.png"});
   await button("+ Add secret").click();
+  await expectLogin();
+  await capture("login-phone");
   await button("Service account").click();
   await expect(page.getByLabel("Project ID value")).toBeVisible();
   await expect(dialog.locator("output")).toHaveCount(0);

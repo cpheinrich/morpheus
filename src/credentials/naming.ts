@@ -22,7 +22,7 @@ export function binding(id: string, label: string, taken: Set<string>) {
 }
 
 export const presets: Record<string, string[]> = {
-  Login: ["Email", "Password"], "API key": ["Key ID", "Secret"], Password: ["Password"],
+  Login: ["Username", "Password"], "API key": ["Key ID", "Secret"], Password: ["Password"],
   Token: ["Token"], "Signing key": ["Issuer ID", "Key ID", "File"], "Service account": ["Project ID", "File"],
 };
 export const types = ["Email", "Username", "Password", "API key", "Key ID", "Secret", "Token", "Issuer ID",
