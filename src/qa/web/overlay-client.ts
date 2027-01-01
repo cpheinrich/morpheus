@@ -518,15 +518,15 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     "<style>" +
     ":host{all:initial}" +
     "*{box-sizing:border-box}" +
-    ".col{position:fixed;top:0;right:0;bottom:0;width:" + COLUMN + "px;display:flex;flex-direction:column;pointer-events:auto;" +
+    ".col{position:fixed;top:0;right:0;bottom:0;width:" + COLUMN + "px;overflow:auto;display:flex;flex-direction:column;pointer-events:auto;" +
     "background:var(--qa-bg);color:var(--qa-fg);border-left:1px solid var(--qa-rule);font:13px/1.45 var(--qa-font);color-scheme:var(--qa-scheme)}" +
     "header{padding:14px 16px 12px;border-bottom:1px solid var(--qa-rule);display:flex;flex-direction:column;gap:8px}" +
     ".title{display:flex;align-items:center;gap:8px}.title strong{flex:1;font-weight:600;font-size:14px}" +
     ".hint{color:var(--qa-muted);font-size:12px}" +
     "h2{margin:12px 16px 6px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--qa-muted)}" +
-    "ol{list-style:none;margin:0;padding:0 12px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:8px}" +
+    "ol{list-style:none;margin:0;padding:0 12px;overflow:auto;min-height:140px;flex:1;display:flex;flex-direction:column;gap:8px}" +
     "li{display:flex;gap:8px;align-items:flex-start;padding:10px;border:1px solid var(--qa-rule);border-radius:8px;background:var(--qa-panel);cursor:pointer}" +
-    "li.focused{border-color:var(--qa-fg)}" +
+    "li.focused{border-color:var(--qa-fg);flex-wrap:wrap;cursor:auto}.editor{display:grid;width:100%;gap:8px}.editor[hidden]{display:none}" +
     "li .body{flex:1;white-space:pre-wrap;overflow-wrap:anywhere}li .empty{color:var(--qa-muted);font-style:italic}" +
     "li .capture-error{display:block;color:var(--qa-fg);font-size:11px;margin-top:4px}" +
     ".num{flex:0 0 auto;min-width:20px;height:20px;border-radius:10px;background:#e4572e;color:#fff;font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center}" +
@@ -534,7 +534,7 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     ".composer{padding:12px 16px 16px;border-top:1px solid var(--qa-rule);display:flex;flex-direction:column;gap:8px}" +
     "textarea{width:100%;min-height:88px;resize:vertical;font:inherit;color:var(--qa-fg);background:var(--qa-field);border:1px solid var(--qa-rule);border-radius:8px;padding:8px}" +
     "textarea:focus{outline:none;border-color:var(--qa-fg)}textarea:disabled{opacity:.5}" +
-    ".batch-notes{display:grid;gap:5px;padding:12px 16px 0;font-weight:600}.batch-notes textarea{min-height:58px;font-weight:400}" +
+    ".batch-notes{display:grid;gap:5px;font-weight:600}.batch-notes textarea{min-height:58px;font-weight:400}" +
     ".status{min-height:1.3em;font-size:12px;color:var(--qa-muted)}.status.ok{color:var(--qa-ok)}.status.err{color:#d93025}" +
     ".placement-status{margin:0;color:#d93025;font-size:12px;overflow-wrap:anywhere}" +
     ".keys{font-size:11px;color:var(--qa-muted)}" +
@@ -553,11 +553,13 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     "<header><div class=title><strong></strong><button class=layout type=button></button></div>" +
     "<div class=hint>Right-click the page to add a comment. Shift+right-click opens the browser menu.</div>" +
     "<div class=away hidden>The page left this site (a sign-in redirect?) and cannot be shown beside the column. <button class=go type=button>Continue full page</button></div></header>" +
-    "<label class=batch-notes>Notes<textarea class=notes maxlength=${QA_NOTES_MAX_CHARS} placeholder='Guidance for this batch…'></textarea></label>" +
     "<h2>Comments</h2><ol></ol>" +
-    "<div class=composer><div class=status></div>" +
+    "<div class=editor hidden>" +
     "<label>Applies to <select class=scope disabled><option value=element>Element</option><option value=view>Current view</option><option value=page>Whole page</option></select></label>" +
     "<textarea class=comment placeholder='Comment for this pin…' disabled maxlength=8000></textarea>" +
+    "</div>" +
+    "<div class=composer><div class=status></div>" +
+    "<label class=batch-notes>Batch notes<textarea class=notes maxlength=${QA_NOTES_MAX_CHARS} placeholder='Guidance for this batch…'></textarea></label>" +
     "<p class=placement-status role=status hidden></p>" +
     "<div class=keys>Enter saves · Shift+Enter newline · Esc Esc deletes · ⌘Enter sends</div>" +
     "<button class=primary type=button disabled>Send batch</button></div>" +
@@ -566,7 +568,7 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
   var col = root.querySelector(".col"), listEl = root.querySelector("ol"), pinsLayer = root.querySelector(".pins"), clip = root.querySelector(".clip");
   var sendBtn = root.querySelector(".primary");
   var textEl = root.querySelector(".comment"), notesEl = root.querySelector(".notes"), statusEl = root.querySelector(".status");
-  var scopeEl = root.querySelector(".scope");
+  var scopeEl = root.querySelector(".scope"), editor = root.querySelector(".editor");
   var placementStatusEl = root.querySelector(".placement-status");
   var layoutBtn = root.querySelector(".layout"), awayEl = root.querySelector(".away");
   var LAYOUT_COOKIE = "morpheus_qa_layout";
@@ -741,24 +743,42 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     });
   }
   function renderList() {
-    listEl.textContent = "";
+    // Keep the active editor mounted through asynchronous image updates.
+    var active = focused() && listEl.querySelector("li.focused");
+    Array.from(listEl.children).forEach(function (row) { if (row !== active) row.remove(); });
+    editor.hidden = !focused();
+    if (editor.hidden) col.appendChild(editor);
     if (!pins.length) {
       var none = document.createElement("li"); none.className = "none"; none.style.border = "0"; none.style.background = "transparent"; none.style.cursor = "default";
       none.textContent = "No comments on this page yet."; listEl.appendChild(none);
     }
-    pins.forEach(function (p) {
-      var li = document.createElement("li"); if (p.id === focusedId) li.className = "focused";
+    pins.forEach(function (p, index) {
+      var editing = p.id === focusedId;
+      var li = editing && active || document.createElement("li");
+      if (editing) li.className = "focused";
       var num = document.createElement("span"); num.className = "num"; num.textContent = String(p.n);
       var body = document.createElement("span"); body.className = "body";
-      if ((p.text || "").trim()) body.textContent = p.text; else { var em = document.createElement("span"); em.className = "empty"; em.textContent = "(no text yet)"; body.appendChild(em); }
+      if (editing) body.textContent = p.webContext ? "Comment" : "Legacy comment";
+      else if ((p.text || "").trim()) body.textContent = p.text; else { var em = document.createElement("span"); em.className = "empty"; em.textContent = "(no text yet)"; body.appendChild(em); }
       if (p.webContext && p.webContext.image && p.webContext.image.status === "failed") {
         var warning = document.createElement("span"); warning.className = "capture-error"; warning.textContent = "Placement image unavailable. HTML saved."; body.appendChild(warning);
       }
       var del = document.createElement("button"); del.className = "x"; del.type = "button"; del.textContent = "×"; del.title = "Delete pin " + p.n;
       del.addEventListener("click", function (e) { e.stopPropagation(); focusedId = p.id; deleteFocused(); });
-      li.addEventListener("click", function () { focusPin(p.id); });
-      li.appendChild(num); li.appendChild(body); li.appendChild(del); listEl.appendChild(li);
+      if (li === active) {
+        li.querySelector(".num").replaceWith(num);
+        li.querySelector(".body").replaceWith(body);
+        li.querySelector(".x").replaceWith(del);
+        return;
+      }
+      if (!editing) li.addEventListener("click", function () { focusPin(p.id); });
+      li.append(num, body, del);
+      if (editing) li.appendChild(editor);
+      listEl.insertBefore(li, listEl.children.item(index));
     });
+    updateSendButton();
+  }
+  function updateSendButton() {
     var ready = pins.filter(function (p) { return (p.text || "").trim(); }).length;
     sendBtn.disabled = sending || ready === 0;
     sendBtn.textContent = ready ? "Send batch (" + ready + ")" : "Send batch";
@@ -768,10 +788,14 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
   function focusPin(id) {
     var p = null; pins.forEach(function (x) { if (x.id === id) p = x; });
     if (!p) return;
-    focusedId = id; textEl.disabled = false; textEl.value = p.text || ""; textEl.focus();
+    focusedId = id; textEl.disabled = false; textEl.value = p.text || "";
     scopeEl.disabled = !p.webContext; scopeEl.value = p.webContext ? p.webContext.scope : "element";
     setStatus("Editing pin " + p.n + (p.webContext ? ". Placement HTML context saved." : ". Legacy pin: no placement HTML context available."));
-    render(); persist();
+    render(); persist(); focusEditor();
+  }
+  function focusEditor() {
+    escArmedAt = 0; textEl.focus();
+    if (editor.scrollIntoView) editor.scrollIntoView({ block: "nearest" });
   }
   function clearComposer() {
     focusedId = null; textEl.value = ""; textEl.disabled = true;
@@ -805,7 +829,7 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
     // A point outside the element's own box (nothing better under it) is drawn where it was clicked.
     // It follows window scroll only; a site that scrolls an inner container moves it off its spot.
     if (!contains(el.getBoundingClientRect(), cx, cy)) p.byPage = true;
-    pins.push(p); focusedId = p.id; textEl.disabled = false; textEl.value = ""; render(); persist(); textEl.focus();
+    pins.push(p); focusedId = p.id; textEl.disabled = false; textEl.value = ""; render(); persist(); focusEditor();
     scopeEl.disabled = false; scopeEl.value = context.scope;
     setStatus("Pin " + p.n + " placed. HTML context saved; type a comment.");
     if (snapshot) capturePinImage(p, snapshot);
@@ -813,7 +837,7 @@ export const WEB_OVERLAY_JS = String.raw`(function () {
   }
   scopeEl.addEventListener("change", function () { var p = focused(); if (p && p.webContext) { p.webContext.scope = scopeEl.value; renderPins(); persist(); } });
 
-  textEl.addEventListener("input", function () { var p = focused(); if (p) { p.text = textEl.value; renderList(); persist(); } });
+  textEl.addEventListener("input", function () { var p = focused(); if (p) { p.text = textEl.value; updateSendButton(); persist(); } });
   notesEl.addEventListener("input", persist);
   textEl.addEventListener("keydown", function (e) {
     e.stopPropagation();

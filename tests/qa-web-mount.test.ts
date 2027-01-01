@@ -81,7 +81,7 @@ describe("mountWebQa", () => {
     type("Current account");
     finish({ kind: "unavailable", reason: "render-failed" });
     await flush();
-    expect(q(".open").textContent).toContain("Current account");
+    expect(q<HTMLTextAreaElement>("li.focused textarea").value).toBe("Current account");
     expect(q(".open").textContent).not.toContain("Screenshot");
     const original = JSON.parse(sessionStorage.getItem(sessionKey("demo", "user-1", location.origin))!);
     expect(original.drafts[0]).toMatchObject({ text: "Original account", evidence: { status: { kind: "unavailable", reason: "interrupted" } } });
@@ -357,35 +357,29 @@ describe("mountWebQa", () => {
     expect(submit.mock.calls[0]![0].notes).toBe("Treat this as one change.");
   });
 
-  it("shows build controls only when allowed, the flag only with build, and keeps a failed build request retryable", async () => {
-    mount();
-    expect(q("input[type=checkbox]").closest("div")!.hidden).toBe(true);
-    unmount!(); unmount = null;
-
-    const replies: WebQaReceipt["factory"][] = ["retry", "queued"];
-    const submit = vi.fn(async (batch: WebQaBatch): Promise<WebQaReceipt> => ({ batchId: batch.batchId, factory: replies.shift()! }));
-    mount({ canBuild: true, submit });
-    const [build, flag] = Array.from(root()!.querySelectorAll<HTMLInputElement>("input[type=checkbox]"));
-    expect([build!.checked, flag!.closest("label")!.hidden]).toEqual([false, true]);
-    build!.checked = true; build!.dispatchEvent(new Event("change"));
-    expect(flag!.closest("label")!.hidden).toBe(false);
-    flag!.checked = true; flag!.dispatchEvent(new Event("change"));
-
-    pin(document.getElementById("card")!);
-    type("Ship it");
+  it("keeps four empty right-click pins independently editable and submits without deployment", async () => {
+    const { submit } = mount({ canBuild: true });
+    expect(q("input[type=checkbox]")).toBeNull();
+    const card = document.getElementById("card")!;
+    click(card);
+    expect(q("li.focused")).toBeNull();
+    for (let i = 1; i <= 4; i++) {
+      pin(card, { clientX: 100 * i });
+      expect(root()!.querySelectorAll("li .num")).toHaveLength(i);
+      expect(root()!.activeElement).toBe(q("li.focused textarea"));
+    }
+    for (let i = 1; i <= 4; i++) {
+      click(q(`li:nth-child(${i}) .open`));
+      type("Draft " + i);
+      expect(root()!.activeElement).toBe(q(`li:nth-child(${i}) textarea`));
+    }
+    expect(q("ol").compareDocumentPosition(q(".batch-notes")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     click(button("Send"));
     await flush();
-    expect(status()).toMatch(/^Saved 1 comment, but the build request did not queue/);
-    expect(q(".pending-box").textContent).toMatch(/Build and deploy behind a feature flag/);
-    click(button("Retry"));
-    await flush();
-    expect(submit.mock.calls[1]![0]).toEqual(submit.mock.calls[0]![0]);
-    expect(submit.mock.calls[0]![0]).toMatchObject({ buildAndDeploy: true, makeFeatureFlag: true });
-    expect(status()).toContain("Saved 1 comment; build and deploy queued.");
-    expect(build!.checked).toBe(false);
-
-    build!.checked = false; build!.dispatchEvent(new Event("change"));
-    expect([stored().buildAndDeploy, stored().makeFeatureFlag, flag!.closest("label")!.hidden]).toEqual([false, false, true]);
+    expect(submit.mock.calls[0]![0]).toMatchObject({
+      buildAndDeploy: false, makeFeatureFlag: false,
+      comments: [1, 2, 3, 4].map(i => ({ text: "Draft " + i })),
+    });
   });
 
   it("keeps drafts per account across remounts", () => {
@@ -405,7 +399,7 @@ describe("mountWebQa", () => {
     pin(document.getElementById("card")!);
     type("Keep");
     key(q("textarea[aria-label=Comment]"), "Enter");
-    expect(q<HTMLTextAreaElement>("textarea[aria-label=Comment]").disabled).toBe(true);
+    expect(q("textarea[aria-label=Comment]")).toBeNull();
     expect(status()).toBe("Saved. Send when ready.");
 
     pin(document.getElementById("link")!);
@@ -448,12 +442,11 @@ describe("mountWebQa", () => {
   });
 });
 
-it("always shows both tools and explains missing dictation configuration without losing text", async () => {
+it("shows both tools inline and explains missing dictation configuration without losing text", async () => {
   mount();
+  pin(document.getElementById("card")!);
   const mic = q<HTMLButtonElement>('[aria-label="Dictate comment"]');
   const photo = q<HTMLButtonElement>('[aria-label="Attach photo"]');
-  expect([mic.disabled, photo.disabled]).toEqual([true, true]);
-  pin(document.getElementById("card")!);
   type("Keep this");
   expect([mic.disabled, photo.disabled]).toEqual([false, false]);
   mic.click();
