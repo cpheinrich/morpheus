@@ -36,7 +36,7 @@ function FilePicker({name, label, saved}: {name:string; label:string; saved:bool
 
 type Row = {field:Draft; id:number; removed?:boolean};
 
-function Field({ row, set }: { row:Row; set:(f?:Row) => void }) {
+function Field({ row, full, set }: { row:Row; full:boolean; set:(f?:Row) => void }) {
   const {field, id, removed} = row;
   const label = field.name ? caption({...field, name:field.name}) : field.kind!;
   const name = "value" + id;
@@ -47,7 +47,7 @@ function Field({ row, set }: { row:Row; set:(f?:Row) => void }) {
   }
   return <>
     {removed && <div className="mhs-undo"><span role="status">{label} removed</span>
-      <button type="button" onClick={() => set({...row, removed:false})}>Undo</button></div>}
+      <button type="button" disabled={full} title={full ? "Remove a field first (12 maximum)" : undefined} onClick={() => set({...row, removed:false})}>Undo</button></div>}
     <fieldset ref={input} disabled={removed} hidden={removed} aria-label={label} className="mhs-field">
       <div className="mhs-pair">
         {field.version ? <strong>{label}</strong> :
@@ -123,12 +123,13 @@ export function Editor({workspaceLabel, team, ids, entry, send, close, busy}: Ed
     } catch { setError("Check the fields. Each value or file must contain 1 to 65,536 bytes."); }
   }
   return <dialog ref={dialog} aria-label="Manage secret" onCancel={close}>
-    {confirm ? <section>
+    {confirm && <section>
       <h2>Delete {entry?.title}?</h2>
       <p>Commands will lose access. You can restore this secret for seven days. This won’t revoke copies at the provider.</p>
       <div className="mhs-bar"><button onClick={() => setConfirm(false)}>Cancel</button>
         <button className="danger" disabled={busy} onClick={() => send({ op: "delete", id: entry?.id })}>Confirm deletion</button></div>
-    </section> : <form onSubmit={submit} autoComplete="off">
+    </section>}
+    <form hidden={confirm} onSubmit={submit} autoComplete="off">
       <div className="mhs-heading"><h2>{entry ? "Edit secret" : "Add secret"}</h2>{workspaceLabel && <span>{workspaceLabel}</span>}</div>
       <label>Name<input required name="title" value={title} onChange={e => setTitle(e.target.value)} maxLength={80}/></label>
       {keyId && <output className="mhs-id">{keyId}</output>}
@@ -136,11 +137,11 @@ export function Editor({workspaceLabel, team, ids, entry, send, close, busy}: Ed
         {Object.keys(presets).map(name => <button type="button" key={name} aria-pressed={preset === name}
           onClick={e => populate(name, e.currentTarget.form!)}>{name}</button>)}
       </div>}
-      {fields.map(row => <Field key={row.id} row={row} set={replacement => {
+      {fields.map(row => <Field key={row.id} row={row} full={active.length >= 12} set={replacement => {
         if (replacement?.field.kind !== row.field.kind || replacement?.removed !== row.removed) choose("");
         setFields(replacement ? fields.map(v => v === row ? replacement : v) : fields.filter(v => v !== row));
       }}/>)}
-      {fields.length < 12 && <div className="mhs-add">
+      {active.length < 12 && <div className="mhs-add">
         {["Username", "File"].map(kind => <button key={kind} type="button" onClick={() => {
           choose("");
           setFields([...fields, {field:blank(kind), id:next.current++}]);
@@ -154,6 +155,6 @@ export function Editor({workspaceLabel, team, ids, entry, send, close, busy}: Ed
         <button type="button" onClick={close}>Cancel</button>
         <button className="primary" disabled={busy}>{busy ? "Saving…" : "Save secret"}</button>
       </div>
-    </form>}
+    </form>
   </dialog>;
 }

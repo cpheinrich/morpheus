@@ -97,6 +97,14 @@ test("create, reload, rename and resolve the same file and text through the agen
   expect(first).toBeGreaterThan(heading!);
   expect(second).toBe(first);
   await capture("edit");
+  await button("+ Add field").click();
+  await page.getByLabel("Username value").fill("recover");
+  await button("Remove Username").click();
+  await button("Delete").click();
+  await button("Cancel").click();
+  await button("Undo").click();
+  await expect(page.getByLabel("Username value")).toHaveValue("recover");
+  await button("Remove Username").click();
   await button("Save secret").click();
   await expect(page.getByText("Renamed",{exact:true})).toBeVisible();
   await expect(page.locator("li small")).toContainText("demo-computer-password-2");
@@ -116,6 +124,15 @@ test("create, reload, rename and resolve the same file and text through the agen
   await capture("undo");
   await button("Undo").click();
   await expect(page.getByLabel("Project ID value")).toHaveValue("sample");
+  for (let i=2; i<12; i++) await button("+ Add field").click();
+  await expect(button("+ Add field")).toHaveCount(0);
+  await button("Remove Project ID").click();
+  await button("+ Add field").click();
+  await expect(button("Undo")).toBeDisabled();
+  await button("Remove Username").last().click();
+  await button("Undo").click();
+  await expect(page.getByLabel("Project ID value")).toHaveValue("sample");
+  await expect(dialog.getByLabel("Field type")).toHaveCount(12);
   globalThis.fetch=mock;
   try {
     const store=googleStore(host.project,host.manager,"synthetic");
