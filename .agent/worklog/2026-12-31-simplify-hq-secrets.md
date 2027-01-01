@@ -47,7 +47,7 @@ Initial review found unstable IDs for same-title legacy entries and incomplete l
   ],
   "findings": [
     {
-      "id": "R1",
+      "id": "R01",
       "severity": "substantive",
       "description": "Catalog reorder could exchange legacy IDs before first save.",
       "paths": [
