@@ -123,7 +123,8 @@ async function listStatus(root, status) {
             previewUrl: batch.preview.url,
         });
     }
-    return listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const time = (entry) => Date.parse(entry.createdAt) || 0;
+    return listings.sort((a, b) => time(a) - time(b));
 }
 /** Pending batches newest-last, including older timestamp IDs. */
 export async function listPending(root) {

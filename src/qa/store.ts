@@ -141,7 +141,8 @@ async function listStatus(
       previewUrl: batch.preview.url,
     });
   }
-  return listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const time = (entry: BatchListing) => Date.parse(entry.createdAt) || 0;
+  return listings.sort((a, b) => time(a) - time(b));
 }
 
 /** Pending batches newest-last, including older timestamp IDs. */

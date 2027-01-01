@@ -91,12 +91,15 @@ describe("qa comment batches", () => {
 
   it("queues later batches while two agents own distinct earlier batches", async () => {
     root = await mkdtemp(join(tmpdir(), "morpheus-qa-"));
-    const first = { ...sample("QA-FF123456-ABCD"), createdAt: "2026-10-01T00:00:00.000Z" };
+    const first = { ...sample("QA-FF123456-ABCD"), createdAt: "2026-10-02T18:00:00.000Z" };
     const second = sample("20261002T192801Z-ab12");
     const third = sample("20261002T192802Z-ab12");
     await writePendingBatch(root, first, Buffer.from("first-frame"));
     await writePendingBatch(root, second);
 
+    const oldest = await claimNextBatch(root, "codex:check-order");
+    expect(oldest?.id).toBe(first.id);
+    await releaseBatchClaim(root, first.id, "codex:check-order");
     const [a, b] = await Promise.all([
       claimNextBatch(root, "claude:session-a"),
       claimNextBatch(root, "codex:session-b"),
