@@ -20,7 +20,7 @@ export declare function readBatchClaim(root: string, id: string): Promise<BatchC
 export declare function claimNextBatch(root: string, agent: string): Promise<BatchClaim | null>;
 /** Release a claim after a failed attempt, or explicitly recover an abandoned claim. */
 export declare function releaseBatchClaim(root: string, id: string, agent: string, force?: boolean): Promise<boolean>;
-/** Pending batches newest-last (id sort is chronological). */
+/** Pending batches newest-last, including older timestamp IDs. */
 export declare function listPending(root: string): Promise<BatchListing[]>;
 export declare function showBatch(root: string, id: string): Promise<{
     batch: QaCommentBatch;

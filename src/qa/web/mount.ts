@@ -14,6 +14,7 @@ import {
   canPin, freeze, loadSession, outcomeMessage, pinAt, markerPoint, reopenPending, saveSession,
   sessionKey, settle, skipBuild, type SendOutcome, type WebQaDraft, type WebQaSession,
 } from "./drafts.js";
+import { qaBatchReference } from "../batch-reference.js";
 import { dictate, readPhoto } from "./media.js";
 import { captureViewport, evidenceMetadata } from "./evidence.js";
 import { WEB_QA_COUNT_MAX, WEB_QA_LIMITS, type WebQaBatch, type WebQaEvidence, type WebQaEvidenceInput, type WebQaReceipt, type WebQaScope } from "./schema.js";
@@ -522,7 +523,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     setStatus("Sending…");
     let confirm!: (saved: boolean) => void;
     const saved = new Promise<boolean>(resolve => { confirm = resolve; });
-    const clipboard = copyOnReceipt(frozen.batch.batchId, saved);
+    const clipboard = copyOnReceipt(qaBatchReference(frozen.batch.batchId), saved);
     let receipt: unknown;
     try {
       receipt = await submit(structuredClone(frozen.batch));
@@ -554,7 +555,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     const copied = await clipboard;
     if (!mounted || version !== statusVersion) return;
     if (!copied) {
-      setStatus(message + " Copy batch ID manually: " + batch.batchId, kind);
+      setStatus(message + " Copy batch ID manually: " + qaBatchReference(batch.batchId), kind);
       return;
     }
     setStatus(message + " Batch ID copied to clipboard.", kind);

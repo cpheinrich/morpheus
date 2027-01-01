@@ -145,7 +145,7 @@ describe("mountWebQa", () => {
       comments: [{ text: "Price is cut off", path: "/billing", scope: "view", x: 0.25, y: 0.25, viewportWidth: 1024, viewportHeight: 768, scrollX: 0, scrollY: 0, anchor: "plan-card" }],
     });
     expect(JSON.stringify(batch)).not.toMatch(/Jane|SECRET_VALUE|Plan for|<|"id"/);
-    expect(status()).toBe("Saved 1 comment. Copy batch ID manually: " + batch.batchId);
+    expect(status()).toBe("Saved 1 comment. Copy batch ID manually: QA-" + batch.batchId.slice(0, 13).toUpperCase());
     expect(stored().drafts).toEqual([]);
     expect(stored().pending).toBeNull();
   });
@@ -195,6 +195,7 @@ describe("mountWebQa", () => {
       click(button("Retry"));
       await vi.advanceTimersByTimeAsync(4999);
       expect(writeText).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^QA-[A-F0-9]{8}-[A-F0-9]{4}$/));
       expect(status()).toContain("Batch ID copied to clipboard.");
       await vi.advanceTimersByTimeAsync(1);
       expect(status()).toBe("Saved 1 comment.");

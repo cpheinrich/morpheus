@@ -8,6 +8,7 @@
  */
 import { z } from "zod";
 import { QaNotes, QA_NOTES_MAX_CHARS } from "../notes.js";
+export { qaBatchReference } from "../batch-reference.js";
 export const WEB_QA_LIMITS = {
     comments: 20,
     textChars: 2000,

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { qaBatchReference } from "./batch-reference.js";
 import { join } from "node:path";
 import { QA_COMMENTS_PENDING, parseBatch } from "./comments.js";
 import { listPending, writePendingBatch } from "./store.js";
@@ -32,7 +34,7 @@ export async function recordBatch(root, project, raw, defaultPreview) {
         throw new BatchRejected("comments required");
     if (defaultPreview.kind === "web" && raw.comments.length > 30)
         throw new BatchRejected("at most 30 web comments per batch");
-    const id = newBatchId();
+    const id = defaultPreview.kind === "web" ? qaBatchReference(randomUUID()) : newBatchId();
     let frameBytes;
     let frameMeta = raw.frame
         ? { width: raw.frame.width, height: raw.frame.height, capturedAt: raw.frame.capturedAt ?? new Date().toISOString() }

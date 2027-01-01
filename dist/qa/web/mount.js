@@ -11,6 +11,7 @@
  * `schema.ts`. Leave the site’s ordinary clicks and keys alone. Only a right-click initiates a pin.
  */
 import { canPin, freeze, loadSession, outcomeMessage, pinAt, markerPoint, reopenPending, saveSession, sessionKey, settle, skipBuild, } from "./drafts.js";
+import { qaBatchReference } from "../batch-reference.js";
 import { dictate, readPhoto } from "./media.js";
 import { captureViewport, evidenceMetadata } from "./evidence.js";
 import { WEB_QA_COUNT_MAX, WEB_QA_LIMITS } from "./schema.js";
@@ -565,7 +566,7 @@ function mountPanel(options, basic) {
         setStatus("Sending…");
         let confirm;
         const saved = new Promise(resolve => { confirm = resolve; });
-        const clipboard = copyOnReceipt(frozen.batch.batchId, saved);
+        const clipboard = copyOnReceipt(qaBatchReference(frozen.batch.batchId), saved);
         let receipt;
         try {
             receipt = await submit(structuredClone(frozen.batch));
@@ -600,7 +601,7 @@ function mountPanel(options, basic) {
         if (!mounted || version !== statusVersion)
             return;
         if (!copied) {
-            setStatus(message + " Copy batch ID manually: " + batch.batchId, kind);
+            setStatus(message + " Copy batch ID manually: " + qaBatchReference(batch.batchId), kind);
             return;
         }
         setStatus(message + " Batch ID copied to clipboard.", kind);
