@@ -5,7 +5,7 @@ export function qaBatchReference(uuid) {
 }
 export const QaBatchId = z.uuid().toLowerCase();
 export function receiptMatches(b) {
-    return !b.reference.startsWith("QA-") || b.reference === qaBatchReference(b.id);
+    return !/^QA-[A-F0-9]{8}-[A-F0-9]{4}$/.test(b.reference) || b.reference === qaBatchReference(b.id);
 }
 export const QaBatch = z.strictObject({
     id: QaBatchId,

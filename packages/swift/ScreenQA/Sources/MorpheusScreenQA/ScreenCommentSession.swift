@@ -587,6 +587,7 @@ public final class ScreenCommentSession: ObservableObject {
             // permission or protection error that also hides the file, is temporarily unreadable
             // storage: keep its files and refuse writes until the same account reloads.
             draftStorageUnavailable = !Self.isMissingFile(error)
+            if !draftStorageUnavailable { pruneUnownedArtifacts(uid: uid) }
             return
         }
         guard let saved = try? JSONDecoder().decode(ScreenCommentManifest.self, from: data) else { return }

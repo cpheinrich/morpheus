@@ -74,6 +74,7 @@ describe("QA watch", () => {
     expect(() => authorizedProject(config, "another-project")).toThrow();
     expect(() => authorizedProject({}, project)).toThrow();
     expect(eligible(id, batch, authors)).toBe(true);
+    expect(eligible(id, { ...batch, reference: "QA-QA-ABC" }, authors)).toBe(true);
     expect(eligible(id.toUpperCase(), { ...batch, id: id.toUpperCase() }, authors)).toBe(false);
     expect(eligible(id, { ...batch, reference: "receipt-42" }, authors)).toBe(false);
     expect(eligible(id, batch, ["other"])).toBe(false);

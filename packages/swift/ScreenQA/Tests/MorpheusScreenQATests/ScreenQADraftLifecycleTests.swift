@@ -136,6 +136,19 @@ struct ScreenQADraftLifecycleTests {
         #expect(relaunched.pendingImage() != nil)
     }
 
+    @Test func relaunchPrunesInterruptedFirstPinWithoutManifest() throws {
+        let uid = "first-" + UUID().uuidString
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        let orphan = session.contextURL(UUID().uuidString, uid: uid)
+        try FileManager.default.createDirectory(at: orphan.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("interrupted".utf8).write(to: orphan)
+        let restored = makeSession()
+        restored.useAccount(uid)
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+    }
+
     @Test func relaunchPrunesOnlyUnownedPinHistory() throws {
         let uid = "history-" + UUID().uuidString
         let session = makeSession()
