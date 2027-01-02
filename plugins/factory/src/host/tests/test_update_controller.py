@@ -122,9 +122,9 @@ class UpdateControllerTests(unittest.TestCase):
     def test_promotion_validates_before_switch(self):
         calls = []
         with patch.object(controller, "host_is_busy", return_value=False), patch.object(controller, "report", return_value={"selected": "/Applications/Xcode.app/Contents/Developer", "selectedMatches": False}), \
-             patch.object(controller, "stage", side_effect=lambda *a: calls.append("stage")), \
-             patch.object(controller, "validate", side_effect=lambda *a: calls.append("validate")), \
-             patch.object(controller, "activate", side_effect=lambda *a: calls.append("activate")):
+             patch.object(controller, "stage", side_effect=lambda *_args: calls.append("stage")), \
+             patch.object(controller, "validate", side_effect=lambda *_args: calls.append("validate")), \
+             patch.object(controller, "activate", side_effect=lambda *_args: calls.append("activate")):
             result = controller.reconcile("27.2", "27B52", [], "promote", Path("/tmp/state"))
         self.assertEqual(result, "promoted")
         self.assertEqual(calls, ["stage", "validate", "activate"])
@@ -285,7 +285,7 @@ class UpdateControllerTests(unittest.TestCase):
         with patch.object(controller, "APPLICATIONS", root), patch.object(controller, "matching_app", return_value=None), \
              patch.object(controller.os, "access", return_value=True), \
              patch.object(controller, "installed_build", side_effect=identity), patch.object(controller, "run", side_effect=command), \
-             patch.object(controller, "run_xcodes", side_effect=lambda argv, *a: (Path(argv[-1]) / "x.xip").write_text("")), \
+             patch.object(controller, "run_xcodes", side_effect=lambda argv, *_args: (Path(argv[-1]) / "x.xip").write_text("")), \
              patch.object(controller, "ensure_components") as components, \
              patch.object(controller.shutil, "which", return_value="/opt/homebrew/bin/xcodes"), \
              patch.object(controller.shutil, "disk_usage", return_value=SimpleNamespace(free=80 * 1024**3)):
@@ -482,7 +482,9 @@ def hidden_readline(prompt):
 print("Two-factor authentication is enabled for this account.\n")
 print('Enter "sms" without quotes to exit this prompt and choose a phone number to send an SMS security code to.')
 if hidden_readline("Enter the 6 digit code from one of your trusted devices:") != "sms": sys.exit(3)
-print("Select a trusted phone number to receive a code via SMS:"); print("1: +1 (•••) •••-••12"); sys.stdout.flush()
+print("Trusted phone numbers:")
+print("1: +1 (•••) •••-••12")
+print("Select a trusted phone number to receive a code via SMS:", end="", flush=True)
 if sys.stdin.readline().strip() != "1": sys.exit(4)
 if hidden_readline("Enter the 6 digit code sent to +1 (•••) •••-••12:") != "123456": sys.exit(5)
 print("downloaded"); sys.exit(0)
@@ -495,7 +497,7 @@ class HiddenPromptTests(unittest.TestCase):
     def test_full_sms_flow_against_a_readpassphrase_like_child(self):
         with patch.object(controller, "xcodes_environment", return_value={"PATH": os.environ.get("PATH", "")}), \
              patch.object(controller, "request_verification_code", return_value="123456"), \
-             patch.dict(os.environ, {"FACTORY_VERIFICATION_CODE_COMMAND": "/usr/bin/true"}):
+             patch.dict(os.environ, {"FACTORY_VERIFICATION_CODE_COMMAND": "/usr/bin/true", "FACTORY_VERIFICATION_PHONE_INDEX": ""}):
             result, started = controller._xcodes_interactive_attempt([sys.executable, "-c", FAKE_XCODES], {"purpose": "p", "account": "a"}, 5, None)
         self.assertEqual(result, "xcodes-complete")
         self.assertIsNotNone(started)

@@ -170,7 +170,7 @@ class InstallUpdatesTests(unittest.TestCase):
     def test_missing_default_credentials_project_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             pin = SimpleNamespace(paths={"credentialsProject": str(Path(directory) / "absent")})
-            with patch.object(installer, "load_controller", return_value=SimpleNamespace(pin_for_host=lambda m, h: pin)), \
+            with patch.object(installer, "load_controller", return_value=SimpleNamespace(pin_for_host=lambda m, _h: pin)), \
                  redirect_stderr(io.StringIO()):
                 code, _, commands = self.run_installer(["--check", "--host", "gate-mbp"], HEALTHY, Path(directory))
             self.assertEqual(code, 2)
