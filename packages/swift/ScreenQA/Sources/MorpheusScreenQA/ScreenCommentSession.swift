@@ -229,6 +229,7 @@ public struct ScreenCommentCandidate: Identifiable {
     public let liveTarget: ScreenCommentLiveTarget
     public let capturedAt: Date
     var context: Data? = nil
+    var takesKeyboard = false
     public let snapshot: QASnapshot?
 
     public init(
