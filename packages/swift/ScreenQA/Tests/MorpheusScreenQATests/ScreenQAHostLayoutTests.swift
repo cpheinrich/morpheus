@@ -282,6 +282,64 @@ struct ScreenQAHostLayoutTests {
         #expect(presented.additionalSafeAreaInsets == original)
     }
 
+    @Test(.enabled("Needs the test host's window scene for keyboard routing") {
+        await ScreenQAHostLayoutTests.windowScene != nil
+    }, arguments: [true, false])
+    func pinTakesTextInputOnlyFromFocusedHostField(typing: Bool) async throws {
+        let scene = try #require(Self.windowScene)
+        let priorKey = scene.windows.first(where: \.isKeyWindow)
+        let fixture = HostFixture()
+        let window = UIWindow(windowScene: scene)
+        fixture.show(in: window)
+        window.makeKey()
+        defer {
+            try? fixture.controller.session.discard()
+            window.isHidden = true
+            priorKey?.makeKey()
+        }
+        await fixture.settle(window)
+        let field = UITextField(frame: CGRect(x: 20, y: 120, width: 240, height: 44))
+        field.text = "sample"
+        window.addSubview(field)
+        if typing { try #require(field.becomeFirstResponder()) }
+        fixture.controller.session.activate()
+        fixture.controller.addPin(at: field.center, hitView: field)
+        let route = HostTouchRoute(window: window, scene: scene)
+        func commentField(in view: UIView) -> UITextView? {
+            if let editor = view as? UITextView { return editor }
+            for child in view.subviews {
+                if let editor = commentField(in: child) { return editor }
+            }
+            return nil
+        }
+        var editor: UITextView?
+        for _ in 0..<40 {
+            await fixture.settle(window)
+            if let overlay = route.overlay(for: ScreenCommentOverlay.self) {
+                editor = commentField(in: overlay)
+                if let editor, editor.isFirstResponder == typing,
+                    let sheet = overlay.rootViewController?.presentedViewController,
+                    sheet.view.window != nil, sheet.transitionCoordinator == nil { break }
+            }
+        }
+        #expect(!field.isFirstResponder)
+        let message = try #require(editor)
+        await fixture.settle(window)
+        #expect(message.isFirstResponder == typing)
+        #expect(fixture.controller.candidate?.takesKeyboard == typing)
+        #expect(message.window?.isKeyWindow == typing)
+        #expect(window.isKeyWindow != typing)
+        #expect(field.text == "sample")
+        fixture.controller.candidate = nil
+        for _ in 0..<20 {
+            await fixture.settle(window)
+            if window.isKeyWindow && message.window == nil { break }
+        }
+        #expect(window.isKeyWindow)
+        #expect(!message.isFirstResponder)
+        await fixture.unmount(window)
+    }
+
     @Test(.enabled("Needs the test host's window scene for touch routing") {
         await ScreenQAHostLayoutTests.windowScene != nil
     })

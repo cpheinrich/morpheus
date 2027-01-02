@@ -366,10 +366,25 @@ public final class ScreenQAController: ObservableObject {
             screenPoint: CGPoint(
                 x: draft.metadata.pinX * draft.metadata.screenWidth, y: draft.metadata.pinY * draft.metadata.screenHeight))
         recoveredDraftID = draft.id
-        candidate = ScreenCommentCandidate(
+        let restored = ScreenCommentCandidate(
             id: id, image: image, jpeg: Data(), metadata: draft.metadata, liveTarget: target,
             capturedAt: draft.capturedAt)
+        presentEditor(restored)
         return true
+    }
+
+    /// Freeze the original view before ending input. Only the annotated window yields focus.
+    private func presentEditor(_ pin: ScreenCommentCandidate) {
+        var pin = pin
+        if let window = mountedWindow, window.isKeyWindow, hasTextInput(in: window) {
+            pin.takesKeyboard = window.endEditing(true)
+        }
+        candidate = pin
+    }
+
+    private func hasTextInput(in view: UIView) -> Bool {
+        if view.isFirstResponder, view is UIKeyInput { return true }
+        return view.subviews.contains { hasTextInput(in: $0) }
     }
 
     /// Clears an editor dismissed with nothing worth keeping; any text or pending accessory
@@ -433,7 +448,7 @@ public final class ScreenQAController: ObservableObject {
                 // Durable before the editor opens: screenshot, pin metadata and (empty) text.
                 captured.context = context
                 try session.stage(captured)
-                candidate = captured
+                presentEditor(captured)
             } catch { self.error = error.localizedDescription }
         }
     }

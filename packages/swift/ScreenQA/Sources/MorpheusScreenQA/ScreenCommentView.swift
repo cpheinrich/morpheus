@@ -453,6 +453,7 @@ extension ScreenCommentOverlay {
             limits: configuration.textLimits,
             draft: draft == nil ? nil : session.pendingTextBinding,
             photos: draft == nil ? nil : session.commentPhotoAccess(configuration),
+            takesKeyboard: candidate.takesKeyboard,
             recovered: draft != nil && recoveredDraftID == candidate.id.uuidString,
             editsSavedComment: savedIndex != nil,
             onDiscard: draft == nil ? nil : { try session.discardPendingDraft() },
@@ -546,6 +547,7 @@ struct ScreenCommentEditor: View {
     /// The durable pending text, when this editor edits a staged pin.
     let draft: Binding<String>?
     let photos: ScreenQAPhotoAccess?
+    let takesKeyboard: Bool
     let recovered: Bool
     let editsSavedComment: Bool
     let onDiscard: (() throws -> Void)?
@@ -559,6 +561,10 @@ struct ScreenCommentEditor: View {
     @State private var confirmingDiscard = false
     @FocusState private var messageFocused: Bool
 
+    private func revealMessage(in scroll: ScrollViewProxy) {
+        if messageFocused { scroll.scrollTo("commentEditor", anchor: .bottom) }
+    }
+
     private var message: String { draft?.wrappedValue ?? localMessage }
     private var messageBinding: Binding<String> { draft ?? $localMessage }
 
@@ -567,13 +573,14 @@ struct ScreenCommentEditor: View {
         image: UIImage?, metadata: ScreenCommentMetadata, number: Int,
         savedMessage: String? = nil, limits: ScreenQATextLimits = ScreenQATextLimits(),
         draft: Binding<String>? = nil, photos: ScreenQAPhotoAccess? = nil,
-        recovered: Bool = false, editsSavedComment: Bool = false,
+        takesKeyboard: Bool = false, recovered: Bool = false, editsSavedComment: Bool = false,
         onDiscard: (() throws -> Void)? = nil, recordingSession: ScreenCommentSession? = nil,
         onSave: @escaping (String) throws -> Void
     ) {
         self.limits = limits
         self.draft = draft
         self.photos = photos
+        self.takesKeyboard = takesKeyboard
         self.recovered = recovered
         self.editsSavedComment = editsSavedComment
         self.onDiscard = onDiscard
@@ -640,14 +647,17 @@ struct ScreenCommentEditor: View {
                     discardSection
                 }
                 .scrollDismissesKeyboard(.never)
-                .onChange(of: messageFocused) { _, focused in
-                    if focused { scroll.scrollTo("commentEditor", anchor: .bottom) }
+                .onAppear {
+                    guard takesKeyboard else { return }
+                    scroll.scrollTo("commentEditor", anchor: .bottom)
+                    messageFocused = true
                 }
+                .onChange(of: messageFocused) { _, _ in revealMessage(in: scroll) }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                    if messageFocused { scroll.scrollTo("commentEditor", anchor: .bottom) }
+                    revealMessage(in: scroll)
                 }
                 .onChange(of: message) { _, _ in
-                    if messageFocused { scroll.scrollTo("commentEditor", anchor: .bottom) }
+                    revealMessage(in: scroll)
                 }
             }
             .navigationTitle(title)
