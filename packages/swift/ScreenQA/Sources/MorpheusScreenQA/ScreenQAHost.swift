@@ -376,10 +376,15 @@ public final class ScreenQAController: ObservableObject {
     /// Freeze the original view before ending input. Only the annotated window yields focus.
     private func presentEditor(_ pin: ScreenCommentCandidate) {
         var pin = pin
-        if let window = mountedWindow {
+        if let window = mountedWindow, window.isKeyWindow, hasTextInput(in: window) {
             pin.takesKeyboard = window.endEditing(true)
         }
         candidate = pin
+    }
+
+    private func hasTextInput(in view: UIView) -> Bool {
+        if view.isFirstResponder, view is UIKeyInput { return true }
+        return view.subviews.contains { hasTextInput(in: $0) }
     }
 
     /// Clears an editor dismissed with nothing worth keeping; any text or pending accessory

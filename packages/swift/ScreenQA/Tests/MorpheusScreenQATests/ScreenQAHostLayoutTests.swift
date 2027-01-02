@@ -317,19 +317,26 @@ struct ScreenQAHostLayoutTests {
             await fixture.settle(window)
             if let overlay = route.overlay(for: ScreenCommentOverlay.self) {
                 editor = commentField(in: overlay)
-                if let editor, editor.isFirstResponder == typing { break }
+                if let editor, editor.isFirstResponder == typing,
+                    let sheet = overlay.rootViewController?.presentedViewController,
+                    sheet.view.window != nil, sheet.transitionCoordinator == nil { break }
             }
         }
         #expect(!field.isFirstResponder)
         let message = try #require(editor)
         await fixture.settle(window)
         #expect(message.isFirstResponder == typing)
-        if typing {
-            message.insertText("D")
-            await fixture.settle(window)
-            #expect(message.text == "D")
-        }
+        #expect(fixture.controller.candidate?.takesKeyboard == typing)
+        #expect(message.window?.isKeyWindow == typing)
+        #expect(window.isKeyWindow != typing)
         #expect(field.text == "sample")
+        fixture.controller.candidate = nil
+        for _ in 0..<20 {
+            await fixture.settle(window)
+            if window.isKeyWindow && message.window == nil { break }
+        }
+        #expect(window.isKeyWindow)
+        #expect(!message.isFirstResponder)
         await fixture.unmount(window)
     }
 

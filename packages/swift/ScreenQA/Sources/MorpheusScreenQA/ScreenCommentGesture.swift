@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Observes the app window and keeps QA controls above sheets without taking key-window ownership.
+/// Observes the app window and keeps QA controls above sheets. Only an editor inheriting text input borrows key status.
 /// The controls draw in their own windows: the app window, its presentations and their safe areas
 /// stay as the app laid them out.
 struct ScreenCommentGesture: UIViewRepresentable {
@@ -110,6 +110,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
         func detach() {
             if let window { window.removeGestureRecognizer(livePress) }
             if let live = configuration?.live, live.window === window { live.window = nil }
+            restoreKeyboardWindow()
             toolbarWindow?.isHidden = true
             toolbarWindow = nil
             launcherWindow?.isHidden = true
@@ -131,6 +132,7 @@ struct ScreenCommentGesture: UIViewRepresentable {
             guard let configuration, let window, let scene = window.windowScene,
                 configuration.showsLauncher || configuration.showsToolbar || configuration.keepsOverlay
             else {
+                restoreKeyboardWindow()
                 toolbarWindow?.isHidden = true
                 let host = configuration?.configuration
                 launcherWindow?.hideLauncher(
@@ -150,10 +152,28 @@ struct ScreenCommentGesture: UIViewRepresentable {
             updateToolbarWindow(
                 toolbar, root: root, touchFrame: layout.toolbarTouches,
                 capturesAllTouches: root.isPlacing || showsModal)
+            updateKeyboardWindow(toolbar, host: window, editing: configuration.candidate?.takesKeyboard == true)
             updateLauncher(
                 frame: layout.launcher, touchFrame: layout.launcherTouches,
                 scene: scene, configuration: configuration,
                 visible: configuration.showsLauncher && !showsModal)
+        }
+
+        private weak var keyboardHost: UIWindow?
+
+        private func updateKeyboardWindow(_ toolbar: UIWindow, host: UIWindow, editing: Bool) {
+            guard editing else { restoreKeyboardWindow(); return }
+            guard keyboardHost == nil, host.isKeyWindow else { return }
+            keyboardHost = host
+            toolbar.makeKey()
+        }
+
+        private func restoreKeyboardWindow() {
+            let host = keyboardHost
+            keyboardHost = nil
+            guard let host, !host.isHidden, toolbarWindow?.isKeyWindow == true,
+                host.windowScene === toolbarWindow?.windowScene else { return }
+            host.makeKey()
         }
 
         private func keyboardFrame(in toolbar: UIWindow, on screen: UIScreen) -> CGRect? {
