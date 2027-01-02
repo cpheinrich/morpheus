@@ -185,7 +185,8 @@ function mountPanel(options, basic) {
     const countError = () => { errorsSinceMount = Math.min(WEB_QA_COUNT_MAX, errorsSinceMount + 1); };
     const pageStyle = document.documentElement.style;
     const priorMargin = pageStyle.marginInlineEnd;
-    const priorBottom = pageStyle.marginBottom;
+    const spacer = h("div", { "data-qa-chrome": true, "aria-hidden": "true" });
+    spacer.style.cssText = "all:initial;display:block;flex:none;grid-column:1/-1;pointer-events:none";
     const sheetSize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(layout);
     const host = h(basic ? "div" : "morpheus-web-qa", { "data-qa-chrome": true, class: "ph-no-capture ph-sensitive" });
     host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
@@ -761,7 +762,13 @@ function mountPanel(options, basic) {
         const wide = window.innerWidth >= 1000;
         pageStyle.marginInlineEnd = wide ? `${QA_COLUMN_PX}px` : priorMargin;
         // The fixed sheet grows with drafts. Leave enough scroll room to pin the last page control.
-        pageStyle.marginBottom = wide ? priorBottom : `${panel.offsetHeight}px`;
+        if (wide)
+            spacer.remove();
+        else {
+            spacer.style.height = `${panel.offsetHeight}px`;
+            if (!spacer.isConnected)
+                document.body.append(spacer);
+        }
         follow();
     }
     function unmount() {
@@ -785,7 +792,7 @@ function mountPanel(options, basic) {
             controller.abort();
         captures.clear();
         sheetSize?.disconnect();
-        pageStyle.marginBottom = priorBottom;
+        spacer.remove();
         pageStyle.marginInlineEnd = priorMargin;
         host.remove();
         removeStyles?.();

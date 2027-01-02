@@ -506,32 +506,38 @@ for (const width of [1440, 1024, 390]) {
   });
 }
 
-test("the final control stays pinnable as the sheet grows and switches sides", async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.route(FIXTURE_URL, route => route.fulfill({
-    contentType: "text/html",
-    body: '<!doctype html><html style="margin-bottom:7px"><body><main style="height:1800px"></main><button style="width:220px">Last control</button></body></html>',
-  }));
-  await page.goto(FIXTURE_URL);
-  await page.addScriptTag({ content: await productionBundle() + `
-    ProductionQA.mountWebQa({ project:"Fixture", accountKey:"test", onClose(){} });` });
-  const target = page.getByRole("button", { name: "Last control" });
-  for (const [index, width] of [390, 999, 1000, 390].entries()) {
-    await page.setViewportSize({ width, height: 844 });
-    await expect.poll(() => target.evaluate((el, offset) => {
-      window.scrollTo(0, document.documentElement.scrollHeight);
-      const { x, y } = el.getBoundingClientRect();
-      return document.elementFromPoint(x + offset, y + 8) === el;
-    }, 8 + index * 45)).toBe(true);
-    const box = (await target.boundingBox())!;
-    await page.mouse.click(box.x + 8 + index * 45, box.y + 8, { button: "right" });
-    await expect(page.locator(".pin")).toHaveCount(index + 1);
-    await page.locator("li.focused textarea").fill("Check the final control");
-    if (process.env.QA_EVIDENCE_DIR) await page.screenshot({
-      path: join(process.env.QA_EVIDENCE_DIR, `footer-${index}-${testInfo.project.name}.png`),
-    });
-    if (width === 1000) await expect(page.locator("html")).toHaveCSS("margin-bottom", "7px");
-  }
-  await page.getByRole("button", { name: "Close QA" }).click();
-  await expect(page.locator("html")).toHaveCSS("margin-bottom", "7px");
-});
+for (const height of ["auto", "100%"]) {
+  test(`final control stays pinnable with root height ${height}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(FIXTURE_URL, route => route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><html style="height:${height};margin-bottom:7px!important"><body><main style="height:1800px"></main><button style="width:220px">Last control</button></body></html>`,
+    }));
+    await page.goto(FIXTURE_URL);
+    await page.addScriptTag({ content: await productionBundle() + `
+      ProductionQA.mountWebQa({ project:"Fixture", accountKey:"test", onClose(){} });` });
+    const target = page.getByRole("button", { name: "Last control" });
+    for (const [index, width] of [390, 390, 999, 1000, 390].entries()) {
+      if (index > 1) await page.setViewportSize({ width, height: 844 });
+      await expect(page.locator("body > [data-qa-chrome]")).toHaveCount(width < 1000 ? 2 : 1);
+      const xOffset = 8 + index * 45;
+      await expect.poll(() => target.evaluate((el, offset) => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const { x, y } = el.getBoundingClientRect();
+        return document.elementFromPoint(x + offset, y + 8) === el;
+      }, xOffset)).toBe(true);
+      await target.click({ position: { x: xOffset, y: 8 }, button: "right" });
+      await expect(page.locator(".pin")).toHaveCount(index + 1);
+      await page.locator("li.focused textarea").fill("Check the final control");
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      if (process.env.QA_EVIDENCE_DIR) await page.screenshot({
+        path: join(process.env.QA_EVIDENCE_DIR, `footer-${height}-${index}-${testInfo.project.name}.png`),
+      });
+      if (width === 1000) await expect(page.locator("html")).toHaveCSS("margin-bottom", "7px");
+    }
+    await page.getByRole("button", { name: "Close QA" }).click();
+    expect(await page.evaluate(() => document.documentElement.style.getPropertyPriority("margin-bottom"))).toBe("important");
+    await expect(page.locator("[data-qa-chrome]")).toHaveCount(0);
+    await expect(page.locator("html")).toHaveCSS("margin-bottom", "7px");
+  });
+}
