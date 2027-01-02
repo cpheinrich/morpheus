@@ -28,14 +28,14 @@ require the released package in the consumer project.
 
 ## Independent review
 
-Independent review found retry membership, receipt, window isolation, cleanup and frame validation defects. We fixed all five. Follow-up cleared the changes subject to receipt and first-pin cleanup conditions, both verified locally. Live consumer qualification follows release.
+Independent review found retry membership, receipt, window isolation, cleanup and frame validation defects. We fixed all five. Follow-up cleared the changes subject to receipt and first-pin cleanup conditions, both verified locally. Live consumer qualification follows release. A live Auth probe exposed a missing quota project. The reviewer cleared the correction and confirmed both prior conditions.
 
 ```morpheus-review
 {
   "version": 2,
   "base": "1d2ef5111b4bd9d9e726818edd05e5aa589dcd11",
   "reviewed": "c9e2f6c3a2848e63066d00659abe91955f29c9d3",
-  "covered": "4f076f8b95526147d488a9de51c58071a044bd80",
+  "covered": "342c70d02791833bb8c81f9a44d07cf7a43fc49f",
   "authorSession": "01a2d3bc-f274-71c1-99c9-106f420e41b8",
   "reviewerSession": "/root/review951",
   "risk": "high",
@@ -46,7 +46,7 @@ Independent review found retry membership, receipt, window isolation, cleanup an
     "evidence": "Controller epoch seconds 1798852907 through 1798853047 around /root/review951"
   },
   "outcome": "complete",
-  "summary": "Independent review found retry membership, receipt, window isolation, cleanup and frame validation defects. We fixed all five. Follow-up cleared the changes subject to receipt and first-pin cleanup conditions, both verified locally. Live consumer qualification follows release.",
+  "summary": "Independent review found retry membership, receipt, window isolation, cleanup and frame validation defects. We fixed all five. Follow-up cleared the changes subject to receipt and first-pin cleanup conditions, both verified locally. Live consumer qualification follows release. A live Auth probe exposed a missing quota project. The reviewer cleared the correction and confirmed both prior conditions.",
   "contextRead": [
     "hq/product/roadmap/MO-27-01-01-17.08.49-standardize-qa-intake.md",
     "architecture.md",
@@ -145,6 +145,19 @@ Independent review found retry membership, receipt, window isolation, cleanup an
         "evidence": "Controller epoch seconds 1798853107 through 1798853206 around /root/review951"
       },
       "summary": "Cleared membership, scene and frame fixes. Conditional clearance for QA project receipts and interrupted initial manifest cleanup."
+    },
+    {
+      "reviewerSession": "/root/review951",
+      "commit": "342c70d02791833bb8c81f9a44d07cf7a43fc49f",
+      "outcome": "cleared",
+      "scopeReason": "Live Firebase Auth registration received SERVICE_DISABLED without an explicit quota project. Review the scoped Identity Toolkit header correction.",
+      "elapsedMinutes": 0.45,
+      "timing": {
+        "source": "clock",
+        "durationMs": 27000,
+        "evidence": "Controller clock around /root/review951 follow-up, epoch 1798853588 to 1798853615."
+      },
+      "summary": "Both prior conditions satisfied. Verified account lookup quota project, generated output, tests and unchanged identity checks. No remaining findings."
     }
   ]
 }
