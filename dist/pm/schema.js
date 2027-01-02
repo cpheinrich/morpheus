@@ -93,6 +93,9 @@ export const RoadmapStatus = z.enum([
 export const Priority = z.enum(["P0", "P1", "P2", "P3"]);
 /** Subject metadata, independent of a role, claim or execution permission. */
 export const WorkTags = z.array(z.string().min(1).max(48).regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, "use a lowercase tag such as devops or machine-learning")).max(16).refine((tags) => new Set(tags).size === tags.length, "tags must be unique");
+export { QaBatch, QaBatchId } from "../qa/batch-reference.js";
+import { QaBatch } from "../qa/batch-reference.js";
+export const QaBatches = z.array(QaBatch).refine(batches => new Set(batches.map(b => b.id)).size === batches.length, "duplicate QA batch UUID");
 export const RoadmapItem = z
     .object({
     id: z.string().regex(ROADMAP_ID, "must look like EV-014"),
@@ -100,6 +103,7 @@ export const RoadmapItem = z
     status: RoadmapStatus,
     priority: Priority.default("P2"),
     tags: WorkTags.optional(),
+    qaBatches: QaBatches.optional(),
     goal: z.string().regex(GOAL_ID).optional(),
     owner: z.enum(["agent", "human"]).default("agent"),
     prs: z.array(z.number().int().positive()).default([]),
@@ -170,6 +174,7 @@ export const Request = z.object({
     created: isoDate,
 });
 export const JournalEntry = z.object({
+    qaBatches: QaBatches.optional(),
     date: isoDate,
     agent: z.enum(["claude", "codex", "human"]),
     roadmap: z.string().regex(ROADMAP_ID).optional(),

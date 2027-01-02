@@ -19,6 +19,8 @@ import {
   writeStaticRoadmapReadme,
 } from "../pm/index-gen.js";
 import { createItem } from "../pm/new-item.js";
+import { linkQaBatch, lookupQaBatch, parseQaBatches } from "../pm/qa-batches.js";
+import { QaBatchId, type QaBatch } from "../pm/schema.js";
 import {
   IssueLinkError,
   linkIssue as linkIssueItem,
@@ -291,12 +293,26 @@ async function projectPrefix(productDir: string): Promise<string | null> {
   }
 }
 
+function creationMetadata(kind: string, opts: { tags?: string[]; qaBatches?: string[] }) {
+  const tags = WorkTags.safeParse(opts.tags ?? []);
+  if (!tags.success || (tags.data.length && kind !== "roadmap")) {
+    console.error("--tag requires unique lowercase subject tags on a roadmap item (for example --tag engineering --tag devops).");
+    return null;
+  }
+  const batches = parseQaBatches(opts.qaBatches ?? []);
+  if (!batches.success || (batches.data.length && kind !== "roadmap")) {
+    console.error("Use --qa-batch UUID,REFERENCE,PROJECT,PLATFORM on roadmap items, once per UUID.");
+    return null;
+  }
+  return { tags: tags.data, qaBatches: batches.data };
+}
+
 /** Create a new item and print its path. */
 export async function create(
   productDir: string,
   kind: string,
   title: string,
-  opts: { priority?: string; goal?: string; slug?: string; issue?: string; tags?: string[]; offline?: boolean },
+  opts: { priority?: string; goal?: string; slug?: string; issue?: string; tags?: string[]; qaBatches?: string[]; offline?: boolean },
   cwd: string,
 ): Promise<number> {
   if (!isKind(kind)) {
@@ -308,12 +324,8 @@ export async function create(
     return 1;
   }
 
-  const tags = WorkTags.safeParse(opts.tags ?? []);
-  if (!tags.success || (tags.data.length && kind !== "roadmap")) {
-    console.error("--tag requires unique lowercase subject tags on a roadmap item (for example --tag engineering --tag devops).");
-    return 1;
-  }
-
+  const metadata = creationMetadata(kind, opts);
+  if (!metadata) return 1;
   const issue = opts.issue === undefined ? undefined : parseIssueNumber(opts.issue);
   if (issue === null) {
     console.error(`--issue must be a positive GitHub issue number; received "${opts.issue}".`);
@@ -342,7 +354,7 @@ export async function create(
     priority: opts.priority,
     goal: opts.goal,
     slug: opts.slug,
-    tags: tags.data,
+    ...metadata,
     ...(issue !== undefined ? { issues: [issue] } : {}),
   });
   console.log(`Created ${path}`);
@@ -356,6 +368,48 @@ export async function create(
   if (kind !== "roadmap") return index(productDir);
   await publishTask(cwd, productDir, "created", id, title, opts.offline);
   return 0;
+}
+
+export async function linkBatch(dir: string, args: string[]): Promise<number> {
+  const parsed = parseQaBatches(args.slice(1));
+  if (!args[0] || args.length !== 2 || !parsed.success) {
+    console.error("Usage: morpheus pm link-qa-batch <ID> UUID,REFERENCE,PROJECT,PLATFORM");
+    return 1;
+  }
+  try {
+    const batch = parsed.data[0]!;
+    const written = await linkQaBatch(dir, args[0], batch);
+    console.log(`${args[0]} ${written ? "linked to" : "already links"} ${batch.reference} (${batch.id}).`);
+    return 0;
+  } catch (error) {
+    console.error((error as Error).message);
+    return 1;
+  }
+}
+
+export async function batchLookup(dir: string, args: string[], json: boolean): Promise<number> {
+  if (args.length !== 1 || !QaBatchId.safeParse(args[0]).success) {
+    console.error("Usage: morpheus pm qa-batch <UUID> [--json]");
+    return 1;
+  }
+  try {
+    const result = await lookupQaBatch(process.cwd(), dir, args[0]!);
+    if (json) console.log(JSON.stringify(result, null, 2));
+    else {
+      for (const c of result.claims) console.log(`${c.id}\tclaimed\t${c.branch}`);
+      for (const item of result.items) console.log(`${item.id}\t${item.status}\t${item.title}`);
+      for (const path of result.worklogs) console.log(path);
+      report(result.issues);
+    }
+    return result.issues.length ? 1 : 0;
+  } catch (error) {
+    console.error((error as Error).message);
+    return 1;
+  }
+}
+
+function printBatches(batches?: QaBatch[]): void {
+  for (const b of batches ?? []) console.log(`  ${b.reference}  ${b.id}  ${b.project}  ${b.platform}`);
 }
 
 /** Add issue-closure intent to an item that already exists. */
@@ -408,6 +462,7 @@ export async function claim(productDir: string, id: string, cwd: string, session
     const r = await claimItem(productDir, id.toUpperCase(), cwd);
     await publishTask(cwd, productDir, "claimed", r.id, r.title);
     console.log(`Claimed ${r.id} — ${r.title}`);
+    printBatches(r.qaBatches);
     console.log(`Branch ${r.branch} pushed; status set to in-progress.`);
     await bindTask(cwd, r.id, sessionId);
     if (ios) runSwiftPin(cwd, "prepare");
@@ -463,7 +518,7 @@ export async function claims(
   cwd: string,
   staleDays = 7,
 ): Promise<number> {
-  const all = await listClaims(cwd);
+  const all = await listClaims(cwd, productDir);
   if (all.length === 0) {
     console.log("No items are currently claimed.");
     return 0;
@@ -499,6 +554,7 @@ function printClaimRows(all: Claim[], blocked: Map<string, string | undefined>, 
     console.log(
       `${stale ? "!" : isBlocked ? "⊘" : " "} ${c.id.padEnd(idWidth)} ${c.branch.padEnd(branchWidth)} ${(c.by ?? "").padEnd(18)} ${when}`,
     );
+    printBatches(c.qaBatches);
     if (isBlocked) {
       console.log(`  \x1b[2mblocked — needs: ${blocked.get(c.id) ?? "(unrecorded)"}\x1b[0m`);
     }

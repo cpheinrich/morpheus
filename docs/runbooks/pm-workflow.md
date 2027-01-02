@@ -2,6 +2,28 @@
 
 **Read this when** you file or claim an item, need to block or resume one, open a records-only or meeting-note PR, use a waiver, or `check pr` refuses your PR. `AGENTS.md` keeps the one-line rules.
 
+## QA batch links
+
+Resolve a receipt in the reporting Firebase project before filing. Use the full
+batch UUID for lookup. A short receipt may belong to more than one batch.
+
+```sh
+morpheus pm qa-batch 12345678-abcd-4000-8000-000000000001 --json
+morpheus pm new roadmap "Fix picker" --qa-batch 12345678-abcd-4000-8000-000000000001,EX-QA-A7B,example-app,ios
+morpheus pm link-qa-batch EX-014 12345678-abcd-4000-8000-000000000001,EX-QA-A7B,example-app,ios
+```
+
+Repeat the flag for multiple batches. Link the same batch to each related item.
+Each `qaBatches` entry stores only `id`, `reference`, `project` and `platform`
+(`ios`, `macos`, `web` or `tvos`). A legacy receipt such as `QA-12345678-ABCD`
+must match the UUID. Commit linked records on the task branch. Keep evidence private.
+
+Lookup refreshes origin and returns matching remote claims, local roadmap items
+(including shipped ones), and local worklogs joined by `roadmap` or explicit
+`qaBatches`. Check for errors before assuming a batch has no matches.
+Blocked worklogs snapshot the links. Enrolled Work Station queues include the
+links on creation, claim and block. The listener displays the receipts to members.
+
 ## Links in new project records
 
 Link the source a future agent would need to understand a constraint, a dependency, a prior

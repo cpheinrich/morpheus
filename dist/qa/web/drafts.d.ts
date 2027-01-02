@@ -8,7 +8,7 @@
  * server treats a repeated `batchId` as the same batch.
  */
 import { z } from "zod";
-import { WebQaBatch } from "./schema.js";
+import { type WebQaBatch } from "./schema.js";
 declare const WebQaDraft: z.ZodObject<{
     id: z.ZodString;
     text: z.ZodString;
@@ -166,6 +166,104 @@ declare const WebQaDraft: z.ZodObject<{
                 "storage-unavailable": "storage-unavailable";
             }>;
         }, z.core.$strict>], "kind">;
+    }, z.core.$strict>>;
+    context: z.ZodOptional<z.ZodObject<{
+        schemaVersion: z.ZodLiteral<1>;
+        id: z.ZodUUID;
+        capturedAt: z.ZodISODateTime;
+        screen: z.ZodUnion<readonly [z.ZodString, z.ZodString]>;
+        sections: z.ZodObject<{
+            target: z.ZodObject<{
+                status: z.ZodEnum<{
+                    partial: "partial";
+                    unavailable: "unavailable";
+                    disabled: "disabled";
+                    unsupported: "unsupported";
+                    captured: "captured";
+                    notApplicable: "notApplicable";
+                }>;
+                data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                reason: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>;
+            configuration: z.ZodObject<{
+                status: z.ZodEnum<{
+                    partial: "partial";
+                    unavailable: "unavailable";
+                    disabled: "disabled";
+                    unsupported: "unsupported";
+                    captured: "captured";
+                    notApplicable: "notApplicable";
+                }>;
+                data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                reason: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>;
+            state: z.ZodObject<{
+                status: z.ZodEnum<{
+                    partial: "partial";
+                    unavailable: "unavailable";
+                    disabled: "disabled";
+                    unsupported: "unsupported";
+                    captured: "captured";
+                    notApplicable: "notApplicable";
+                }>;
+                data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                reason: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>;
+            timeline: z.ZodObject<{
+                status: z.ZodEnum<{
+                    partial: "partial";
+                    unavailable: "unavailable";
+                    disabled: "disabled";
+                    unsupported: "unsupported";
+                    captured: "captured";
+                    notApplicable: "notApplicable";
+                }>;
+                data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                reason: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>;
+            diagnostics: z.ZodObject<{
+                status: z.ZodEnum<{
+                    partial: "partial";
+                    unavailable: "unavailable";
+                    disabled: "disabled";
+                    unsupported: "unsupported";
+                    captured: "captured";
+                    notApplicable: "notApplicable";
+                }>;
+                data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                reason: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>;
+            device: z.ZodObject<{
+                status: z.ZodEnum<{
+                    partial: "partial";
+                    unavailable: "unavailable";
+                    disabled: "disabled";
+                    unsupported: "unsupported";
+                    captured: "captured";
+                    notApplicable: "notApplicable";
+                }>;
+                data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                reason: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>;
+            screenshot: z.ZodObject<{
+                status: z.ZodEnum<{
+                    partial: "partial";
+                    unavailable: "unavailable";
+                    disabled: "disabled";
+                    unsupported: "unsupported";
+                    captured: "captured";
+                    notApplicable: "notApplicable";
+                }>;
+                data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                reason: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>;
+        }, z.core.$strict>;
+        frames: z.ZodArray<z.ZodObject<{
+            capturedAt: z.ZodISODateTime;
+            state: z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>;
+            jpegBase64: z.ZodOptional<z.ZodString>;
+            reason: z.ZodOptional<z.ZodString>;
+        }, z.core.$strict>>;
     }, z.core.$strict>>;
     pageX: z.ZodNumber;
     pageY: z.ZodNumber;
@@ -333,6 +431,104 @@ declare const WebQaSession: z.ZodObject<{
                 }>;
             }, z.core.$strict>], "kind">;
         }, z.core.$strict>>;
+        context: z.ZodOptional<z.ZodObject<{
+            schemaVersion: z.ZodLiteral<1>;
+            id: z.ZodUUID;
+            capturedAt: z.ZodISODateTime;
+            screen: z.ZodUnion<readonly [z.ZodString, z.ZodString]>;
+            sections: z.ZodObject<{
+                target: z.ZodObject<{
+                    status: z.ZodEnum<{
+                        partial: "partial";
+                        unavailable: "unavailable";
+                        disabled: "disabled";
+                        unsupported: "unsupported";
+                        captured: "captured";
+                        notApplicable: "notApplicable";
+                    }>;
+                    data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                    reason: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>;
+                configuration: z.ZodObject<{
+                    status: z.ZodEnum<{
+                        partial: "partial";
+                        unavailable: "unavailable";
+                        disabled: "disabled";
+                        unsupported: "unsupported";
+                        captured: "captured";
+                        notApplicable: "notApplicable";
+                    }>;
+                    data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                    reason: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>;
+                state: z.ZodObject<{
+                    status: z.ZodEnum<{
+                        partial: "partial";
+                        unavailable: "unavailable";
+                        disabled: "disabled";
+                        unsupported: "unsupported";
+                        captured: "captured";
+                        notApplicable: "notApplicable";
+                    }>;
+                    data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                    reason: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>;
+                timeline: z.ZodObject<{
+                    status: z.ZodEnum<{
+                        partial: "partial";
+                        unavailable: "unavailable";
+                        disabled: "disabled";
+                        unsupported: "unsupported";
+                        captured: "captured";
+                        notApplicable: "notApplicable";
+                    }>;
+                    data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                    reason: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>;
+                diagnostics: z.ZodObject<{
+                    status: z.ZodEnum<{
+                        partial: "partial";
+                        unavailable: "unavailable";
+                        disabled: "disabled";
+                        unsupported: "unsupported";
+                        captured: "captured";
+                        notApplicable: "notApplicable";
+                    }>;
+                    data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                    reason: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>;
+                device: z.ZodObject<{
+                    status: z.ZodEnum<{
+                        partial: "partial";
+                        unavailable: "unavailable";
+                        disabled: "disabled";
+                        unsupported: "unsupported";
+                        captured: "captured";
+                        notApplicable: "notApplicable";
+                    }>;
+                    data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                    reason: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>;
+                screenshot: z.ZodObject<{
+                    status: z.ZodEnum<{
+                        partial: "partial";
+                        unavailable: "unavailable";
+                        disabled: "disabled";
+                        unsupported: "unsupported";
+                        captured: "captured";
+                        notApplicable: "notApplicable";
+                    }>;
+                    data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                    reason: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>;
+            }, z.core.$strict>;
+            frames: z.ZodArray<z.ZodObject<{
+                capturedAt: z.ZodISODateTime;
+                state: z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>;
+                jpegBase64: z.ZodOptional<z.ZodString>;
+                reason: z.ZodOptional<z.ZodString>;
+            }, z.core.$strict>>;
+        }, z.core.$strict>>;
         pageX: z.ZodNumber;
         pageY: z.ZodNumber;
         anchorX: z.ZodOptional<z.ZodNumber>;
@@ -345,6 +541,8 @@ declare const WebQaSession: z.ZodObject<{
         batch: z.ZodObject<{
             batchId: z.ZodUUID;
             notes: z.ZodOptional<z.ZodString>;
+            buildAndDeploy: z.ZodBoolean;
+            makeFeatureFlag: z.ZodBoolean;
             comments: z.ZodArray<z.ZodObject<{
                 text: z.ZodString;
                 path: z.ZodString;
@@ -502,9 +700,105 @@ declare const WebQaSession: z.ZodObject<{
                         }>;
                     }, z.core.$strict>], "kind">;
                 }, z.core.$strict>>;
+                context: z.ZodOptional<z.ZodObject<{
+                    schemaVersion: z.ZodLiteral<1>;
+                    id: z.ZodUUID;
+                    capturedAt: z.ZodISODateTime;
+                    screen: z.ZodUnion<readonly [z.ZodString, z.ZodString]>;
+                    sections: z.ZodObject<{
+                        target: z.ZodObject<{
+                            status: z.ZodEnum<{
+                                partial: "partial";
+                                unavailable: "unavailable";
+                                disabled: "disabled";
+                                unsupported: "unsupported";
+                                captured: "captured";
+                                notApplicable: "notApplicable";
+                            }>;
+                            data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                            reason: z.ZodOptional<z.ZodString>;
+                        }, z.core.$strict>;
+                        configuration: z.ZodObject<{
+                            status: z.ZodEnum<{
+                                partial: "partial";
+                                unavailable: "unavailable";
+                                disabled: "disabled";
+                                unsupported: "unsupported";
+                                captured: "captured";
+                                notApplicable: "notApplicable";
+                            }>;
+                            data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                            reason: z.ZodOptional<z.ZodString>;
+                        }, z.core.$strict>;
+                        state: z.ZodObject<{
+                            status: z.ZodEnum<{
+                                partial: "partial";
+                                unavailable: "unavailable";
+                                disabled: "disabled";
+                                unsupported: "unsupported";
+                                captured: "captured";
+                                notApplicable: "notApplicable";
+                            }>;
+                            data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                            reason: z.ZodOptional<z.ZodString>;
+                        }, z.core.$strict>;
+                        timeline: z.ZodObject<{
+                            status: z.ZodEnum<{
+                                partial: "partial";
+                                unavailable: "unavailable";
+                                disabled: "disabled";
+                                unsupported: "unsupported";
+                                captured: "captured";
+                                notApplicable: "notApplicable";
+                            }>;
+                            data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                            reason: z.ZodOptional<z.ZodString>;
+                        }, z.core.$strict>;
+                        diagnostics: z.ZodObject<{
+                            status: z.ZodEnum<{
+                                partial: "partial";
+                                unavailable: "unavailable";
+                                disabled: "disabled";
+                                unsupported: "unsupported";
+                                captured: "captured";
+                                notApplicable: "notApplicable";
+                            }>;
+                            data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                            reason: z.ZodOptional<z.ZodString>;
+                        }, z.core.$strict>;
+                        device: z.ZodObject<{
+                            status: z.ZodEnum<{
+                                partial: "partial";
+                                unavailable: "unavailable";
+                                disabled: "disabled";
+                                unsupported: "unsupported";
+                                captured: "captured";
+                                notApplicable: "notApplicable";
+                            }>;
+                            data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                            reason: z.ZodOptional<z.ZodString>;
+                        }, z.core.$strict>;
+                        screenshot: z.ZodObject<{
+                            status: z.ZodEnum<{
+                                partial: "partial";
+                                unavailable: "unavailable";
+                                disabled: "disabled";
+                                unsupported: "unsupported";
+                                captured: "captured";
+                                notApplicable: "notApplicable";
+                            }>;
+                            data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                            reason: z.ZodOptional<z.ZodString>;
+                        }, z.core.$strict>;
+                    }, z.core.$strict>;
+                    frames: z.ZodArray<z.ZodObject<{
+                        capturedAt: z.ZodISODateTime;
+                        state: z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>;
+                        jpegBase64: z.ZodOptional<z.ZodString>;
+                        reason: z.ZodOptional<z.ZodString>;
+                    }, z.core.$strict>>;
+                }, z.core.$strict>>;
             }, z.core.$strict>>;
-            buildAndDeploy: z.ZodBoolean;
-            makeFeatureFlag: z.ZodBoolean;
         }, z.core.$strict>;
         drafts: z.ZodArray<z.ZodObject<{
             id: z.ZodString;
@@ -663,6 +957,104 @@ declare const WebQaSession: z.ZodObject<{
                         "storage-unavailable": "storage-unavailable";
                     }>;
                 }, z.core.$strict>], "kind">;
+            }, z.core.$strict>>;
+            context: z.ZodOptional<z.ZodObject<{
+                schemaVersion: z.ZodLiteral<1>;
+                id: z.ZodUUID;
+                capturedAt: z.ZodISODateTime;
+                screen: z.ZodUnion<readonly [z.ZodString, z.ZodString]>;
+                sections: z.ZodObject<{
+                    target: z.ZodObject<{
+                        status: z.ZodEnum<{
+                            partial: "partial";
+                            unavailable: "unavailable";
+                            disabled: "disabled";
+                            unsupported: "unsupported";
+                            captured: "captured";
+                            notApplicable: "notApplicable";
+                        }>;
+                        data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                        reason: z.ZodOptional<z.ZodString>;
+                    }, z.core.$strict>;
+                    configuration: z.ZodObject<{
+                        status: z.ZodEnum<{
+                            partial: "partial";
+                            unavailable: "unavailable";
+                            disabled: "disabled";
+                            unsupported: "unsupported";
+                            captured: "captured";
+                            notApplicable: "notApplicable";
+                        }>;
+                        data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                        reason: z.ZodOptional<z.ZodString>;
+                    }, z.core.$strict>;
+                    state: z.ZodObject<{
+                        status: z.ZodEnum<{
+                            partial: "partial";
+                            unavailable: "unavailable";
+                            disabled: "disabled";
+                            unsupported: "unsupported";
+                            captured: "captured";
+                            notApplicable: "notApplicable";
+                        }>;
+                        data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                        reason: z.ZodOptional<z.ZodString>;
+                    }, z.core.$strict>;
+                    timeline: z.ZodObject<{
+                        status: z.ZodEnum<{
+                            partial: "partial";
+                            unavailable: "unavailable";
+                            disabled: "disabled";
+                            unsupported: "unsupported";
+                            captured: "captured";
+                            notApplicable: "notApplicable";
+                        }>;
+                        data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                        reason: z.ZodOptional<z.ZodString>;
+                    }, z.core.$strict>;
+                    diagnostics: z.ZodObject<{
+                        status: z.ZodEnum<{
+                            partial: "partial";
+                            unavailable: "unavailable";
+                            disabled: "disabled";
+                            unsupported: "unsupported";
+                            captured: "captured";
+                            notApplicable: "notApplicable";
+                        }>;
+                        data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                        reason: z.ZodOptional<z.ZodString>;
+                    }, z.core.$strict>;
+                    device: z.ZodObject<{
+                        status: z.ZodEnum<{
+                            partial: "partial";
+                            unavailable: "unavailable";
+                            disabled: "disabled";
+                            unsupported: "unsupported";
+                            captured: "captured";
+                            notApplicable: "notApplicable";
+                        }>;
+                        data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                        reason: z.ZodOptional<z.ZodString>;
+                    }, z.core.$strict>;
+                    screenshot: z.ZodObject<{
+                        status: z.ZodEnum<{
+                            partial: "partial";
+                            unavailable: "unavailable";
+                            disabled: "disabled";
+                            unsupported: "unsupported";
+                            captured: "captured";
+                            notApplicable: "notApplicable";
+                        }>;
+                        data: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>>;
+                        reason: z.ZodOptional<z.ZodString>;
+                    }, z.core.$strict>;
+                }, z.core.$strict>;
+                frames: z.ZodArray<z.ZodObject<{
+                    capturedAt: z.ZodISODateTime;
+                    state: z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>, z.ZodArray<z.ZodUnion<readonly [z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>, z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber, z.ZodBoolean, z.ZodNull]>>]>>]>>;
+                    jpegBase64: z.ZodOptional<z.ZodString>;
+                    reason: z.ZodOptional<z.ZodString>;
+                }, z.core.$strict>>;
             }, z.core.$strict>>;
             pageX: z.ZodNumber;
             pageY: z.ZodNumber;

@@ -98,7 +98,7 @@ from disk (an injected copy leaves no read evidence). Then run
 `morpheus context refresh` once.** Use context search for task records and open the
 human inbox when handling replies.
 After that, just run the gated command
-(`pm claim`, `pm new`, `pm link-issue`, `pm block`, `access sync`, `firebase auth setup`,
+(`pm claim`, `pm new`, `pm link-issue`, `pm link-qa-batch`, `pm block`, `access sync`, `firebase auth setup`,
 `web init` provisioning); past the five-minute term the gate re-certifies when nothing moved.
 **Refresh again only when a gated command refuses.** Refresh is idempotent: unchanged state
 extends the receipt, otherwise it prints only what moved. **A read hook records what you read**

@@ -6,10 +6,9 @@
  * blank lines — turning a one-field status change into a diff nobody can read,
  * and these files are reviewed as diffs.
  *
- * Scope is one field per line, which is all our frontmatter uses. Anything
- * nested would need a real parser, and nothing here has any.
+ * Emit one field per line, including JSON flow arrays for QA links.
  */
-type FrontmatterValue = string | number | readonly (string | number)[] | null;
+type FrontmatterValue = string | number | readonly (string | number)[] | readonly import("./schema.js").QaBatch[] | null;
 /**
  * Set or remove frontmatter fields, preserving everything else byte for byte.
  *

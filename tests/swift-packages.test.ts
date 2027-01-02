@@ -157,14 +157,14 @@ describe("the root Package.swift", () => {
       '.enableUpcomingFeature("NonisolatedNonsendingByDefault"),',
     ]);
     const targets = [...text.matchAll(/\.(target|testTarget)\(/g)].length;
-    expect(targets).toBe(4);
+    expect(targets).toBe(6);
     expect([...text.matchAll(/swiftSettings: swiftSettings/g)]).toHaveLength(targets);
   });
 
-  it("keeps the two Swift products independent with no external dependencies", async () => {
+  it("keeps shared evidence independent of UIKit with no external dependencies", async () => {
     const text = await manifest();
     expect([...text.matchAll(/\.library\(name: "([^"]+)"/g)].map((match) => match[1])).toEqual([
-      "MorpheusScreenQA", "MorpheusSubscriptions",
+      "MorpheusQAEvidence", "MorpheusScreenQA", "MorpheusSubscriptions",
     ]);
     expect(text).toContain('path: "packages/swift/Subscriptions/Sources/MorpheusSubscriptions"');
     expect(text).toContain('path: "packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests"');
@@ -173,7 +173,7 @@ describe("the root Package.swift", () => {
     // Apple frameworks only: any package dependency would reach every consumer's Package.resolved.
     expect(text).not.toContain(".package(");
     expect([...text.matchAll(/dependencies: (.*)/g)].map((match) => match[1])).toEqual([
-      '["MorpheusScreenQA"],', '["MorpheusSubscriptions"],',
+      '["MorpheusQAEvidence"],', '["MorpheusQAEvidence"],', '["MorpheusScreenQA"],', '["MorpheusSubscriptions"],',
     ]);
   });
 });

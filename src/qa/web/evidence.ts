@@ -1,6 +1,6 @@
 import { domToCanvas } from "modern-screenshot";
 import {
-  WEB_QA_COUNT_MAX, WEB_QA_JPEG_MAX_CHARS, WEB_QA_JPEG_MAX_EDGE, WEB_QA_LIMITS,
+  WEB_QA_COUNT_MAX, WEB_QA_FRAME_EDGE, WEB_QA_JPEG_MAX_CHARS, WEB_QA_JPEG_MAX_EDGE, WEB_QA_LIMITS,
   WebQaEvidenceElement, WebQaEvidenceStatus, type WebQaEvidence, type WebQaEvidenceInput,
 } from "./schema.js";
 import { rgba, siteTheme } from "./visuals.js";
@@ -169,7 +169,9 @@ function cloneTag(node: Element, hide: boolean, pixels: boolean): string {
   return "div";
 }
 
-function freezeViewport(win: Window): Snapshot | Reason {
+export type CaptureOptions = { frame?: boolean; detail?: string };
+
+function freezeViewport(win: Window, options: CaptureOptions, compact: boolean): Snapshot | Reason {
   const { document: doc, innerWidth: width, innerHeight: height } = win;
   if (width < 1 || height < 1 || width > WEB_QA_LIMITS.viewportMax || height > WEB_QA_LIMITS.viewportMax
     || (win.visualViewport && Math.abs(win.visualViewport.scale - 1) > 0.01)) return "unsupported";
@@ -177,7 +179,11 @@ function freezeViewport(win: Window): Snapshot | Reason {
   const range = doc.createRange();
   const wrapper = snapshot.createElement("div");
   const positions: Snapshot["positions"] = [];
-  const deadline = win.performance.now() + 180;
+  const deadline = win.performance.now() + (options.frame ? 60 : 180);
+  function limit(detail: string): never {
+    options.detail = detail;
+    throw new RangeError();
+  }
   let count = 0, text = 0, media = MEDIA_LIMIT, mediaCount = 0;
   wrapper.style.cssText = `position:relative;width:${width}px;height:${height}px;overflow:hidden;background:${rgba(siteTheme(win).bg, 1)}`;
 
@@ -191,7 +197,7 @@ function freezeViewport(win: Window): Snapshot | Reason {
       }
     }
     text += value.length;
-    if (text > TEXT_LIMIT) throw new RangeError();
+    if (text > TEXT_LIMIT) limit("text limit");
     return snapshot.createTextNode(value);
   }
 
@@ -214,10 +220,29 @@ function freezeViewport(win: Window): Snapshot | Reason {
     }
   }
 
+  function spacerFor(node: Element): HTMLElement | null | undefined {
+    const rect = node.getBoundingClientRect();
+    if (!rect.width || !rect.height) return node.hasChildNodes() ? undefined : null;
+    if (inViewport(rect, width, height)) return;
+    const spacer = snapshot.createElement("div");
+    spacer.style.cssText = `width:${rect.width}px;height:${rect.height}px`;
+    return spacer;
+  }
+
+  function checkBudget(depth: number): void {
+    if (++count > NODE_LIMIT * (compact ? 4 : 1)) limit("node limit");
+    if (depth > 80) limit("nesting limit");
+    if (win.performance.now() > deadline) limit("snapshot timeout");
+  }
+
   function copy(node: Node, depth: number, dx = 0, dy = 0, positioned = false, visible = true): Node | null {
-    if (++count > NODE_LIMIT || depth > 80 || win.performance.now() > deadline) throw new RangeError();
+    checkBudget(depth);
     if (node.nodeType === Node.TEXT_NODE) return visibleText(node, visible);
     if (!(node instanceof Element) || node.matches(SKIP)) return null;
+    if (compact && depth > 1) {
+      const spacer = spacerFor(node);
+      if (spacer !== undefined) return spacer;
+    }
     const style = win.getComputedStyle(node);
     if (style.display === "none" || style.getPropertyValue("content-visibility") === "hidden") return null;
     return copyElement(node, style, depth, dx, dy, positioned);
@@ -246,7 +271,9 @@ function freezeViewport(win: Window): Snapshot | Reason {
     frozen.style.transform = `translate(${-win.scrollX}px, ${-win.scrollY}px)`;
     wrapper.append(frozen);
     const html = new XMLSerializer().serializeToString(wrapper);
-    return new Blob([html]).size > BODY_LIMIT || win.performance.now() > deadline ? "snapshot-limit" : { html, width, height, positions };
+    if (new Blob([html]).size > BODY_LIMIT) limit("snapshot byte limit");
+    if (win.performance.now() > deadline) limit("snapshot timeout");
+    return { html, width, height, positions };
   } catch (error) { return error instanceof RangeError ? "snapshot-limit" : "unsupported"; }
 }
 
@@ -283,7 +310,7 @@ function encodeJpeg(canvas: HTMLCanvasElement): Status {
   return { kind: "unavailable", reason: "image-too-large" };
 }
 
-async function rasterize(win: Window, shot: Snapshot, container: ShadowRoot | HTMLElement, signal: AbortSignal): Promise<Status> {
+async function rasterize(win: Window, shot: Snapshot, container: ShadowRoot | HTMLElement, signal: AbortSignal, options: CaptureOptions): Promise<Status> {
   const iframe = win.document.createElement("iframe");
   iframe.setAttribute("sandbox", "allow-same-origin");
   iframe.setAttribute("aria-hidden", "true");
@@ -298,15 +325,15 @@ async function rasterize(win: Window, shot: Snapshot, container: ShadowRoot | HT
       stop = () => resolve({ kind: "unavailable", reason: "interrupted" });
       if (signal.aborted) return stop();
       signal.addEventListener("abort", stop, { once: true });
-      timer = win.setTimeout(() => resolve(failed), 6000);
+      timer = win.setTimeout(() => { options.detail = "render timeout"; resolve(failed); }, options.frame ? 950 : 6000);
       iframe.addEventListener("load", () => {
         const root = iframe.contentDocument?.body?.firstElementChild as HTMLElement | undefined;
         if (!root || signal.aborted) return resolve(failed);
         void (async () => {
           alignPositioned(root, shot.positions);
           const canvas = await domToCanvas(root, {
-            width: shot.width, height: shot.height, scale: Math.min(1, WEB_QA_JPEG_MAX_EDGE / Math.max(shot.width, shot.height)),
-            timeout: 3000, font: false, fetchFn: async () => "data:,",
+            width: shot.width, height: shot.height, scale: Math.min(1, (options.frame ? WEB_QA_FRAME_EDGE : WEB_QA_JPEG_MAX_EDGE) / Math.max(shot.width, shot.height)),
+            timeout: options.frame ? 300 : 3000, font: false, fetchFn: async () => "data:,",
           });
           return encodeJpeg(canvas);
         })().then(resolve, () => resolve(failed));
@@ -322,7 +349,17 @@ async function rasterize(win: Window, shot: Snapshot, container: ShadowRoot | HT
   }
 }
 
-export async function captureViewport(win: Window, container: ShadowRoot | HTMLElement, signal: AbortSignal): Promise<Status> {
-  const shot = freezeViewport(win);
-  return typeof shot === "string" ? { kind: "unavailable", reason: shot } : rasterize(win, shot, container, signal);
+export async function captureViewport(win: Window, container: ShadowRoot | HTMLElement, signal: AbortSignal, options?: CaptureOptions): Promise<Status> {
+  const report = options ?? {};
+  let shot = freezeViewport(win, report, !!report.frame);
+  if (options && !options.frame && shot === "snapshot-limit") {
+    shot = freezeViewport(win, report, true);
+    if (typeof shot !== "string") report.detail = "compact capture after " + report.detail;
+  }
+  if (typeof shot === "string") return { kind: "unavailable", reason: shot };
+  const result = await rasterize(win, shot, container, signal, report);
+  if (!options || options.frame || signal.aborted || result.kind === "captured" || result.reason !== "render-failed") return result;
+  // Reuse only the inert pin-time copy, even after navigation.
+  report.detail = "retry after " + (report.detail ?? "render failure");
+  return rasterize(win, shot, container, signal, report);
 }

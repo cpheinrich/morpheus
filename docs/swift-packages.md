@@ -8,6 +8,7 @@ product, and all products share this repository's SemVer release tags.
 | Product | Source | Tests |
 |---|---|---|
 | [`MorpheusSubscriptions`](#subscription-status) | `packages/swift/Subscriptions/Sources/MorpheusSubscriptions` | `packages/swift/Subscriptions/Tests/MorpheusSubscriptionsTests` |
+| `MorpheusQAEvidence` | `packages/swift/ScreenQA/Sources/MorpheusQAEvidence` | `packages/swift/ScreenQA/Tests/MorpheusQAEvidenceTests` |
 | `MorpheusScreenQA` | `packages/swift/ScreenQA/Sources/MorpheusScreenQA` | `packages/swift/ScreenQA/Tests/MorpheusScreenQATests` |
 
 ## Package boundary
@@ -28,7 +29,16 @@ product, and all products share this repository's SemVer release tags.
 ## Native HQ consumers
 
 The minimums apply to the package. Check platform support per product.
-`MorpheusSubscriptions` builds on macOS and iOS. `MorpheusScreenQA` uses
+`MorpheusSubscriptions` and `MorpheusQAEvidence` build on macOS and iOS.
+Run `swift build --target MorpheusQAEvidence` to check the portable collector.
+Use `QAHistory` for a single foreground QA session. Start with the authenticated UID,
+feed authorized window images and bounded state at one-second intervals, and reset
+on logout, suspension or exit. Freeze the preceding five seconds with `pin`.
+The iOS host enables this when `ScreenQAConfiguration.finalize` is configured.
+The callback receives the ordered report IDs and optional pin contexts after report
+uploads. Upload private evidence and commit the submission marker idempotently before
+returning. Throw to retain the draft for retry. Keep authorization checks in the host.
+ `MorpheusScreenQA` uses
 UIKit and stays iOS-only. On a Mac run `swift build --target MorpheusSubscriptions`
 from the repository root. Test the full package on an iOS simulator.
 For new cross-platform products, check both destinations and add the Mac

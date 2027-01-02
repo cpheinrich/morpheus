@@ -186,7 +186,7 @@ async function flush() {
         !/^[-0-9a-f]{36}$/.test(messageId)
       )
         throw Error("Invalid task event");
-      const result = await send(messageId, task + " " + phase + " · " + title, {
+      const result = await send(messageId, task + " " + phase + " · " + title + receiptSuffix(event), {
         category: phase === "blocked" ? "blocker" : "update",
         to: "Either",
         task,
@@ -196,6 +196,10 @@ async function flush() {
       unlinkSync(path);
     }
   }
+}
+function receiptSuffix(event) {
+  const receipts = event.qaBatches?.map(batch => batch.reference).join(", ");
+  return receipts ? " · " + receipts : "";
 }
 async function send(messageId, text, metadata, contextId) {
   const { task } = await rpc("SendMessage", {

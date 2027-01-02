@@ -1,6 +1,6 @@
 ---
 name: comment-qa
-description: Implement feedback from a pasted QA batch ID (DW-QA-A7B or QA-1ABC23EF-45DE), find submitted iOS and live web QA feedback in Firestore, or run interactive comment QA for a local website or simulator. Use for QA comments, submitted snapshots, and starting, checking, or stopping a QA preview.
+description: Implement feedback from a pasted QA batch ID (DW-QA-A7B or QA-1ABC23EF-45DE), watch submitted QA in this chat, find submitted iOS and live web QA feedback in Firestore, or run interactive comment QA for a local website or simulator. Use for QA comments, submitted snapshots, and starting, checking, or stopping a QA preview.
 ---
 
 # Comment QA
@@ -13,6 +13,17 @@ ownership. Read the project’s QA intake instructions and run morpheus qa guide
 For feedback that was already submitted, check Firestore first. Use the submitting website's
 Firebase project for live web feedback and the reporting build's Firebase project for in-app
 iOS feedback. Run `morpheus qa guide` for the lookup steps and read any batch-level Notes first.
+
+## Watch submitted QA in this chat
+
+For ongoing intake, run morpheus qa watch help and morpheus qa guide. Register this
+Codex thread with --thread or use --monitor with Claude Code Monitor. Start one
+morpheus qa watch run listener and verify status. Keep the default verified self
+unless the person explicitly names other authors. Never start a second agent on a wake.
+Only a successful ack permits work. Check existing PM links and claims before filing.
+Consult the twin and authorized, scoped Firestore evidence. Honor explicit holds and
+lookup-only requests. Claim clear work, test, obtain independent review, pass CI and
+merge. Ask questions in this chat and release the slot with wait while blocked.
 
 ## Local preview and overlay inbox
 

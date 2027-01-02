@@ -5,6 +5,9 @@ import { promisify } from "node:util";
 import { gitSubprocessEnv } from "../git-env.js";
 import { today, updateFrontmatter } from "./frontmatter.js";
 import { parseArtifact } from "./parse.js";
+import { RoadmapItem, type QaBatch } from "./schema.js";
+import { relative, resolve } from "node:path";
+import matter from "@11ty/gray-matter";
 
 const exec = promisify(execFile);
 
@@ -21,6 +24,7 @@ const exec = promisify(execFile);
  */
 
 export interface Claim {
+  qaBatches?: QaBatch[];
   id: string;
   branch: string;
   /** Last committer on the branch, when it could be determined. */
@@ -139,8 +143,10 @@ export function parseClaimedNumbers(lsRemote: string, idPrefix: string): number[
 }
 
 /** Every live claim in the repo, newest activity first. */
-export async function listClaims(cwd: string): Promise<Claim[]> {
-  await git([...FETCH_PRUNE], cwd).catch(() => "");
+export async function listClaims(cwd: string, productDir?: string, requireFresh = false): Promise<Claim[]> {
+  await git([...FETCH_PRUNE], cwd).catch(error => {
+    if (requireFresh) throw new ClaimError("Cannot refresh origin for QA lookup.");
+  });
 
   const out = await git(
     [
@@ -152,7 +158,35 @@ export async function listClaims(cwd: string): Promise<Claim[]> {
     cwd,
   );
 
-  return parseClaimRefs(out);
+  const claims = parseClaimRefs(out);
+  if (productDir) {
+    for (const claim of claims) {
+      try {
+        const item = await remoteItem(cwd, productDir, claim);
+        if (item?.qaBatches?.length) claim.qaBatches = item.qaBatches;
+      } catch {
+        const message = `Cannot read QA links for ${claim.branch}.`;
+        if (requireFresh) throw new ClaimError(message);
+        console.warn(message);
+      }
+    }
+  }
+  return claims;
+}
+
+/** A claim can exist before the roadmap file ever reaches trunk. */
+async function remoteItem(cwd: string, productDir: string, claim: Claim) {
+  const dir = relative(cwd, resolve(cwd, productDir, "roadmap"));
+  const ref = `refs/remotes/origin/${claim.branch}`;
+  const paths = await git(["ls-tree", "--name-only", ref, "--", dir + "/"], cwd);
+  const files = paths.split("\n").filter(path =>
+    path === `${dir}/${claim.id}.md` || (path.startsWith(`${dir}/${claim.id}-`) && path.endsWith(".md")));
+  if (!files.length) return;
+  if (files.length > 1) throw new ClaimError("Duplicate remote roadmap ID");
+  const raw = await git(["show", `${ref}:${files[0]}`], cwd);
+  const item = RoadmapItem.parse(matter(raw).data);
+  if (item.id !== claim.id) throw new ClaimError("Remote roadmap ID mismatch");
+  return item;
 }
 
 /**
@@ -207,6 +241,7 @@ async function setStatusInProgress(productDir: string, id: string): Promise<void
 }
 
 export interface ClaimResult {
+  qaBatches?: QaBatch[];
   id: string;
   branch: string;
   title: string;
@@ -297,5 +332,5 @@ export async function claim(
   await git(["commit", "-m", note], cwd);
   await git(["push", "-u", "origin", branch], cwd);
 
-  return { id, branch, title: item.data.title, shipped };
+  return { id, branch, title: item.data.title, shipped, qaBatches: item.data.qaBatches };
 }

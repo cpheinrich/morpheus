@@ -106,6 +106,7 @@ const valueOptions = {
         return i;
     },
     "--tag": (flags, argv, i) => { flags.tags.push(argv[++i] ?? ""); return i; },
+    "--qa-batch": (flags, argv, i) => { (flags.qaBatches ??= []).push(argv[++i] ?? ""); return i; },
     "--isbn": (flags, argv, i) => { if (argv[i + 1])
         flags.isbns.push(argv[++i]); return i; },
 };

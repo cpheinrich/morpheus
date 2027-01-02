@@ -205,6 +205,7 @@ extension ScreenCommentSession {
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
         guard !draftStorageUnavailable else { throw ScreenCommentSessionError.storageUnavailable }
         guard pendingDraft == nil else { throw ScreenCommentSessionError.draftUnavailable }
+        guard !membershipFrozen else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard records.count < 20 else { throw ScreenCommentSessionError.tooManyComments }
         let draft = ScreenQAPendingDraft(
             id: candidate.id.uuidString, metadata: candidate.metadata, capturedAt: candidate.capturedAt,
@@ -215,11 +216,13 @@ extension ScreenCommentSession {
         let image = pendingImageURL(draft.id, uid: uid)
         try candidate.jpeg.write(to: image, options: [.atomic, .completeFileProtection])
         try protect(image)
+        try? candidate.context?.write(to: contextURL(draft.id, uid: uid), options: [.atomic, .completeFileProtection])
         pendingDraft = draft
         liveTargets[draft.id] = candidate.liveTarget
         do { try persist() } catch {
             pendingDraft = nil
             try? FileManager.default.removeItem(at: image)
+            try? FileManager.default.removeItem(at: contextURL(draft.id, uid: uid))
             throw error
         }
     }
@@ -280,6 +283,7 @@ extension ScreenCommentSession {
             removeAccessoryFiles(of: draft.id, uid: uid)
             return
         }
+        guard !membershipFrozen else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard records.count < 20 else { throw ScreenCommentSessionError.tooManyComments }
         let record = ScreenCommentRecord(
             id: draft.id, kindRaw: recordKind, message: message, metadata: draft.metadata,
@@ -330,6 +334,7 @@ extension ScreenCommentSession {
         if draft.editsSavedComment != true {
             liveTargets.removeValue(forKey: draft.id)
             try? FileManager.default.removeItem(at: pendingImageURL(draft.id, uid: uid))
+            try? FileManager.default.removeItem(at: contextURL(draft.id, uid: uid))
         }
         if !records.contains(where: { $0.id == draft.id && $0.queuedDraft != nil }) {
             removeAccessoryFiles(of: draft.id, uid: uid)
@@ -360,8 +365,11 @@ extension ScreenCommentSession {
     func pruneUnownedArtifacts(uid: String, limit: Int = 64) {
         let folder = folderURL(for: uid)
         let ownedImages = Set(records.map(\.id) + [pendingDraft?.id].compactMap { $0 })
-        let images = children(of: folder).filter { $0.pathExtension == "jpg" }
-            .map { ($0, $0.deletingPathExtension().lastPathComponent, ownedImages) }
+        let images = children(of: folder).compactMap { file -> (URL, String, Set<String>)? in
+            let name = file.lastPathComponent
+            guard let suffix = [".jpg", ".context.json"].first(where: { name.hasSuffix($0) }) else { return nil }
+            return (file, String(name.dropLast(suffix.count)), ownedImages)
+        }
         let owners = Set(records.filter { $0.queuedDraft != nil }.map(\.id) + [pendingDraft?.id].compactMap { $0 })
         let draftFolders = children(of: folder.appending(path: "accessories", directoryHint: .isDirectory))
             .map { ($0, $0.lastPathComponent, owners) }

@@ -1,3 +1,4 @@
+import { PinEvidence } from "../../src/qa/evidence.js";
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -85,6 +86,66 @@ for (const viewport of [{ width: 375, height: 667 }, { width: 1280, height: 400 
 }
 
 const FIXTURE_URL = "https://qa.example.test/";
+
+test("v2 freezes masked history, falls back on large pages and retries unchanged", async ({ page }) => {
+  const bundle = await productionBundle();
+  const posts: string[] = [];
+  await page.route(FIXTURE_URL, route => route.fulfill({ contentType: "text/html", body:
+    '<h1 data-qa-component="Gallery">Fixture</h1><div data-qa-private style="position:fixed;top:100px;left:100px;width:100px;height:100px;background:magenta">PRIVATE</div><main></main>' }));
+  await page.route("**/submit", route => {
+    posts.push(route.request().postData()!);
+    if (posts.length === 1) return route.abort();
+    return route.fulfill({ json: { batchId: JSON.parse(posts[0]!).batchId, factory: "not-requested" } });
+  });
+  await page.goto(FIXTURE_URL);
+  const mount = () => page.addScriptTag({ content: bundle + `
+    ProductionQA.mountWebQa({ project:"Fixture", accountKey:"test", canBuild:false, captureEvidence:"v2", onClose(){},
+      contextHooks:{ state: () => ({ phase:document.body.dataset.phase || "start" }), configuration: () => ({ token:"PRIVATE" }) },
+      submit: async batch => (await fetch("/submit",{method:"POST",body:JSON.stringify(batch)})).json()
+    });` });
+  await mount();
+  await page.waitForTimeout(4500);
+  await page.evaluate(() => {
+    document.body.dataset.phase = "pin";
+    document.querySelector("main")!.innerHTML = "<span></span>".repeat(2600);
+  });
+  await page.getByRole("heading").click({ button: "right" });
+  await page.evaluate(() => { document.body.dataset.phase = "after"; });
+  await expect(page.getByAltText("Pin screenshot")).toBeVisible();
+  if (process.env.QA_EVIDENCE_DIR) await page.screenshot({
+    path: join(process.env.QA_EVIDENCE_DIR, "history-" + test.info().project.name + ".png"),
+  });
+  await page.getByRole("textbox", { name: "Comment" }).fill("Synthetic");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await page.reload();
+  await mount();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByRole("status")).toContainText("Saved 1 comment.");
+  expect(posts[1]).toBe(posts[0]);
+  expect(posts[0]).not.toContain("PRIVATE");
+  const context = (JSON.parse(posts[0]!) as WebQaBatch).comments[0]!.context!;
+  expect(context.sections).toMatchObject({
+    target: { data: { component: "Gallery" } }, configuration: { status: "partial" },
+    state: { data: { app: { phase: "pin" } } }, screenshot: { status: "partial" },
+  });
+  expect(PinEvidence.parse(context)).toEqual(context);
+  expect(context.frames).toHaveLength(5);
+  expect(context.frames[0]!.state.app).toEqual({ phase: "start" });
+  const result = await page.evaluate(async jpeg => {
+    const img = new Image();
+    img.src = "data:image/jpeg;base64," + jpeg;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    return [img.width, ...ctx.getImageData(120, 120, 1, 1).data];
+  }, context.frames[0]!.jpegBase64);
+  expect(result[0]).toBe(1024);
+  expect(result.slice(1, 4).every(channel => channel >= 90 && channel <= 125)).toBe(true);
+  await page.getByRole("button", { name: "Close QA" }).click();
+  await expect(page.locator("[data-qa-capture-frame]")).toHaveCount(0);
+});
 const EVIDENCE_FIXTURE = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;background:white} body{min-height:2200px;font:20px sans-serif}
 .fixed,.sticky{width:130px;height:28px;color:#000}

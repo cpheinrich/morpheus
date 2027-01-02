@@ -88,6 +88,11 @@ public enum ScreenCommentCapture {
 
     @MainActor public static func currentScreen() -> UIImage? {
         guard let window = appWindow else { return nil }
+        return currentScreen(in: window)
+    }
+
+    @MainActor static func currentScreen(in window: UIWindow) -> UIImage? {
+        guard !window.bounds.isEmpty else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = window.screen.scale
         return UIGraphicsImageRenderer(size: window.bounds.size, format: format).image { _ in

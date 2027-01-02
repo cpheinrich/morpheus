@@ -88,7 +88,7 @@ const Count = z.number().int().min(0).max(WEB_QA_COUNT_MAX);
 const ImageEdge = z.number().int().min(1).max(WEB_QA_JPEG_MAX_EDGE);
 const Base64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)?$/;
 
-type JpegImage = { jpegBase64: string; width: number; height: number };
+type JpegImage = { jpegBase64: string; width: number; height: number } | { jpegBase64: string; maxEdge: number };
 const JPEG_HEADER_MARKERS = new Set([0xc4, 0xdb, 0xdd, 0xfe, ...Array.from({ length: 16 }, (_, index) => 0xe0 + index)]);
 
 function jpegWord(bytes: string, offset: number): number {
@@ -100,8 +100,9 @@ function jpegFrameMatches(bytes: string, index: number, length: number, image: J
   return (components === 1 || components === 3)
     && length === 8 + 3 * components
     && bytes.charCodeAt(index + 2) === 8
-    && jpegWord(bytes, index + 3) === image.height
-    && jpegWord(bytes, index + 5) === image.width;
+    && ("maxEdge" in image
+      ? [3, 5].every(offset => jpegWord(bytes, index + offset) >= 1 && jpegWord(bytes, index + offset) <= image.maxEdge)
+      : jpegWord(bytes, index + 3) === image.height && jpegWord(bytes, index + 5) === image.width);
 }
 
 function jpegMatches(value: JpegImage): boolean {
@@ -155,6 +156,39 @@ export const WebQaEvidence = z.strictObject({
 });
 export type WebQaEvidence = z.infer<typeof WebQaEvidence>;
 
+export const WEB_QA_FRAME_EDGE = 1024;
+export const WEB_QA_V2_MAX_BODY_BYTES = 14 * 1024 * 1024;
+const Timestamp = z.iso.datetime({ offset: true }).max(40);
+const Reason = z.string().min(1).max(160).regex(/^[a-zA-Z0-9 ._:-]+$/);
+const Key = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/).refine(key => !["constructor", "prototype"].includes(key));
+const Token = z.string().max(96).regex(/^[a-zA-Z0-9 ._:+-]+$/);
+const Scalar = z.union([Token, z.number(), z.boolean(), z.null()]);
+const Fields = z.record(Key, Scalar);
+const Data = z.record(Key, z.union([Scalar, Fields, z.array(z.union([Scalar, Fields])).max(32)]))
+  .refine(value => JSON.stringify(value).length <= 2048);
+const Section = z.strictObject({
+  status: z.enum(["captured", "partial", "unavailable", "unsupported", "disabled", "notApplicable"]),
+  data: Data.optional(), reason: Reason.optional(),
+});
+const Frame = z.strictObject({
+  capturedAt: Timestamp, state: Data,
+  jpegBase64: z.string().max(WEB_QA_JPEG_MAX_CHARS).refine(jpegBase64 => jpegMatches({ jpegBase64, maxEdge: WEB_QA_FRAME_EDGE })).optional(),
+  reason: Reason.optional(),
+}).refine(frame => !!frame.jpegBase64 !== !!frame.reason);
+export const WebQaContext = z.strictObject({
+  schemaVersion: z.literal(1), id: z.uuid(), capturedAt: Timestamp, screen: z.union([Path, Token]),
+  sections: z.strictObject({
+    target: Section, configuration: Section, state: Section, timeline: Section,
+    diagnostics: Section, device: Section, screenshot: Section,
+  }),
+  frames: z.array(Frame).max(5),
+}).refine(context => context.frames.every((frame, index) => {
+  const time = Date.parse(frame.capturedAt);
+  const age = Date.parse(context.capturedAt) - time;
+  return age >= 0 && age <= 5000 && (!index || Date.parse(context.frames[index - 1]!.capturedAt) <= time);
+}));
+export type WebQaContext = z.infer<typeof WebQaContext>;
+
 export const WebQaComment = z.strictObject({
   text: z.string().trim().min(1).max(WEB_QA_LIMITS.textChars),
   path: Path,
@@ -169,7 +203,8 @@ export const WebQaComment = z.strictObject({
   photo: WebQaPhoto.optional(),
   evidence: WebQaEvidence.optional(),
 });
-export type WebQaComment = z.infer<typeof WebQaComment>;
+export const WebQaCommentV2 = WebQaComment.extend({ context: WebQaContext.optional() });
+export type WebQaComment = z.infer<typeof WebQaCommentV2>;
 
 export const WebQaBatch = z.strictObject({
   batchId: z.uuid(),
@@ -181,7 +216,12 @@ export const WebQaBatch = z.strictObject({
   message: "makeFeatureFlag requires buildAndDeploy",
   path: ["makeFeatureFlag"],
 });
-export type WebQaBatch = z.infer<typeof WebQaBatch>;
+export const WebQaBatchV2 = WebQaBatch.safeExtend({ comments: z.array(WebQaCommentV2).min(1).max(WEB_QA_LIMITS.comments) });
+export type WebQaBatch = z.infer<typeof WebQaBatchV2>;
+
+export function parseWebQaBatchV2(value: unknown) {
+  return WebQaBatchV2.safeParse(value);
+}
 
 export const WebQaReceipt = z.strictObject({
   batchId: z.uuid(),

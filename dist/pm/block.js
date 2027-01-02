@@ -28,12 +28,13 @@ import { RoadmapItem } from "./schema.js";
  */
 export class BlockError extends Error {
 }
-function worklogBody(opts, title, date, tags) {
+function worklogBody(opts, title, date, tags, qaBatches = "") {
     return [
         "---",
         `date: ${date}`,
         `agent: ${opts.agent ?? "claude"}`,
         `roadmap: ${opts.id}`,
+        ...(qaBatches ? [`qaBatches: ${qaBatches}`] : []),
         ...(tags.length ? [`tags: ${JSON.stringify(tags)}`] : []),
         "outcome: blocked",
         `summary: ${JSON.stringify(`Stopped on ambiguity — needs: ${opts.needs}`)}`,
@@ -139,7 +140,7 @@ export async function block(opts) {
     written.push(item.path);
     const worklogPath = join(root, ".agent/worklog", `${date}-${id.toLowerCase()}-blocked-${slugify(needs)}.md`);
     await mkdir(dirname(worklogPath), { recursive: true });
-    await writeFile(worklogPath, worklogBody(opts, item.data.title, date, item.data.tags ?? []), "utf8");
+    await writeFile(worklogPath, worklogBody(opts, item.data.title, date, item.data.tags ?? [], JSON.stringify(item.data.qaBatches)), "utf8");
     written.push(worklogPath);
     const inboxPath = join(root, INBOX_DIR, `${owner}.md`);
     const existing = await readIfExists(inboxPath);

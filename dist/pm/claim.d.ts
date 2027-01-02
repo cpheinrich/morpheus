@@ -1,3 +1,4 @@
+import { type QaBatch } from "./schema.js";
 /**
  * Claiming a roadmap item.
  *
@@ -10,6 +11,7 @@
  * and ownership begins when work begins.
  */
 export interface Claim {
+    qaBatches?: QaBatch[];
     id: string;
     branch: string;
     /** Last committer on the branch, when it could be determined. */
@@ -77,7 +79,7 @@ export declare function claimedNumbers(idPrefix: string, cwd: string): Promise<n
  */
 export declare function parseClaimedNumbers(lsRemote: string, idPrefix: string): number[];
 /** Every live claim in the repo, newest activity first. */
-export declare function listClaims(cwd: string): Promise<Claim[]>;
+export declare function listClaims(cwd: string, productDir?: string, requireFresh?: boolean): Promise<Claim[]>;
 /**
  * Turn `for-each-ref` output into claims.
  *
@@ -95,6 +97,7 @@ export declare function parseClaimRefs(forEachRefOutput: string): Claim[];
 /** Whole days since an ISO timestamp. */
 export declare function ageInDays(iso: string, now: Date): number;
 export interface ClaimResult {
+    qaBatches?: QaBatch[];
     id: string;
     branch: string;
     title: string;

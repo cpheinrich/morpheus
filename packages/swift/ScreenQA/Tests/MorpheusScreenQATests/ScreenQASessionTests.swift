@@ -76,6 +76,41 @@ private func waitUntil(_ condition: () -> Bool) async throws {
 
 @MainActor
 struct ScreenQASessionTests {
+    @Test func completionRetriesWithoutRepeatingUploads() async throws {
+        let uid = "batch-" + UUID().uuidString
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        try addComments(2, to: session)
+        let ids = session.records.map(\.id)
+        var uploads = [String]()
+        var attempts = 0
+        var config = ScreenQAConfiguration(appName: "Example", accountID: uid, isAvailable: true,
+            isForeground: true, showsLauncher: true, screenName: "Home", send: { record, _, _, _, _, _ in
+                uploads.append(record.id)
+                #expect(throws: ScreenCommentSessionError.self) { try addComments(1, to: session) }
+            })
+        config.finalize = { submission in
+            #expect(submission.commentIDs == ids)
+            #expect(submission.ownerID == uid)
+            #expect(uploads == ids)
+            attempts += 1
+            if attempts == 1 { throw URLError(.timedOut) }
+        }
+        await config.submit(session)
+        #expect(session.savedCount == 2)
+        #expect(!session.didComplete)
+        #expect(throws: ScreenCommentSessionError.self) { try addComments(1, to: session) }
+        let restored = makeSession()
+        restored.useAccount(uid)
+        #expect(restored.sessionID == session.sessionID)
+        #expect(throws: ScreenCommentSessionError.self) { try restored.stage(syntheticCandidate()) }
+        await config.submit(restored)
+        #expect(attempts == 2)
+        #expect(uploads == ids)
+        #expect(restored.didComplete)
+    }
+
     @Test func retryReportsTheCurrentPreflightFailure() async throws {
         let uid = "screen-qa-preflight-\(UUID().uuidString)"
         let session = makeSession()

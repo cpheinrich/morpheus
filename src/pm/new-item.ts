@@ -5,7 +5,7 @@ import { claimedNumbers } from "./claim.js";
 import { itemFilename, periodInZone, timestampId } from "./id.js";
 import { today } from "./frontmatter.js";
 import { parseArtifact } from "./parse.js";
-import { ARTIFACTS, WorkTags, type ArtifactKind } from "./schema.js";
+import { ARTIFACTS, QaBatches, WorkTags, type ArtifactKind, type QaBatch } from "./schema.js";
 import { headSha } from "./git-sha.js";
 
 /** Infix per artifact kind. Roadmap items get the bare project prefix. */
@@ -119,7 +119,7 @@ export async function nextId(
  * expecting whoever writes a title to know YAML.
  */
 function scalar(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.join(", ")}]`;
+  if (Array.isArray(value)) return typeof value[0] === "object" ? JSON.stringify(value) : `[${value.join(", ")}]`;
   const s = String(value);
   if (/^[\w.\-/]+$/.test(s)) return s;
   return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -147,6 +147,7 @@ export interface NewItemOptions {
   goal?: string;
   /** GitHub issues the roadmap item fully resolves. */
   issues?: number[];
+  qaBatches?: QaBatch[];
   /** Roadmap subject tags; validated before any file is created. */
   tags?: string[];
   /** Injectable clock, so tests can pin the period a goal lands in. */
@@ -160,10 +161,17 @@ export interface NewItem {
   blind: boolean;
 }
 
+function roadmapMetadata(opts: NewItemOptions) {
+  const tags = opts.tags === undefined ? undefined : WorkTags.parse(opts.tags);
+  const qaBatches = QaBatches.optional().parse(opts.qaBatches);
+  if (qaBatches?.length && opts.kind !== "roadmap") throw new Error("QA batches require a roadmap item.");
+  if (tags?.length && opts.kind !== "roadmap") throw new Error("Tags are supported on roadmap items and worklogs.");
+  return { tags: tags?.length ? tags : undefined, qaBatches: qaBatches?.length ? qaBatches : undefined };
+}
+
 /** Create a new item file with valid frontmatter. */
 export async function createItem(opts: NewItemOptions): Promise<NewItem> {
-  const tags = opts.tags === undefined ? undefined : WorkTags.parse(opts.tags);
-  if (tags?.length && opts.kind !== "roadmap") throw new Error("Tags are supported on roadmap items and worklogs.");
+  const metadata = roadmapMetadata(opts);
   const { productDir, kind, prefix, title, cwd } = opts;
   const dir = join(productDir, ARTIFACTS[kind].dir);
   await mkdir(dir, { recursive: true });
@@ -185,7 +193,7 @@ export async function createItem(opts: NewItemOptions): Promise<NewItem> {
         title,
         status: "backlog",
         priority: opts.priority ?? "P2",
-        tags: tags?.length ? tags : undefined,
+        ...metadata,
         goal: opts.goal,
         owner: "agent",
         prs: [],

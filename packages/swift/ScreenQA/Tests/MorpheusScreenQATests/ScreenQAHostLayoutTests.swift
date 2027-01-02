@@ -15,6 +15,14 @@ struct ScreenQAHostLayoutTests {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     }
 
+    @Test func historyCannotUseAnotherForegroundWindow() {
+        let controller = ScreenQAController(session: makeSession())
+        #expect(controller.mountedWindow == nil)
+        let detached = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
+        controller.live.window = detached
+        #expect(controller.mountedWindow == nil)
+    }
+
     @Test func launcherFadeReleasesTouchesAndSurvivesImmediateReveal() async throws {
         let launcher = ScreenCommentOverlayWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         launcher.rootViewController = UIViewController()
@@ -35,7 +43,11 @@ struct ScreenQAHostLayoutTests {
         #expect(!launcher.isHidden)
         launcher.hideLauncher(fading: true)
         #expect(!launcher.isHidden)
-        try await Task.sleep(for: .milliseconds(350))
+        // UIKit completion may wait behind other suites on the simulator main actor.
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !launcher.isHidden, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(launcher.isHidden)
         launcher.showLauncher()
         launcher.hideLauncher(fading: false)

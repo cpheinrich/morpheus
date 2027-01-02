@@ -22,12 +22,20 @@ let package = Package(
     name: "Morpheus",
     platforms: [.iOS(.v18), .macOS(.v14)],
     products: [
+        .library(name: "MorpheusQAEvidence", targets: ["MorpheusQAEvidence"]),
         .library(name: "MorpheusScreenQA", targets: ["MorpheusScreenQA"]),
         .library(name: "MorpheusSubscriptions", targets: ["MorpheusSubscriptions"]),
     ],
     targets: [
+        .target(name: "MorpheusQAEvidence", path: "packages/swift/ScreenQA/Sources/MorpheusQAEvidence",
+                swiftSettings: swiftSettings),
+        .testTarget(name: "MorpheusQAEvidenceTests",
+                    dependencies: ["MorpheusQAEvidence"],
+                    path: "packages/swift/ScreenQA/Tests/MorpheusQAEvidenceTests",
+                    swiftSettings: swiftSettings),
         .target(
             name: "MorpheusScreenQA",
+            dependencies: ["MorpheusQAEvidence"],
             path: "packages/swift/ScreenQA/Sources/MorpheusScreenQA",
             swiftSettings: swiftSettings
         ),

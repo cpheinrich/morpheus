@@ -1,7 +1,7 @@
 import { stationStatus } from "../pm/work-station.js";
 import { sessionHookInput, startSession } from "./session-start.js";
 import { resolve } from "node:path";
-import { block, claim, resume, unbind, cleanup, worktrees, claims, tagged, create, index, linkIssue, migrateIds, ship, unblock, validate, } from "./pm.js";
+import { block, claim, resume, unbind, cleanup, worktrees, claims, tagged, create, index, linkIssue, linkBatch, batchLookup, migrateIds, ship, unblock, validate, } from "./pm.js";
 import { INBOX_DIR } from "../paths.js";
 import { pr } from "./check.js";
 import { validate as validateInbox } from "./inbox.js";
@@ -562,6 +562,13 @@ const PM_COMMANDS = {
         return 0;
     },
     claims: ({ dir }) => claims(dir, process.cwd()),
+    "qa-batch": ({ dir, rest, flags }) => batchLookup(dir, rest, flags.json),
+    "link-qa-batch": async ({ dir, rest, flags }) => {
+        const { refused } = await guard(process.cwd(), "pm link-qa-batch", GATED["pm link-qa-batch"], flags.offline);
+        if (refused !== null)
+            return refused;
+        return linkBatch(dir, rest);
+    },
     tagged: ({ dir, rest, flags }) => tagged(dir, process.cwd(), rest, flags.json),
     "link-issue": async ({ dir, rest, flags }) => {
         const { refused } = await guard(process.cwd(), "pm link-issue", GATED["pm link-issue"], flags.offline);
@@ -578,7 +585,7 @@ const PM_COMMANDS = {
         if (refused !== null)
             return refused;
         const [kind, ...titleParts] = rest;
-        return create(dir, kind ?? "", titleParts.join(" "), { priority: flags.priority, goal: flags.goal, slug: flags.slug, issue: flags.issue, tags: flags.tags, offline: flags.offline || contained }, process.cwd());
+        return create(dir, kind ?? "", titleParts.join(" "), { priority: flags.priority, goal: flags.goal, slug: flags.slug, issue: flags.issue, tags: flags.tags, qaBatches: flags.qaBatches, offline: flags.offline || contained }, process.cwd());
     },
 };
 async function pmBlock({ dir, rest, flags }) {

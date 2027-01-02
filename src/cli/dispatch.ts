@@ -13,6 +13,8 @@ import {
   create,
   index,
   linkIssue,
+  linkBatch,
+  batchLookup,
   migrateIds,
   ship,
   unblock,
@@ -599,6 +601,12 @@ const PM_COMMANDS: Record<string, (invocation: Invocation) => Promise<number> | 
     return 0;
   },
   claims: ({ dir }) => claims(dir, process.cwd()),
+  "qa-batch": ({ dir, rest, flags }) => batchLookup(dir, rest, flags.json),
+  "link-qa-batch": async ({ dir, rest, flags }) => {
+    const { refused } = await guard(process.cwd(), "pm link-qa-batch", GATED["pm link-qa-batch"]!, flags.offline);
+    if (refused !== null) return refused;
+    return linkBatch(dir, rest);
+  },
   tagged: ({ dir, rest, flags }) => tagged(dir, process.cwd(), rest, flags.json),
   "link-issue": async ({ dir, rest, flags }) => {
     const { refused } = await guard(
@@ -622,7 +630,7 @@ const PM_COMMANDS: Record<string, (invocation: Invocation) => Promise<number> | 
       dir,
       kind ?? "",
       titleParts.join(" "),
-      { priority: flags.priority, goal: flags.goal, slug: flags.slug, issue: flags.issue, tags: flags.tags, offline: flags.offline || contained },
+      { priority: flags.priority, goal: flags.goal, slug: flags.slug, issue: flags.issue, tags: flags.tags, qaBatches: flags.qaBatches, offline: flags.offline || contained },
       process.cwd(),
     );
   },
