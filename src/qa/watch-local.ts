@@ -34,7 +34,7 @@ export async function verifiedAuthors(project: string, emails: string[]) {
     const email = z.email().parse(address).toLowerCase();
     const response = await fetch("https://identitytoolkit.googleapis.com/v1/projects/" + project + "/accounts:lookup", {
       method: "POST", body: JSON.stringify({ email: [email] }), signal: AbortSignal.timeout(15_000),
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, redirect: "error",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", "X-Goog-User-Project": project }, redirect: "error",
     });
     if (!response.ok) throw new Error("Firebase Auth lookup failed");
     const { users } = z.object({ users: z.array(z.object({

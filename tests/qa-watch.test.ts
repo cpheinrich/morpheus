@@ -55,6 +55,7 @@ describe("QA watch", () => {
     try {
       expect(await verifiedAuthors(project, [])).toEqual(["self"]);
       expect(lookup.mock.calls[0]![1].body).toEqual(JSON.stringify({ email: [email] }));
+      expect(lookup.mock.calls[0]![1].headers["X-Goog-User-Project"]).toEqual(project);
       await expect(verifiedAuthors(project, [email])).rejects.toThrow();
     } finally {
       vi.unstubAllGlobals();
