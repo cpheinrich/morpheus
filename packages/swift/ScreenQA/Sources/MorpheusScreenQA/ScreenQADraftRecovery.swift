@@ -215,6 +215,7 @@ extension ScreenCommentSession {
         let image = pendingImageURL(draft.id, uid: uid)
         try candidate.jpeg.write(to: image, options: [.atomic, .completeFileProtection])
         try protect(image)
+        try? candidate.context?.write(to: contextURL(draft.id, uid: uid), options: [.atomic, .completeFileProtection])
         pendingDraft = draft
         liveTargets[draft.id] = candidate.liveTarget
         do { try persist() } catch {
@@ -330,6 +331,7 @@ extension ScreenCommentSession {
         if draft.editsSavedComment != true {
             liveTargets.removeValue(forKey: draft.id)
             try? FileManager.default.removeItem(at: pendingImageURL(draft.id, uid: uid))
+            try? FileManager.default.removeItem(at: contextURL(draft.id, uid: uid))
         }
         if !records.contains(where: { $0.id == draft.id && $0.queuedDraft != nil }) {
             removeAccessoryFiles(of: draft.id, uid: uid)

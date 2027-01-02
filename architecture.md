@@ -1974,6 +1974,34 @@ qa/
 | Pre-deploy | E2E against the preview deployment | Deploy |
 | Human review | Preview link + screenshots + test plan | Deploy |
 
+### Submitted QA and session ownership
+
+[QA Watch](docs/runbooks/qa-watch.md) subscribes a specific conversation to
+finalized submissions from verified authors. Producers publish a single immutable
+marker after all pin uploads. Private evidence stays in the reporting project.
+The [portable schema](packages/swift/ScreenQA/evidence.schema.json) describes a
+normalized batch with inline pin context. Storage can use references and readers
+resolve them before validation. Existing submissions remain readable. Web capture
+is [opt-in](docs/runbooks/web-qa-context.md). Native hosts use MorpheusQAEvidence.
+
+```mermaid
+flowchart TB
+  P[Pin and freeze history] --> S[Send all]
+  S --> U[Upload evidence]
+  U -->|retry| U
+  U --> F[Finalize submission]
+  F --> W[Reserve and notify chat]
+  W -->|unacknowledged| W
+  W --> A[Check existing work and claim]
+  A <--> C[Work Station coordination]
+  A --> R[Review and merge]
+```
+
+A reservation prevents repeated intake. Git branches govern implementation.
+Optional qaBatches link roadmap items many-to-many by full UUID. An enrolled
+chat checks Work Station before claiming and merging, announces scope and
+holds conflicting changes for a decision. The local preview workflow is unchanged.
+
 Live web and in-app iOS QA feedback use the reporting site's or build's configured Firestore
 project. The shared `comment-qa` skill starts there for submitted feedback. A pasted batch
 ID alone requests implementation of clear feedback through normal review, CI and merge.

@@ -8,7 +8,7 @@
  * server treats a repeated `batchId` as the same batch.
  */
 import { z } from "zod";
-import { WEB_QA_ANCHOR, WEB_QA_LIMITS, WebQaBatch, WebQaEvidence, WebQaPhoto, WebQaScope, parseWebQaReceipt, webQaPathIssue, } from "./schema.js";
+import { WEB_QA_ANCHOR, WEB_QA_LIMITS, WebQaBatchV2, WebQaContext, WebQaEvidence, WebQaPhoto, WebQaScope, parseWebQaReceipt, webQaPathIssue, } from "./schema.js";
 const Unit = z.number().min(0).max(1);
 const WebQaDraft = z.object({
     id: z.string().min(1).max(64),
@@ -24,6 +24,7 @@ const WebQaDraft = z.object({
     anchor: z.string().max(WEB_QA_LIMITS.anchorChars).regex(WEB_QA_ANCHOR).optional(),
     photo: WebQaPhoto.optional(),
     evidence: WebQaEvidence.optional(),
+    context: WebQaContext.optional(),
     // Local-only, never sent: where to redraw the marker after scrolling.
     pageX: z.number().finite(),
     pageY: z.number().finite(),
@@ -37,7 +38,7 @@ const WebQaSession = z.object({
     buildAndDeploy: z.boolean(),
     makeFeatureFlag: z.boolean(),
     pending: z.object({
-        batch: WebQaBatch,
+        batch: WebQaBatchV2,
         drafts: z.array(WebQaDraft).max(WEB_QA_LIMITS.comments),
         // unconfirmed: no receipt yet (lost response, reload, failure). build-retry: comments saved,
         // build request not queued.
@@ -62,7 +63,9 @@ export function loadSession(storage, key) {
             return emptySession();
         const { pending } = parsed.data;
         if (pending)
-            pending.drafts = pending.drafts.map((draft, index) => ({ ...draft, evidence: pending.batch.comments[index]?.evidence }));
+            pending.drafts = pending.drafts.map((draft, index) => ({
+                ...draft, evidence: pending.batch.comments[index]?.evidence, context: pending.batch.comments[index]?.context,
+            }));
         return parsed.data;
     }
     catch {
@@ -76,7 +79,7 @@ export function saveSession(storage, key, session) {
             return false;
         const pending = session.pending && {
             ...session.pending,
-            drafts: session.pending.drafts.map(draft => ({ ...draft, evidence: undefined })),
+            drafts: session.pending.drafts.map(draft => ({ ...draft, evidence: undefined, context: undefined })),
         };
         storage.setItem(key, JSON.stringify({ ...session, pending }));
         return true;
@@ -176,7 +179,7 @@ export function markerPoint(draft, win, doc) {
 }
 function comment(draft) {
     const { text, path, scope, x, y, viewportWidth, viewportHeight, scrollX, scrollY, anchor, evidence } = draft;
-    return { text: text.trim(), path, scope, x, y, viewportWidth, viewportHeight, scrollX, scrollY, ...(draft.photo ? { photo: draft.photo } : {}), ...(anchor ? { anchor } : {}), ...(evidence ? { evidence } : {}) };
+    return { text: text.trim(), path, scope, x, y, viewportWidth, viewportHeight, scrollX, scrollY, ...(draft.photo ? { photo: draft.photo } : {}), ...(anchor ? { anchor } : {}), ...(evidence ? { evidence } : {}), ...(draft.context ? { context: draft.context } : {}) };
 }
 /**
  * Freeze the drafts that have text into a pending batch. Returns the existing pending batch
@@ -190,7 +193,7 @@ export function freeze(session, batchId, canBuild) {
         return { error: "Write a comment before sending." };
     const buildAndDeploy = canBuild && session.buildAndDeploy;
     const notes = session.notes?.trim();
-    const parsed = WebQaBatch.safeParse({
+    const parsed = WebQaBatchV2.safeParse({
         batchId, comments: ready.map(comment), buildAndDeploy, makeFeatureFlag: buildAndDeploy && session.makeFeatureFlag,
         ...(notes ? { notes } : {}),
     });

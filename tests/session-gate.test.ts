@@ -107,6 +107,7 @@ describe("what is gated", () => {
       "pm block",
       "pm claim",
       "pm link-issue",
+      "pm link-qa-batch",
       "pm new",
       "web init",
     ]);

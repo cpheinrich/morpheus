@@ -60,6 +60,7 @@ export const GATED: Record<string, Reach> = {
   "pm claim": "external",
   "pm new": "local",
   "pm link-issue": "local",
+  "pm link-qa-batch": "local",
   // `local`, and it takes work to keep it true: `block` normally ends in
   // `commitRecords` — add, commit, **push** — so an offline session skips the
   // push and says the block is on disk but not yet visible. The blunt

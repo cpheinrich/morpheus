@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { checkoutIdentity } from "../session/start.js";
 import { offlineDeclared } from "../session/gate.js";
+import { parseArtifact } from "./parse.js";
 /** Enrollment belongs to this user and the entire linked checkout family. */
 export function stationOutbox(common, home = homedir()) {
     const identity = createHash("sha256").update(common).digest("hex");
@@ -41,7 +42,9 @@ export async function publishTask(cwd, productDir, phase, task, title, offline =
             return;
         const messageId = randomUUID();
         const createdAt = new Date().toISOString();
-        const event = { version: 1, messageId, createdAt, task, phase, title: title.slice(0, 512) };
+        const { items } = await parseArtifact(productDir, "roadmap");
+        const qaBatches = items.find(item => item.data.id === task)?.data.qaBatches;
+        const event = { version: 1, messageId, createdAt, task, phase, title: title.slice(0, 512), qaBatches };
         const path = join(dir, createdAt.replaceAll(":", "-") + "-" + messageId);
         await writeFile(path + ".tmp", JSON.stringify(event), { mode: 0o600, flag: "wx" });
         await rename(path + ".tmp", path + ".json");

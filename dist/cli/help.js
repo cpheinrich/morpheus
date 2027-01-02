@@ -12,7 +12,7 @@ Usage
   morpheus pm validate [--dir <hq/product>]
   morpheus pm index    [--dir <hq/product>] [--check]
   morpheus pm new <roadmap|goals|requests> <title> [--priority P1] [--goal G-2026-Q3-01] [--tag engineering --tag devops]
-                            [--slug fix-photo-picker] [--issue 123]
+                            [--slug fix-photo-picker] [--issue 123] [--qa-batch UUID,REFERENCE,PROJECT,PLATFORM]
                             — name the slug like a branch; derived otherwise
   morpheus pm tagged <tag> [<tag> ...] [--json]     Read roadmap/worklogs matching all subject tags
   morpheus pm claim <ID> [--ios]
@@ -24,6 +24,8 @@ Usage
   morpheus pm station                          show local Work Station enrollment and queue depth
   morpheus pm claims
   morpheus pm link-issue <RM-014> <123>
+  morpheus pm link-qa-batch <ID> UUID,REFERENCE,PROJECT,PLATFORM
+  morpheus pm qa-batch <UUID> [--json]
   morpheus pm block <MO-051> --needs "<what would unblock this>" [--owner <handle>]
                             [--context "<where it stopped>"]
   morpheus pm unblock <MO-051>
@@ -220,6 +222,7 @@ Usage
                          One simulator preview per checkout with the comment overlay; app declared in morpheus.json qa.ios
   morpheus qa preview web [start|status|stop|help] [--path </page>] [--port <n>] [--root <project>]
                          The local website behind the comment overlay; dev server declared in morpheus.json qa.web
+  morpheus qa watch help  Register or manage Firestore QA delivery into an existing chat
   morpheus qa guide       The comment-QA instructions every agent follows
   morpheus cto guide [<topic>]  How an agent runs a delegated outcome under a written
                          mandate and budget; topics print its references (mandate, provenance)

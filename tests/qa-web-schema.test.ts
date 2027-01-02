@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parseWebQaBatchV2 } from "../src/qa/web/schema.js";
 import { WEB_QA_JPEG_MAX_CHARS, WEB_QA_JPEG_MAX_EDGE, WEB_QA_LIMITS, WEB_QA_MAX_BODY_BYTES, WebQaEvidence, WebQaEvidenceStatus, parseWebQaBatch, parseWebQaReceipt, webQaPathIssue } from "../src/qa/web/schema.js";
 import { WEB_OVERLAY_COLUMN_PX, WEB_OVERLAY_JS } from "../src/qa/web/overlay-client.js";
 import { QA_COLUMN_PX, QA_PIN_COLOR } from "../src/qa/web/visuals.js";
@@ -24,6 +25,21 @@ const evidence = {
   dpr: 2, theme: "dark", resources: 4096, errorsSinceMount: 0,
   status: { kind: "unavailable", reason: "interrupted" },
 };
+
+it("isolates v2 Mac context and bounds the five-second frame window and JPEG size", () => {
+  const frame = { capturedAt: "2027-01-01T00:00:00Z", state: { index: 1 }, jpegBase64: jpegHeader(1024, 768) };
+  const sections = Object.fromEntries(["target", "configuration", "state", "timeline", "diagnostics", "device", "screenshot"]
+    .map(name => [name, { status: "notApplicable" }]));
+  const context = { schemaVersion: 1, capturedAt: "2027-01-01T00:00:05Z", screen: "MacPreview", id: ID, sections, frames: [frame] };
+  const parse = (frames: unknown[]) => parseWebQaBatchV2(batch({}, { context: { ...context, frames } })).success;
+  expect(parseWebQaBatch(batch({}, { context })).success).toBe(false);
+  expect(parse(Array(5).fill(frame))).toBe(true);
+  expect(parse(Array(6).fill(frame))).toBe(false);
+  expect(parse([{ ...frame, jpegBase64: jpegHeader(1025, 768) }])).toBe(false);
+  expect(parse([{ ...frame, capturedAt: "2026-12-31T23:59:59.999Z" }])).toBe(false);
+  expect(parse([{ ...frame, capturedAt: "2027-01-01T00:00:05.001Z" }])).toBe(false);
+  expect(parse([{ ...frame, state: { html: "<div>private</div>" } }])).toBe(false);
+});
 
 describe("WebQaEvidence", () => {
   it("accepts an explicit failure without changing the comment or permitting extra data", () => {

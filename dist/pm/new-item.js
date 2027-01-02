@@ -5,7 +5,7 @@ import { claimedNumbers } from "./claim.js";
 import { itemFilename, periodInZone, timestampId } from "./id.js";
 import { today } from "./frontmatter.js";
 import { parseArtifact } from "./parse.js";
-import { ARTIFACTS, WorkTags } from "./schema.js";
+import { ARTIFACTS, QaBatches, WorkTags } from "./schema.js";
 import { headSha } from "./git-sha.js";
 /** Infix per artifact kind. Roadmap items get the bare project prefix. */
 const INFIX = {
@@ -94,7 +94,7 @@ export async function nextId(productDir, kind, prefix, cwd, now = new Date()) {
  */
 function scalar(value) {
     if (Array.isArray(value))
-        return `[${value.join(", ")}]`;
+        return typeof value[0] === "object" ? JSON.stringify(value) : `[${value.join(", ")}]`;
     const s = String(value);
     if (/^[\w.\-/]+$/.test(s))
         return s;
@@ -106,11 +106,18 @@ function frontmatter(fields) {
         .map(([k, v]) => `${k}: ${scalar(v)}`);
     return `---\n${lines.join("\n")}\n---\n`;
 }
-/** Create a new item file with valid frontmatter. */
-export async function createItem(opts) {
+function roadmapMetadata(opts) {
     const tags = opts.tags === undefined ? undefined : WorkTags.parse(opts.tags);
+    const qaBatches = QaBatches.optional().parse(opts.qaBatches);
+    if (qaBatches?.length && opts.kind !== "roadmap")
+        throw new Error("QA batches require a roadmap item.");
     if (tags?.length && opts.kind !== "roadmap")
         throw new Error("Tags are supported on roadmap items and worklogs.");
+    return { tags: tags?.length ? tags : undefined, qaBatches: qaBatches?.length ? qaBatches : undefined };
+}
+/** Create a new item file with valid frontmatter. */
+export async function createItem(opts) {
+    const metadata = roadmapMetadata(opts);
     const { productDir, kind, prefix, title, cwd } = opts;
     const dir = join(productDir, ARTIFACTS[kind].dir);
     await mkdir(dir, { recursive: true });
@@ -129,7 +136,7 @@ export async function createItem(opts) {
                 title,
                 status: "backlog",
                 priority: opts.priority ?? "P2",
-                tags: tags?.length ? tags : undefined,
+                ...metadata,
                 goal: opts.goal,
                 owner: "agent",
                 prs: [],

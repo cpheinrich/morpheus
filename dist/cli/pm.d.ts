@@ -11,8 +11,11 @@ export declare function create(productDir: string, kind: string, title: string, 
     slug?: string;
     issue?: string;
     tags?: string[];
+    qaBatches?: string[];
     offline?: boolean;
 }, cwd: string): Promise<number>;
+export declare function linkBatch(dir: string, args: string[]): Promise<number>;
+export declare function batchLookup(dir: string, args: string[], json: boolean): Promise<number>;
 /** Add issue-closure intent to an item that already exists. */
 export declare function linkIssue(productDir: string, id: string, rawIssue: string): Promise<number>;
 /** Claim a roadmap item by staking its branch on the remote. */

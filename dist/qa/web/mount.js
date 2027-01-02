@@ -14,6 +14,7 @@ import { canPin, freeze, loadSession, outcomeMessage, pinAt, markerPoint, reopen
 import { qaBatchReference } from "../batch-reference.js";
 import { dictate, readPhoto } from "./media.js";
 import { captureViewport, evidenceMetadata } from "./evidence.js";
+import { finishContext, startHistory } from "./context.js";
 import { WEB_QA_COUNT_MAX, WEB_QA_LIMITS } from "./schema.js";
 import { QA_COLUMN_PX, QA_PIN_COLOR, siteTheme, themeVariables } from "./visuals.js";
 /** The host uses this only for a response that rejected the request before writing. */
@@ -148,10 +149,33 @@ function checkBasicPanel(panel) {
         throw new Error("QA panel styles unavailable");
     }
 }
+function showScreenshot(open, d, working) {
+    if (d.evidence && (working || d.evidence.status.kind === "captured")) {
+        const slot = h("span", { "aria-hidden": "true", style: "float:right;width:56px;height:36px;margin-left:4px" });
+        if (d.evidence.status.kind === "captured")
+            slot.append(h("img", {
+                alt: "Pin screenshot", src: "data:image/jpeg;base64," + d.evidence.status.jpegBase64,
+                style: "width:100%;height:100%;object-fit:contain",
+            }));
+        open.prepend(slot);
+    }
+    const detail = d.context?.sections.screenshot.reason;
+    if (detail && !working && detail !== "interrupted")
+        open.append(h("span", { class: "meta" }, detail));
+}
+function trimFrames(draft) {
+    const context = draft.context;
+    if (!context?.frames.some(frame => frame.jpegBase64))
+        return draft;
+    const frames = context.frames.map(({ capturedAt, state }) => ({ capturedAt, state, reason: "storage-unavailable" }));
+    const timeline = { ...context.sections.timeline, status: "partial", reason: "storage-unavailable" };
+    return { ...draft, context: { ...context, frames, sections: { ...context.sections, timeline } } };
+}
 function mountPanel(options, basic) {
     const { project, accountKey, captureEvidence, submit, onClose } = options;
     const storage = safeStorage();
-    const key = sessionKey(project, accountKey, location.origin);
+    const key = sessionKey(project, accountKey, location.origin) + (captureEvidence === "v2" ? ":v2" : "");
+    let history;
     let session = loadSession(storage, key);
     let busy = false, mounted = true, focusedId = null;
     let deleteArm = null;
@@ -307,7 +331,7 @@ function mountPanel(options, basic) {
     // ---- state helpers ----------------------------------------------------------------------------
     const focused = () => session.drafts.find(d => d.id === focusedId);
     function storeAttempt(next) {
-        if (next.pending?.batch.comments.some(comment => comment.evidence?.status.kind === "captured"))
+        if (next.pending?.batch.comments.some(comment => comment.context || comment.evidence?.status.kind === "captured"))
             return saveSession(storage, key, next);
         if (!storage || saveSession(storage, key, next))
             return true;
@@ -321,8 +345,14 @@ function mountPanel(options, basic) {
         }
     }
     function persist() {
-        if (!saveSession(storage, key, session))
-            setStatus("This browser would not keep the draft; it is lost on reload.", "err");
+        if (saveSession(storage, key, session))
+            return;
+        if (history) {
+            session = { ...session, drafts: session.drafts.map(trimFrames) };
+            if (saveSession(storage, key, session))
+                return;
+        }
+        setStatus("This browser would not keep the draft; it is lost on reload.", "err");
     }
     let statusVersion = 0;
     let copyTimer;
@@ -375,6 +405,7 @@ function mountPanel(options, basic) {
             del.addEventListener("click", () => remove(d.id));
             const evidence = evidenceLabel(d.evidence, captures.has(d.id));
             const open = h("button", { type: "button", class: "open" }, editing ? "" : d.text.trim() ? d.text : h("span", { class: "empty" }, "No text yet"), h("span", { class: "meta" }, `${SCOPES.find(s => s[0] === d.scope)[1]} · ${d.path}`), ...(d.photo ? [h("span", { class: "meta" }, "Photo attached")] : []), ...(evidence ? [h("span", { class: "meta" }, evidence)] : []));
+            showScreenshot(open, d, captures.has(d.id));
             open.addEventListener("click", () => select(d.id));
             const num = h("span", { class: "num", "aria-hidden": "true" }, String(i + 1));
             if (editing && active) {
@@ -477,25 +508,37 @@ function mountPanel(options, basic) {
     function startCapture(draft, target, input) {
         const evidence = evidenceMetadata(window, target, input, errorsSinceMount);
         draft.evidence = evidence;
+        if (history)
+            draft.context = history.pin(draft, target, evidence);
+        const report = history ? { detail: "" } : undefined;
         const controller = new AbortController();
         captures.set(draft.id, controller);
         const finish = (status) => {
             if (!mounted || !captures.delete(draft.id))
                 return;
             const withStatus = (status) => ({
-                ...session, drafts: session.drafts.map(current => current.id === draft.id ? { ...current, evidence: { ...evidence, status } } : current),
+                ...session, drafts: session.drafts.map(current => current.id === draft.id ? {
+                    ...current, evidence: { ...evidence, status },
+                    ...(current.context && { context: finishContext(current.context, status, report?.detail) }),
+                } : current),
             });
             const next = withStatus(status);
             if (status.kind === "unavailable")
-                update(next);
-            else if (!saveSession(storage, key, next))
-                update(withStatus({ kind: "unavailable", reason: "storage-unavailable" }));
-            else {
+                return update(next);
+            if (saveSession(storage, key, next)) {
                 session = next;
                 render();
+                return;
             }
+            next.drafts = next.drafts.map(trimFrames);
+            if (history && saveSession(storage, key, next)) {
+                session = next;
+                render();
+                return;
+            }
+            update(withStatus({ kind: "unavailable", reason: "storage-unavailable" }));
         };
-        void captureViewport(window, root, controller.signal).then(finish, () => finish({ kind: "unavailable", reason: "render-failed" }));
+        void captureViewport(window, root, controller.signal, report).then(finish, () => finish({ kind: "unavailable", reason: "render-failed" }));
     }
     function select(id) {
         deleteArm = null;
@@ -720,6 +763,7 @@ function mountPanel(options, basic) {
         if (!mounted)
             return;
         mounted = false;
+        history?.stop();
         window.clearTimeout(copyTimer);
         task?.abort();
         window.removeEventListener("mousedown", resetControlClick, true);
@@ -754,6 +798,8 @@ function mountPanel(options, basic) {
         }
         layout();
         applyTheme();
+        if (captureEvidence === "v2")
+            history = startHistory(root, options.contextHooks);
         window.addEventListener("mousedown", resetControlClick, true);
         window.addEventListener("click", onClick, true);
         window.addEventListener("contextmenu", onContextMenu, true);

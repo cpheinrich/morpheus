@@ -6,8 +6,7 @@
  * blank lines — turning a one-field status change into a diff nobody can read,
  * and these files are reviewed as diffs.
  *
- * Scope is one field per line, which is all our frontmatter uses. Anything
- * nested would need a real parser, and nothing here has any.
+ * Emit one field per line, including JSON flow arrays for QA links.
  */
 /**
  * Render a YAML scalar, quoting when the value would otherwise be misparsed.
@@ -24,7 +23,9 @@ function scalar(value) {
         : `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 function render(value) {
-    return Array.isArray(value) ? `[${value.map(scalar).join(", ")}]` : scalar(value);
+    if (!Array.isArray(value))
+        return scalar(value);
+    return typeof value[0] === "object" ? JSON.stringify(value) : `[${value.map(scalar).join(", ")}]`;
 }
 /**
  * Set or remove frontmatter fields, preserving everything else byte for byte.
@@ -56,8 +57,13 @@ export function updateFrontmatter(raw, fields) {
         const line = `${key}: ${render(value)}`;
         if (at === -1)
             lines.push(line);
-        else
+        else {
+            if (key === "qaBatches") {
+                while (/^(?:\s+\S|-(?: |$))/.test(lines[at + 1] ?? ""))
+                    lines.splice(at + 1, 1);
+            }
             lines[at] = line;
+        }
     }
     return (raw.slice(0, match.index) +
         `---\n${lines.join("\n")}\n---` +

@@ -79,6 +79,30 @@ export declare const Priority: z.ZodEnum<{
 }>;
 /** Subject metadata, independent of a role, claim or execution permission. */
 export declare const WorkTags: z.ZodArray<z.ZodString>;
+export declare const QaBatchId: z.ZodUUID;
+export declare const QaBatch: z.ZodObject<{
+    id: z.ZodUUID;
+    reference: z.ZodString;
+    project: z.ZodString;
+    platform: z.ZodEnum<{
+        ios: "ios";
+        macos: "macos";
+        web: "web";
+        tvos: "tvos";
+    }>;
+}, z.core.$strict>;
+export type QaBatch = z.infer<typeof QaBatch>;
+export declare const QaBatches: z.ZodArray<z.ZodObject<{
+    id: z.ZodUUID;
+    reference: z.ZodString;
+    project: z.ZodString;
+    platform: z.ZodEnum<{
+        ios: "ios";
+        macos: "macos";
+        web: "web";
+        tvos: "tvos";
+    }>;
+}, z.core.$strict>>;
 export declare const RoadmapItem: z.ZodObject<{
     id: z.ZodString;
     title: z.ZodString;
@@ -97,6 +121,17 @@ export declare const RoadmapItem: z.ZodObject<{
         P3: "P3";
     }>>;
     tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    qaBatches: z.ZodOptional<z.ZodArray<z.ZodObject<{
+        id: z.ZodUUID;
+        reference: z.ZodString;
+        project: z.ZodString;
+        platform: z.ZodEnum<{
+            ios: "ios";
+            macos: "macos";
+            web: "web";
+            tvos: "tvos";
+        }>;
+    }, z.core.$strict>>>;
     goal: z.ZodOptional<z.ZodString>;
     owner: z.ZodDefault<z.ZodEnum<{
         agent: "agent";
@@ -149,6 +184,17 @@ export declare const Request: z.ZodObject<{
     created: z.ZodPreprocess<z.ZodISODate, unknown>;
 }, z.core.$strip>;
 export declare const JournalEntry: z.ZodObject<{
+    qaBatches: z.ZodOptional<z.ZodArray<z.ZodObject<{
+        id: z.ZodUUID;
+        reference: z.ZodString;
+        project: z.ZodString;
+        platform: z.ZodEnum<{
+            ios: "ios";
+            macos: "macos";
+            web: "web";
+            tvos: "tvos";
+        }>;
+    }, z.core.$strict>>>;
     date: z.ZodPreprocess<z.ZodISODate, unknown>;
     agent: z.ZodEnum<{
         human: "human";
@@ -192,6 +238,17 @@ export declare const ARTIFACTS: {
                 P3: "P3";
             }>>;
             tags: z.ZodOptional<z.ZodArray<z.ZodString>>;
+            qaBatches: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                id: z.ZodUUID;
+                reference: z.ZodString;
+                project: z.ZodString;
+                platform: z.ZodEnum<{
+                    ios: "ios";
+                    macos: "macos";
+                    web: "web";
+                    tvos: "tvos";
+                }>;
+            }, z.core.$strict>>>;
             goal: z.ZodOptional<z.ZodString>;
             owner: z.ZodDefault<z.ZodEnum<{
                 agent: "agent";

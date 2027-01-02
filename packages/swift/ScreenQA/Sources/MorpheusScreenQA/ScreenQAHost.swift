@@ -1,3 +1,4 @@
+import MorpheusQAEvidence
 import Combine
 import SwiftUI
 import UIKit
@@ -171,6 +172,8 @@ public struct ScreenQAConfiguration {
         @escaping @MainActor (Double) -> Void
     ) async throws -> Void
     /// Optional app diagnostics frozen at pin time.
+    public var historyState: (() -> [String: String])?
+    public var finalize: (@MainActor (ScreenQASubmission) async throws -> Void)?
     public var snapshot: ((ScreenQAPinContext) -> QASnapshot?)?
     /// Optional dictation in the editor.
     public var dictation: Dictation?
@@ -238,7 +241,7 @@ public struct ScreenQAConfiguration {
         await session.submit(
             currentUserID: accountID, isAllowed: isAvailable, handoff: handoff?.allowsNewHandoffs == false ? nil : choice,
             maximumHandoffMessageBytes: handoff?.maximumMessageBytes ?? .max, queue: handoff?.queue,
-            sendWithPhotos: sendWithPhotos, send: send)
+            sendWithPhotos: sendWithPhotos, finalize: finalize, send: send)
     }
 }
 
@@ -246,6 +249,7 @@ public struct ScreenQAConfiguration {
 @MainActor
 public final class ScreenQAController: ObservableObject {
     public let session: ScreenCommentSession
+    let history = QAHistory()
     let live = ScreenQALiveSession()
     @Published public var placing = false
     @Published var candidate: ScreenCommentCandidate?
@@ -399,10 +403,11 @@ public final class ScreenQAController: ObservableObject {
         let captureID = UUID()
         let capturedAt = Date()
         let captureUserID = configuration.accountID
-        let snapshot = configuration.snapshot?(
-            ScreenQAPinContext(
+        let pin = ScreenQAPinContext(
                 id: captureID, capturedAt: capturedAt, window: window, metadata: metadata, target: hitView,
-                sessionID: session.sessionID, sessionStartedUptime: session.startedUptime))
+                sessionID: session.sessionID, sessionStartedUptime: session.startedUptime)
+        let context = pinContext(pin, config: configuration)
+        let snapshot = configuration.snapshot?(pin)
         capturing = true
         Task {
             try? await Task.sleep(for: .milliseconds(80))
@@ -414,7 +419,7 @@ public final class ScreenQAController: ObservableObject {
                 return
             }
             do {
-                let captured = ScreenCommentCandidate(
+                var captured = ScreenCommentCandidate(
                     id: captureID, image: image,
                     jpeg: try ScreenCommentCapture.jpeg(from: image),
                     metadata: metadata,
@@ -422,6 +427,7 @@ public final class ScreenQAController: ObservableObject {
                     snapshot: snapshot?.recordingScreenshot(at: Date())
                 )
                 // Durable before the editor opens: screenshot, pin metadata and (empty) text.
+                captured.context = context
                 try session.stage(captured)
                 candidate = captured
             } catch { self.error = error.localizedDescription }
@@ -461,6 +467,12 @@ public struct ScreenQAHost<Content: View>: View {
         return configuration.accountID
     }
 
+    private var historyKey: String? {
+        guard isCommenting, scenePhase == .active, configuration.finalize != nil,
+              let uid = configuration.accountID else { return nil }
+        return uid + ":" + session.sessionID
+    }
+
     private var showsLive: Bool {
         session.isActive && configuration.isForeground && scenePhase == .active && liveOwner != nil
     }
@@ -472,6 +484,7 @@ public struct ScreenQAHost<Content: View>: View {
         return content
         .persistentSystemOverlays(systemOverlayVisibility)
         .background(gesture)
+        .task(id: historyKey) { await controller.recordHistory(owner: historyKey == nil ? nil : configuration.accountID) }
         .onAppear {
             session.useAccount(configuration.accountID)
             session.resumeAutomaticReviews(isAllowed: configuration.canComment)

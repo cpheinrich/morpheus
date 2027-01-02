@@ -46,6 +46,7 @@ export interface Flags {
     swift?: string;
     priority?: string;
     tags: string[];
+    qaBatches?: string[];
     goal?: string;
     slug?: string;
     issue?: string;

@@ -226,11 +226,11 @@ export declare const QaWebContext: z.ZodObject<{
         }>;
         os: z.ZodEnum<{
             unknown: "unknown";
+            ios: "ios";
+            macos: "macos";
             android: "android";
             linux: "linux";
             windows: "windows";
-            macos: "macos";
-            ios: "ios";
             chromeos: "chromeos";
         }>;
         devicePixelRatio: z.ZodNullable<z.ZodNumber>;
@@ -448,11 +448,11 @@ export declare const QaComment: z.ZodObject<{
             }>;
             os: z.ZodEnum<{
                 unknown: "unknown";
+                ios: "ios";
+                macos: "macos";
                 android: "android";
                 linux: "linux";
                 windows: "windows";
-                macos: "macos";
-                ios: "ios";
                 chromeos: "chromeos";
             }>;
             devicePixelRatio: z.ZodNullable<z.ZodNumber>;
@@ -496,8 +496,8 @@ export declare const QaComment: z.ZodObject<{
 export declare const QaPreview: z.ZodObject<{
     url: z.ZodString;
     kind: z.ZodOptional<z.ZodEnum<{
-        other: "other";
         web: "web";
+        other: "other";
         "serve-sim": "serve-sim";
     }>>;
     label: z.ZodOptional<z.ZodString>;
@@ -516,8 +516,8 @@ export declare const QaCommentBatch: z.ZodObject<{
     preview: z.ZodObject<{
         url: z.ZodString;
         kind: z.ZodOptional<z.ZodEnum<{
-            other: "other";
             web: "web";
+            other: "other";
             "serve-sim": "serve-sim";
         }>>;
         label: z.ZodOptional<z.ZodString>;
@@ -714,11 +714,11 @@ export declare const QaCommentBatch: z.ZodObject<{
                 }>;
                 os: z.ZodEnum<{
                     unknown: "unknown";
+                    ios: "ios";
+                    macos: "macos";
                     android: "android";
                     linux: "linux";
                     windows: "windows";
-                    macos: "macos";
-                    ios: "ios";
                     chromeos: "chromeos";
                 }>;
                 devicePixelRatio: z.ZodNullable<z.ZodNumber>;

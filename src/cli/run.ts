@@ -13,6 +13,7 @@ export async function run(argv: string[]): Promise<number> {
     throw new Error("Reviewed source authority is only valid for cd budget reserve");
   }
   // Preserve all child arguments, including --help and flags owned by the child.
+  if (argv[0] === "qa" && argv[1] === "watch") return (await import("./qa-watch.js")).runWatch(argv.slice(2));
   if (argv[0] === "skills" && argv[1] === "lifecycle") return runGstackLifecycle(argv.slice(2));
   if (argv[0] === "credentials") return credentials(argv.slice(1));
   if (argv[0] === "cd") return cd(argv.slice(1));

@@ -35,7 +35,11 @@ struct ScreenQAHostLayoutTests {
         #expect(!launcher.isHidden)
         launcher.hideLauncher(fading: true)
         #expect(!launcher.isHidden)
-        try await Task.sleep(for: .milliseconds(350))
+        // UIKit completion may wait behind other suites on the simulator main actor.
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !launcher.isHidden, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(launcher.isHidden)
         launcher.showLauncher()
         launcher.hideLauncher(fading: false)
