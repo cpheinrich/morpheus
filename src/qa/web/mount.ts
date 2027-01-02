@@ -205,6 +205,8 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
   const countError = () => { errorsSinceMount = Math.min(WEB_QA_COUNT_MAX, errorsSinceMount + 1); };
   const pageStyle = document.documentElement.style;
   const priorMargin = pageStyle.marginInlineEnd;
+  const priorBottom = pageStyle.marginBottom;
+  const sheetSize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(layout);
 
   const host = h(basic ? "div" : "morpheus-web-qa" as "div", { "data-qa-chrome": true, class: "ph-no-capture ph-sensitive" });
   host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
@@ -673,7 +675,10 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     if (location.pathname !== lastPath) { lastPath = location.pathname; renderPins(); }
   }
   function layout(): void {
-    pageStyle.marginInlineEnd = window.innerWidth >= 1000 ? `${QA_COLUMN_PX}px` : priorMargin;
+    const wide = window.innerWidth >= 1000;
+    pageStyle.marginInlineEnd = wide ? `${QA_COLUMN_PX}px` : priorMargin;
+    // The fixed sheet grows with drafts. Leave enough scroll room to pin the last page control.
+    pageStyle.marginBottom = wide ? priorBottom : `${panel.offsetHeight}px`;
     follow();
   }
 
@@ -695,6 +700,8 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
     window.removeEventListener("unhandledrejection", countError);
     for (const controller of captures.values()) controller.abort();
     captures.clear();
+    sheetSize?.disconnect();
+    pageStyle.marginBottom = priorBottom;
     pageStyle.marginInlineEnd = priorMargin;
     host.remove();
     removeStyles?.();
@@ -712,6 +719,7 @@ function mountPanel(options: WebQaMountOptions, basic: boolean): () => void {
       window.addEventListener("unhandledrejection", countError);
     }
     layout();
+    sheetSize?.observe(panel);
     applyTheme();
     if (captureEvidence === "v2") history = startHistory(root, options.contextHooks);
     window.addEventListener("mousedown", resetControlClick, true);
