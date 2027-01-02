@@ -65,6 +65,7 @@ extension ScreenCommentSession {
             records[index].photoIDs = draft.photoIDs
             records[index].queuedDraft = saved
         } else {
+            guard !membershipFrozen else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
             guard records.count < 20 else { throw ScreenCommentSessionError.tooManyComments }
             records.append(ScreenCommentRecord(
                 id: id, kindRaw: recordKind, message: message, metadata: draft.metadata,

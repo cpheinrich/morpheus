@@ -1,3 +1,4 @@
+import { QaBatch, receiptMatches } from "./batch-reference.js";
 import { z } from "zod";
 
 const time = z.iso.datetime({ offset: true });
@@ -27,10 +28,11 @@ export const PinEvidence = z.strictObject({
 }), "History must be chronological and precede the pin by at most five seconds");
 
 export const Submission = z.object({
-  schemaVersion: z.literal(1), id: z.guid(), reference: z.string().min(1),
-  uid: z.string().min(1), platform: z.enum(["ios", "web", "macos", "tvos"]),
+  schemaVersion: z.literal(1), id: z.uuid().lowercase(), reference: QaBatch.shape.reference,
+  uid: z.string().min(1), platform: QaBatch.shape.platform,
   submittedAt: time, commentIds: z.array(z.string().min(1)).min(1).max(20),
-}).refine(batch => new Set(batch.commentIds).size === batch.commentIds.length);
+}).refine(receiptMatches)
+  .refine(batch => new Set(batch.commentIds).size === batch.commentIds.length);
 
 export const evidenceSchema = () => z.toJSONSchema(z.strictObject({
   submission: Submission,

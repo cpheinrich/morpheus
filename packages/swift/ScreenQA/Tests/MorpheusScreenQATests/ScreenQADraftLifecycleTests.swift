@@ -136,6 +136,23 @@ struct ScreenQADraftLifecycleTests {
         #expect(relaunched.pendingImage() != nil)
     }
 
+    @Test func relaunchPrunesOnlyUnownedPinHistory() throws {
+        let uid = "history-" + UUID().uuidString
+        let session = makeSession()
+        session.useAccount(uid)
+        defer { try? session.discard() }
+        var saved = try pin(.systemBlue)
+        saved.context = Data("retained".utf8)
+        try session.stage(saved)
+        let owned = session.contextURL(saved.id.uuidString, uid: uid)
+        let orphan = session.contextURL(UUID().uuidString, uid: uid)
+        try Data("stale".utf8).write(to: orphan)
+        let restored = makeSession()
+        restored.useAccount(uid)
+        #expect(try Data(contentsOf: owned) == saved.context)
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+    }
+
     @Test func anImageOnlyPinSurvivesDismissalAndRelaunchUntilDiscarded() throws {
         let uid = "draft-image-only-\(UUID().uuidString)"
         let session = makeSession()

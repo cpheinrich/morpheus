@@ -15,6 +15,14 @@ struct ScreenQAHostLayoutTests {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
     }
 
+    @Test func historyCannotUseAnotherForegroundWindow() {
+        let controller = ScreenQAController(session: makeSession())
+        #expect(controller.mountedWindow == nil)
+        let detached = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
+        controller.live.window = detached
+        #expect(controller.mountedWindow == nil)
+    }
+
     @Test func launcherFadeReleasesTouchesAndSurvivesImmediateReveal() async throws {
         let launcher = ScreenCommentOverlayWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         launcher.rootViewController = UIViewController()

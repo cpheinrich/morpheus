@@ -341,6 +341,7 @@ public final class ScreenQAController: ObservableObject {
         guard canComment, !session.isActive else { return }
         session.useAccount(configuration?.accountID)
         session.activate()
+        if session.membershipFrozen { showingReview = true; return }
         if resumePendingDraft() { return }
         placing = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -348,6 +349,7 @@ public final class ScreenQAController: ObservableObject {
 
     func beginPlacement() {
         guard canComment, session.isActive, !placing, !session.batchBusy else { return }
+        if session.membershipFrozen { showingReview = true; return }
         if resumePendingDraft() { return }
         placing = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -396,13 +398,14 @@ public final class ScreenQAController: ObservableObject {
     /// captures the screen and opens the editor.
     public func addPin(at point: CGPoint, hitView: UIView?) {
         guard let configuration, configuration.canComment, session.isActive, !session.batchBusy,
-            let window = ScreenCommentCapture.appWindow
+            !session.membershipFrozen, let window = mountedWindow
         else { return }
         let (metadata, liveTarget) = ScreenCommentTargetResolver.capture(
             in: window, point: point, hitView: hitView, tab: configuration.screenName)
         let captureID = UUID()
         let capturedAt = Date()
         let captureUserID = configuration.accountID
+        let captureSession = session.sessionID
         let pin = ScreenQAPinContext(
                 id: captureID, capturedAt: capturedAt, window: window, metadata: metadata, target: hitView,
                 sessionID: session.sessionID, sessionStartedUptime: session.startedUptime)
@@ -413,7 +416,8 @@ public final class ScreenQAController: ObservableObject {
             try? await Task.sleep(for: .milliseconds(80))
             defer { capturing = false }
             guard canComment, self.configuration?.accountID == captureUserID,
-                let image = ScreenCommentCapture.currentScreen()
+                self.mountedWindow === window, session.isActive, session.sessionID == captureSession,
+                let image = ScreenCommentCapture.currentScreen(in: window)
             else {
                 error = "Could not capture this screen. Please try again."
                 return

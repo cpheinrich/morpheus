@@ -100,10 +100,15 @@ struct ScreenQASessionTests {
         await config.submit(session)
         #expect(session.savedCount == 2)
         #expect(!session.didComplete)
-        await config.submit(session)
+        #expect(throws: ScreenCommentSessionError.self) { try addComments(1, to: session) }
+        let restored = makeSession()
+        restored.useAccount(uid)
+        #expect(restored.sessionID == session.sessionID)
+        #expect(throws: ScreenCommentSessionError.self) { try restored.stage(syntheticCandidate()) }
+        await config.submit(restored)
         #expect(attempts == 2)
         #expect(uploads == ids)
-        #expect(session.didComplete)
+        #expect(restored.didComplete)
     }
 
     @Test func retryReportsTheCurrentPreflightFailure() async throws {

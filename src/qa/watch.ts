@@ -68,7 +68,10 @@ export async function transition(db: Firestore, request: Request, authors: strin
     const next = nextState(old, request, now);
     if (!next) return old?.state === "offered" ? "pending" : "handled";
     const batch = await tx.get(db.collection("qaSubmissions").doc(id));
-    if (!eligible(id, batch.data(), authors)) throw new Error("Unauthorized submission");
+    if (!eligible(id, batch.data(), authors)) {
+      if (request.action === "offer") return "handled";
+      throw new Error("Unauthorized submission");
+    }
     const pool = await tx.get(capacity);
     const occupied = (pool.exists ? slots.parse(pool.get("slots")) : [])
       .filter(slot => slot.id !== id && (slot.until === null || slot.until > now));

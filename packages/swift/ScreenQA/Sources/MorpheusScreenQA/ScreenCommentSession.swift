@@ -625,9 +625,13 @@ public final class ScreenCommentSession: ObservableObject {
         if !draftStorageUnavailable { isActive = wasActive }
     }
 
+    // The server may have committed a marker even if the response was lost.
+    // Persisted upload flags keep the same UUID closed to new pins after a relaunch.
+    var membershipFrozen: Bool { records.contains { $0.sendStarted == true || $0.uploaded } }
+
     var canEditNotes: Bool {
         userID != nil && !isUploading && uploadTask == nil && handoffOption == nil
-            && !records.contains { $0.sendStarted == true || $0.uploaded }
+            && !membershipFrozen
     }
 
     func updateNotes(_ value: String) {
@@ -657,7 +661,7 @@ public final class ScreenCommentSession: ObservableObject {
     public func add(_ candidate: ScreenCommentCandidate, message: String) throws {
         guard handoffOption == nil else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard let uid = userID else { throw ScreenCommentSessionError.wrongAccount }
-        guard !batchBusy else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
+        guard !batchBusy, !membershipFrozen else { throw ScreenCommentSessionError.uploadInProgress(appName: appName) }
         guard records.count < 20 else { throw ScreenCommentSessionError.tooManyComments }
         try textLimits.validate(comment: message)
         let record = ScreenCommentRecord(

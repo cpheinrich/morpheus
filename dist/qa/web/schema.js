@@ -173,7 +173,7 @@ const Frame = z.strictObject({
     capturedAt: Timestamp, state: Data,
     jpegBase64: z.string().max(WEB_QA_JPEG_MAX_CHARS).refine(jpegBase64 => jpegMatches({ jpegBase64, maxEdge: WEB_QA_FRAME_EDGE })).optional(),
     reason: Reason.optional(),
-}).refine(frame => !!frame.jpegBase64 || !!frame.reason);
+}).refine(frame => !!frame.jpegBase64 !== !!frame.reason);
 export const WebQaContext = z.strictObject({
     schemaVersion: z.literal(1), id: z.uuid(), capturedAt: Timestamp, screen: z.union([Path, Token]),
     sections: z.strictObject({

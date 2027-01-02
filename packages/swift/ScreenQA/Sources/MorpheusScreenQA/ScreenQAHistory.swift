@@ -12,9 +12,15 @@ public struct ScreenQASubmission {
 }
 
 extension ScreenQAController {
+    var mountedWindow: UIWindow? {
+        guard let window = live.window, let scene = window.windowScene,
+              ScreenCommentCapture.appWindow(in: scene) === window else { return nil }
+        return window
+    }
+
     private var authorizedWindow: UIWindow? {
         guard !capturing, !showingReview, candidate == nil, !session.batchBusy, liveSceneIsActive else { return nil }
-        return ScreenCommentCapture.appWindow
+        return mountedWindow
     }
 
     func recordHistory(owner: String?) async {

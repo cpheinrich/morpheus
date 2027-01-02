@@ -111,7 +111,7 @@ export declare const PinEvidence: z.ZodObject<{
 }, z.core.$strict>;
 export declare const Submission: z.ZodObject<{
     schemaVersion: z.ZodLiteral<1>;
-    id: z.ZodGUID;
+    id: z.ZodUUID;
     reference: z.ZodString;
     uid: z.ZodString;
     platform: z.ZodEnum<{
@@ -126,7 +126,7 @@ export declare const Submission: z.ZodObject<{
 export declare const evidenceSchema: () => z.core.ZodStandardJSONSchemaPayload<z.ZodObject<{
     submission: z.ZodObject<{
         schemaVersion: z.ZodLiteral<1>;
-        id: z.ZodGUID;
+        id: z.ZodUUID;
         reference: z.ZodString;
         uid: z.ZodString;
         platform: z.ZodEnum<{

@@ -33,6 +33,8 @@ it("isolates v2 Mac context and bounds the five-second frame window and JPEG siz
   const context = { schemaVersion: 1, capturedAt: "2027-01-01T00:00:05Z", screen: "MacPreview", id: ID, sections, frames: [frame] };
   const parse = (frames: unknown[]) => parseWebQaBatchV2(batch({}, { context: { ...context, frames } })).success;
   expect(parseWebQaBatch(batch({}, { context })).success).toBe(false);
+  expect(parse([{ ...frame, reason: "unavailable" }])).toBe(false);
+  expect(parse([{ ...frame, jpegBase64: undefined }])).toBe(false);
   expect(parse(Array(5).fill(frame))).toBe(true);
   expect(parse(Array(6).fill(frame))).toBe(false);
   expect(parse([{ ...frame, jpegBase64: jpegHeader(1025, 768) }])).toBe(false);

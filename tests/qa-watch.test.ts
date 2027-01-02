@@ -15,7 +15,7 @@ const owner = randomUUID();
 const id = randomUUID();
 const project = "sample-qa";
 const authors = ["self"];
-const batch = { id, uid: "self", schemaVersion: 1, platform: "web", reference: "private",
+const batch = { id, uid: "self", schemaVersion: 1, platform: "web", reference: "AB-QA-ABC",
   submittedAt: Timestamp.fromMillis(100), commentIds: ["first"] };
 
 function store() {
@@ -74,10 +74,18 @@ describe("QA watch", () => {
     expect(() => authorizedProject(config, "another-project")).toThrow();
     expect(() => authorizedProject({}, project)).toThrow();
     expect(eligible(id, batch, authors)).toBe(true);
+    expect(eligible(id.toUpperCase(), { ...batch, id: id.toUpperCase() }, authors)).toBe(false);
+    expect(eligible(id, { ...batch, reference: "receipt-42" }, authors)).toBe(false);
     expect(eligible(id, batch, ["other"])).toBe(false);
     for (const bad of [{ id: randomUUID() }, { submittedAt: 1 }, { commentIds: [] }, { schemaVersion: 2 }]) {
       expect(eligible(id, { ...batch, ...bad }, authors)).toBe(false);
     }
+  });
+
+  it("skips a vanished marker and admits the next valid batch", async () => {
+    const { db, offer } = store();
+    expect(await transition(db, { action: "offer", id: randomUUID(), owner }, authors)).toBe("handled");
+    expect(await offer(id)).toMatchObject({ id, owner });
   });
 
   it("fences stale machines and repeated wakes, including across a recovery", async () => {
@@ -134,7 +142,7 @@ describe("QA watch", () => {
       await poll(db, files, project, send);
       expect(query.startAfter).toHaveBeenCalledWith(batch.submittedAt, id);
       expect(send.mock.calls).toEqual([[null, wake(project, id, token)], [null, wake(project, id, token)]]);
-      expect(send.mock.calls[0]![1]).not.toContain("private");
+      expect(send.mock.calls[0]![1]).not.toContain("AB-QA-ABC");
       await transition(db, { id, owner: (await files.registration()).owner, token, action: "ack" }, authors);
       await poll(db, files, project, send);
       expect((await files.progress()).pending).toEqual([]);

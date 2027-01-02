@@ -79,19 +79,7 @@ export declare const Priority: z.ZodEnum<{
 }>;
 /** Subject metadata, independent of a role, claim or execution permission. */
 export declare const WorkTags: z.ZodArray<z.ZodString>;
-export declare const QaBatchId: z.ZodUUID;
-export declare const QaBatch: z.ZodObject<{
-    id: z.ZodUUID;
-    reference: z.ZodString;
-    project: z.ZodString;
-    platform: z.ZodEnum<{
-        ios: "ios";
-        macos: "macos";
-        web: "web";
-        tvos: "tvos";
-    }>;
-}, z.core.$strict>;
-export type QaBatch = z.infer<typeof QaBatch>;
+export { QaBatch, QaBatchId } from "../qa/batch-reference.js";
 export declare const QaBatches: z.ZodArray<z.ZodObject<{
     id: z.ZodUUID;
     reference: z.ZodString;
